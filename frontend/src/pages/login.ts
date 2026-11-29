@@ -56,7 +56,7 @@ export function renderLogin(root: HTMLElement, onDone: () => void): void {
       const send = h('button', { class: 'btn secondary' }, 'Gửi mã xác nhận');
       const next = h('button', { class: 'btn' }, 'Tiếp tục');
       message.replaceChildren();
-      dialog.body.replaceChildren(message, field('Email hoặc số điện thoại', identifier, 'Mã chỉ gửi qua email của tài khoản. Nhận mã qua SMS: không khả dụng.'), send,
+      dialog.body.replaceChildren(message, field('Email hoặc số điện thoại', identifier, 'Mã gửi qua email của tài khoản; nếu không thấy, hãy kiểm tra mục Spam (thư rác). Nhận mã qua SMS: không khả dụng.'), send,
         field('Mã xác nhận', code, 'Nhập mã vừa nhận. Mã chỉ có hiệu lực vài phút, nhập sai tối đa 5 lần.'));
       dialog.foot.replaceChildren(cancel, next);
       send.addEventListener('click', () => busy(send, async () => {
@@ -66,7 +66,7 @@ export function renderLogin(root: HTMLElement, onDone: () => void): void {
         }
         try {
           await api.post('/api/auth/forgot-password', { identifier: identifier.value.trim() });
-          message.textContent = 'Nếu tài khoản tồn tại, mã xác nhận đã được gửi (qua email của tài khoản).';
+          message.textContent = 'Nếu tài khoản tồn tại, mã xác nhận đã được gửi qua email của tài khoản. Chưa thấy thư sau vài phút? Hãy kiểm tra mục Spam (thư rác) hoặc Quảng cáo trong hộp thư.';
           code.focus();
         } catch (e) { message.replaceChildren(formError(errText(e))); }
       }));
