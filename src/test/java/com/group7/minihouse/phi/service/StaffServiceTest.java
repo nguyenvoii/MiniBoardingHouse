@@ -316,4 +316,53 @@ class StaffServiceTest {
     void searchRejectsUnknownStatus() {
         assertEquals(HttpStatus.BAD_REQUEST, fails(() -> service.search("a", "xyz", 0, 20)).getStatus());
     }
+
+    // ---------------- dong chu tro ----------------
+
+    @Test
+    void createOwnerAssignsLandlordRoleAndForcesPasswordChange() {
+        roleExists("LANDLORD", 1);
+        saveAssignsId();
+
+        StaffCreatedResponse res = service.createOwner(
+                new CreateStaffRequest("Chu Hai", "hai@x.vn", null, List.of("MANAGER")), 1, "ip");
+
+        ArgumentCaptor<User> u = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(u.capture());
+        assertTrue(u.getValue().isMustChangePassword());
+        assertEquals("ACTIVE", u.getValue().getStatus());
+        assertTrue(encoder.matches(res.temporaryPassword(), u.getValue().getPasswordHash()));
+        ArgumentCaptor<UserRole> ur = ArgumentCaptor.forClass(UserRole.class);
+        verify(userRoleRepository).save(ur.capture());
+        assertEquals("LANDLORD", ur.getValue().getRole().getRoleCode());
+        assertEquals(List.of("LANDLORD"), res.staff().roles());
+        verify(activityLogService).log(eq(1), eq("CREATE_OWNER"), anyString(), eq("ip"));
+    }
+
+    @Test
+    void createOwnerRejectsDuplicateEmail() {
+        when(userRepository.existsByEmail("hai@x.vn")).thenReturn(true);
+        assertEquals(HttpStatus.CONFLICT, fails(() -> service.createOwner(
+                new CreateStaffRequest("Chu Hai", "hai@x.vn", null, null), 1, "ip")).getStatus());
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void setOwnerStatusRejectsSelf() {
+        assertEquals(HttpStatus.CONFLICT, fails(() -> service.setOwnerStatus(1, "LOCKED", 1, "ip")).getStatus());
+    }
+
+    @Test
+    void setOwnerStatusRejectsNonOwner() {
+        isStaffWithRoles(5, "ACTIVE", "MANAGER");
+        assertEquals(HttpStatus.NOT_FOUND, fails(() -> service.setOwnerStatus(5, "LOCKED", 1, "ip")).getStatus());
+    }
+
+    @Test
+    void setOwnerStatusLocksOwner() {
+        isStaffWithRoles(5, "ACTIVE", "LANDLORD");
+        StaffResponse res = service.setOwnerStatus(5, "LOCKED", 1, "ip");
+        assertEquals("LOCKED", res.status());
+        verify(activityLogService).log(eq(1), eq("LOCK_OWNER"), anyString(), eq("ip"));
+    }
 }
