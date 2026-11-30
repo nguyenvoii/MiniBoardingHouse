@@ -3,6 +3,7 @@ import { h, busy } from '../lib/dom';
 import { icon, type IconName } from '../lib/icons';
 import { enterView } from '../lib/motion';
 import { api, can, errText, loadSession, PROPERTY_ID, setProperty } from '../lib/api';
+import { ownersTab } from './ownersTab';
 import { backupTab, categoriesTab, equipmentTab, jobsTab, templatesTab } from './systemTabs';
 import { date, money, isoDay } from '../lib/format';
 import { loadLive, loadProperties, loadRoomTypes, type PropertyInfo, type RoomType } from '../data/live';
@@ -38,12 +39,15 @@ const GROUPS: Array<[string, Array<[string, string, string]>]> = [
     ['jobs', 'Lịch tự động', 'Các tác vụ chạy theo giờ (chỉ chủ trọ).'],
     ['backup', 'Sao lưu', 'Sao lưu và khôi phục dữ liệu (chỉ chủ trọ).'],
   ]],
+  ['Chủ trọ', [
+    ['owners', 'Đồng chủ trọ', 'Người có quyền chủ trọ đầy đủ như bạn (chỉ chủ trọ).'],
+  ]],
 ];
-const OWNER_ONLY = ['jobs', 'backup']; // chỉ chủ trọ
+const OWNER_ONLY = ['jobs', 'backup', 'owners']; // chỉ chủ trọ
 
 const TAB_ICON: Record<string, IconName> = {
   rates: 'zap', services: 'receipt', custom: 'calc', property: 'building', 'room-types': 'bed', furnishings: 'home',
-  equipment: 'wrench', bank: 'bank', categories: 'alert', templates: 'mail', jobs: 'clock', backup: 'shield',
+  equipment: 'wrench', bank: 'bank', categories: 'alert', templates: 'mail', jobs: 'clock', backup: 'shield', owners: 'user',
 };
 
 export async function settingsPage(view: HTMLElement, _p: Record<string, string>, query: URLSearchParams): Promise<void> {
@@ -83,6 +87,7 @@ export async function settingsPage(view: HTMLElement, _p: Record<string, string>
     if (tab === 'templates') return templatesTab(reload);
     if (tab === 'jobs' && can('LANDLORD')) return jobsTab(reload);
     if (tab === 'backup' && can('LANDLORD')) return backupTab(reload);
+    if (tab === 'owners' && can('LANDLORD')) return ownersTab(reload);
     return bankTab(reload);
   };
 
