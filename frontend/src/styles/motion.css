@@ -102,4 +102,10 @@ dialog.drawer.closing { animation: drawer-out 180ms var(--ease-in) both; }
   :root:not([data-motion='full']) .toast:not(.err) svg path { animation: none; stroke-dashoffset: 0; }
   :root:not([data-motion='full']) dialog.dlg[open],:root:not([data-motion='full']) dialog.drawer { animation: fade 150ms ease-out !important; }
   :root:not([data-motion='full']) dialog.dlg.closing,:root:not([data-motion='full']) dialog.drawer.closing { animation: fade-out 120ms ease-in both !important; }
+  :root:not([data-motion='full']) .head-in,:root:not([data-motion='full']) .settings-group .si { animation: none !important; }
+  :root:not([data-motion='full']) .settings-pill.ready { transition: none; }
 }
+
+/* ---------- Cài đặt: tiêu đề mục mới vào nhẹ khi đổi mục ---------- */
+.head-in { animation: head-in 300ms var(--ease-out) both; }
+@keyframes head-in { from { opacity: 0; transform: translateY(6px); } }

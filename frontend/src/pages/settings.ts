@@ -1,6 +1,7 @@
 import { roomFurnishings } from './roomFurnishings';
 import { h, busy } from '../lib/dom';
-import { icon } from '../lib/icons';
+import { icon, type IconName } from '../lib/icons';
+import { enterView } from '../lib/motion';
 import { api, can, errText, loadSession, PROPERTY_ID, setProperty } from '../lib/api';
 import { backupTab, categoriesTab, equipmentTab, jobsTab, templatesTab } from './systemTabs';
 import { date, money, isoDay } from '../lib/format';
@@ -40,24 +41,85 @@ const GROUPS: Array<[string, Array<[string, string, string]>]> = [
 ];
 const OWNER_ONLY = ['jobs', 'backup']; // chỉ chủ trọ
 
+const TAB_ICON: Record<string, IconName> = {
+  rates: 'zap', services: 'receipt', custom: 'calc', property: 'building', 'room-types': 'bed', furnishings: 'home',
+  equipment: 'wrench', bank: 'bank', categories: 'alert', templates: 'mail', jobs: 'clock', backup: 'shield',
+};
+
 export async function settingsPage(view: HTMLElement, _p: Record<string, string>, query: URLSearchParams): Promise<void> {
-  let tab = query.get('tab') ?? 'rates';
-  const body = h('div');
-  const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Nhóm cài đặt' });
-  const head = h('div', { class: 'panel-head' });
   const items = GROUPS.map(([g, list]) => [g, list.filter(([k]) => !OWNER_ONLY.includes(k) || can('LANDLORD'))] as const).filter(([, list]) => list.length);
-  const paint = async () => {
-    nav.replaceChildren(...items.map(([g, list]) => h('div', { class: 'settings-group' }, h('h2', null, g),
-      ...list.map(([k, l]) => h('button', { 'aria-current': k === tab ? 'page' : 'false', onclick: () => { tab = k; void paint(); } }, l)))));
-    const cur = items.flatMap(([, list]) => list).find(([k]) => k === tab) ?? items[0][1][0];
-    head.replaceChildren(h('div', null, h('h2', null, cur[1]), h('p', null, cur[2])));
-    body.replaceChildren(h('div', { class: 'panel-body' }, h('div', { class: 'skel', style: 'height:80px' })));
-    try {
-      body.replaceChildren(tab === 'furnishings' ? h('div', { class: 'panel-body' }, roomFurnishings()) : tab === 'property' ? await propertyTab(paint) : tab === 'rates' ? await ratesTab(paint) : tab === 'services' ? await servicesTab(paint) : tab === 'custom' ? await customTab() : tab === 'room-types' ? await roomTypesTab(paint) : tab === 'equipment' ? await equipmentTab(paint) : tab === 'categories' ? await categoriesTab(paint) : tab === 'templates' ? await templatesTab(paint) : tab === 'jobs' && can('LANDLORD') ? await jobsTab(paint) : tab === 'backup' && can('LANDLORD') ? await backupTab(paint) : await bankTab(paint));
-    } catch (e) { body.replaceChildren(emptyState('Chưa tải được', errText(e))); }
+  const all = items.flatMap(([, list]) => list);
+  let tab = (all.find(([k]) => k === query.get('tab')) ?? all[0])[0];
+  const body = h('div');
+  const head = h('div', { class: 'panel-head' });
+  const pill = h('span', { class: 'settings-pill', 'aria-hidden': 'true' });
+  const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Nhóm cài đặt' }, pill);
+  const btns = new Map<string, HTMLButtonElement>();
+  items.forEach(([g, list]) => nav.append(h('div', { class: 'settings-group' }, h('h2', null, g), ...list.map(([k, l]) => {
+    const b = h('button', { onclick: () => pick(k) }, h('span', { class: 'si' }, icon(TAB_ICON[k] ?? 'settings', 16)), h('span', null, l));
+    btns.set(k, b);
+    return b;
+  }))));
+
+  // Biển vàng trượt tới mục đang chọn (chỉ bản máy tính; bản điện thoại tô nền trực tiếp)
+  const mark = () => {
+    btns.forEach((b, k) => b.setAttribute('aria-current', k === tab ? 'page' : 'false'));
+    const b = btns.get(tab);
+    if (!b) return;
+    pill.style.height = `${b.offsetHeight}px`;
+    pill.style.transform = `translateY(${b.offsetTop}px)`;
+    if (nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' });
   };
+
+  const render = async (): Promise<Node> => {
+    if (tab === 'furnishings') return h('div', { class: 'panel-body' }, roomFurnishings());
+    if (tab === 'property') return propertyTab(reload);
+    if (tab === 'rates') return ratesTab(reload);
+    if (tab === 'services') return servicesTab(reload);
+    if (tab === 'custom') return customTab();
+    if (tab === 'room-types') return roomTypesTab(reload);
+    if (tab === 'equipment') return equipmentTab(reload);
+    if (tab === 'categories') return categoriesTab(reload);
+    if (tab === 'templates') return templatesTab(reload);
+    if (tab === 'jobs' && can('LANDLORD')) return jobsTab(reload);
+    if (tab === 'backup' && can('LANDLORD')) return backupTab(reload);
+    return bankTab(reload);
+  };
+
+  // enter = true khi đổi mục (có chuyển động); false khi tải lại sau khi lưu (giữ nguyên chỗ, không chớp)
+  let seq = 0;
+  const load = async (enter: boolean) => {
+    const mine = ++seq;
+    body.classList.add('loading');
+    const slow = enter ? setTimeout(() => body.replaceChildren(h('div', { class: 'panel-body' }, h('div', { class: 'skel', style: 'height:80px' }))), 200) : 0;
+    let node: Node;
+    try { node = await render(); } catch (e) { node = emptyState('Chưa tải được', errText(e)); }
+    clearTimeout(slow);
+    if (mine !== seq) return; // người dùng đã chuyển mục khác trong lúc chờ
+    body.classList.remove('loading');
+    body.replaceChildren(node);
+    if (enter) enterView(body);
+  };
+  const reload = () => { void load(false); };
+
+  const pick = (k: string) => {
+    if (k === tab) return;
+    tab = k;
+    mark();
+    paintHead();
+    void load(true);
+  };
+  const paintHead = () => {
+    const cur = all.find(([k]) => k === tab) ?? all[0];
+    head.replaceChildren(h('div', { class: 'head-in' }, h('h2', null, cur[1]), h('p', null, cur[2])));
+  };
+
   view.replaceChildren(pageHead('Cài đặt'), h('div', { class: 'settings' }, nav, h('section', { class: 'panel panel-flush' }, head, body)));
-  await paint();
+  paintHead();
+  mark();
+  requestAnimationFrame(() => requestAnimationFrame(() => pill.classList.add('ready'))); // lần đầu đặt ngay, không trượt từ góc
+  new ResizeObserver(mark).observe(nav); // chữ tải xong hoặc đổi cỡ màn hình thì đặt lại biển
+  await load(true);
 }
 
 // ------------------------------------------------------------------ đơn giá điện nước
