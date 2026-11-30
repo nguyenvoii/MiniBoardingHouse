@@ -64,8 +64,18 @@ public class StaffService {
 
     @Transactional
     public StaffCreatedResponse create(CreateStaffRequest req, Integer actorId, String ip) {
+        return createWithRoles(req, normalizeRoles(req.roles()), "CREATE_STAFF", "Them nhan vien ", actorId, ip);
+    }
+
+    /** Them dong chu tro: luon vai tro LANDLORD (req.roles() bi bo qua), mat khau tam nhu nhan vien. */
+    @Transactional
+    public StaffCreatedResponse createOwner(CreateStaffRequest req, Integer actorId, String ip) {
+        return createWithRoles(req, List.of("LANDLORD"), "CREATE_OWNER", "Them dong chu tro ", actorId, ip);
+    }
+
+    private StaffCreatedResponse createWithRoles(CreateStaffRequest req, List<String> roleCodes, String action,
+                                                 String label, Integer actorId, String ip) {
         Contact c = validateContact(req.fullName(), req.email(), req.phoneNumber());
-        List<String> roleCodes = normalizeRoles(req.roles());
 
         if (c.email() != null && userRepository.existsByEmail(c.email())) {
             throw conflict("Email đã được tài khoản khác sử dụng");
@@ -88,7 +98,7 @@ public class StaffService {
             userRoleRepository.save(newUserRole(saved, role));
         }
 
-        audit(actorId, "CREATE_STAFF", "Them nhan vien " + saved.getUserId() + " (" + String.join(",", roleCodes) + ")", ip);
+        audit(actorId, action, label + saved.getUserId() + " (" + String.join(",", roleCodes) + ")", ip);
         return new StaffCreatedResponse(toResponse(saved, roleCodes), tempPassword);
     }
 
@@ -164,6 +174,34 @@ public class StaffService {
         boolean lock = "LOCKED".equals(status);
         audit(actorId, lock ? "LOCK_USER" : "UNLOCK_USER", (lock ? "Khoa" : "Mo khoa") + " tai khoan nhan vien " + id, ip);
         return toResponse(user, ref.roles());
+    }
+
+    // ---------------------------------------------------------------- dong chu tro
+
+    @Transactional(readOnly = true)
+    public List<StaffResponse> owners() {
+        return userRepository.findOwners().stream().map(u -> toResponse(u, List.of("LANDLORD"))).toList();
+    }
+
+    /** Khoa/mo khoa chu tro khac. Khong tu khoa minh nen luon con it nhat 1 LANDLORD ACTIVE (chinh nguoi thao tac). */
+    @Transactional
+    public StaffResponse setOwnerStatus(Integer id, String status, Integer actorId, String ip) {
+        if (!"ACTIVE".equals(status) && !"LOCKED".equals(status)) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Trạng thái chỉ nhận ACTIVE (mở khóa) hoặc LOCKED (khóa)");
+        }
+        if (id.equals(actorId)) {
+            throw conflict("Không thể khóa hoặc mở khóa chính tài khoản của mình");
+        }
+        User user = userRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Chủ trọ"));
+        List<String> roles = userRoleRepository.findRoleCodesByUserId(id);
+        if (!roles.contains("LANDLORD")) {
+            throw BusinessException.notFound("Chủ trọ");
+        }
+        user.setStatus(status);
+        userRepository.save(user);
+        boolean lock = "LOCKED".equals(status);
+        audit(actorId, lock ? "LOCK_OWNER" : "UNLOCK_OWNER", (lock ? "Khoa" : "Mo khoa") + " tai khoan chu tro " + id, ip);
+        return toResponse(user, roles);
     }
 
     // ---------------------------------------------------------------- noi bo

@@ -43,4 +43,9 @@ public interface UserRepository extends JpaRepository<User, Integer> {
             + "or u.phoneNumber like :kw escape '\\')")
     Page<User> searchStaff(@Param("kw") String kw, @Param("status") String status,
                            @Param("staffRoles") Collection<String> staffRoles, Pageable pageable);
+
+    /** Tat ca tai khoan co vai tro LANDLORD (chu tro + dong chu tro). */
+    @Query("select u from User u where exists (select 1 from UserRole ur where ur.user = u "
+            + "and ur.role.roleCode = 'LANDLORD') order by u.userId")
+    List<User> findOwners();
 }
