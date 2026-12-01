@@ -4,13 +4,13 @@ import { api, errText, loadSession } from '../lib/api';
 import type { Staff } from '../data/types';
 import { confirmDialog, emptyState, field, formError, input, openDialog, statusBadge, table, toast } from '../ui/kit';
 
-/** Cài đặt > Chủ trọ > Đồng chủ trọ: người có quyền LANDLORD đầy đủ. Chỉ chủ trọ thấy (OWNER_ONLY ở settings.ts). */
+/** Cài đặt > Chủ trọ > Danh sách chủ trọ: người có quyền LANDLORD đầy đủ. Chỉ chủ trọ thấy (OWNER_ONLY ở settings.ts). */
 export async function ownersTab(reload: () => void): Promise<HTMLElement> {
   const list = await api.get<Staff[]>('/api/owners');
   const me = loadSession()?.userId;
   return h('div', null,
-    h('div', { class: 'toolbar' }, h('p', { class: 'grow muted' }, 'Đồng chủ trọ có quyền như bạn: xem mọi dữ liệu, quản lý nhân sự, sao lưu và phục hồi. Chỉ thêm người bạn tin tưởng.'),
-      h('button', { class: 'btn', onclick: () => add(reload) }, icon('plus', 16), 'Thêm đồng chủ trọ')),
+    h('div', { class: 'toolbar' }, h('p', { class: 'grow muted' }, 'Chủ trọ thêm vào có quyền như bạn: xem mọi dữ liệu, quản lý nhân sự, sao lưu và phục hồi. Chỉ thêm người bạn tin tưởng.'),
+      h('button', { class: 'btn', onclick: () => add(reload) }, icon('plus', 16), 'Thêm chủ trọ')),
     table<Staff>([
       { key: 'n', label: 'Họ tên', render: (s) => h('span', { class: 'cell-main' }, s.fullName, s.userId === me ? ' (bạn)' : '') },
       { key: 'c', label: 'Liên hệ', render: (s) => h('span', null, s.email ?? '–', h('span', { class: 'sub' }, s.phoneNumber ?? '')) },
@@ -22,7 +22,7 @@ export async function ownersTab(reload: () => void): Promise<HTMLElement> {
 }
 
 function add(done: () => void): void {
-  const d = openDialog('Thêm đồng chủ trọ');
+  const d = openDialog('Thêm chủ trọ');
   const err = h('div');
   const name = input({ placeholder: 'Họ và tên' });
   const email = input({ type: 'email', placeholder: 'ten@example.com' });

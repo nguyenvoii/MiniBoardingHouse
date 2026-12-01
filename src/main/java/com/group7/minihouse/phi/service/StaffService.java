@@ -70,7 +70,7 @@ public class StaffService {
     /** Them dong chu tro: luon vai tro LANDLORD (req.roles() bi bo qua), mat khau tam nhu nhan vien. */
     @Transactional
     public StaffCreatedResponse createOwner(CreateStaffRequest req, Integer actorId, String ip) {
-        return createWithRoles(req, List.of("LANDLORD"), "CREATE_OWNER", "Them dong chu tro ", actorId, ip);
+        return createWithRoles(req, List.of("LANDLORD"), "CREATE_OWNER", "Them chu tro ", actorId, ip);
     }
 
     private StaffCreatedResponse createWithRoles(CreateStaffRequest req, List<String> roleCodes, String action,
