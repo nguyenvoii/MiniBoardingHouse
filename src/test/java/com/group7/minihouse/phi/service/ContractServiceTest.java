@@ -389,6 +389,34 @@ class ContractServiceTest {
     }
 
     @Test
+    void terminateWithCollectedDepositNeedsExplicitForfeit() {
+        live("ACTIVE");
+        when(query.getSingleResult()).thenReturn(BigDecimal.ZERO, new BigDecimal("3000000")); // không nợ, đã thu cọc
+        BusinessException e = assertThrows(BusinessException.class, () -> service.terminate(100,
+                new TerminateRequest("Khach chuyen di noi khac", "P101"), 5, "ip"));
+        assertTrue(e.getMessage().contains("Trả phòng"));
+        verify(publisher, org.mockito.Mockito.never()).publishEvent(any());
+    }
+
+    @Test
+    void terminateForfeitingDepositEndsTheContractAndRecordsIt() {
+        live("ACTIVE");
+        when(query.getSingleResult()).thenReturn(BigDecimal.ZERO, new BigDecimal("3000000"));
+        ContractResponse r = service.terminate(100,
+                new TerminateRequest("Khach chuyen di noi khac", "P101", null, null, true), 5, "ip");
+        assertEquals("TERMINATED", r.status());
+        ArgumentCaptor<ContractAdjustment> adj = ArgumentCaptor.forClass(ContractAdjustment.class);
+        verify(em, org.mockito.Mockito.atLeastOnce()).persist(adj.capture());
+        assertTrue(adj.getAllValues().stream().anyMatch(a -> "DEPOSIT_FORFEITED".equals(a.getAdjustmentType())));
+    }
+
+    @Test
+    void createRejectsNonMonthlyPaymentCycle() {
+        assertThrows(BusinessException.class, () -> service.create(new CreateContractRequest(1, 7, null,
+                LocalDate.of(2026, 3, 1), LocalDate.of(2027, 3, 1), null, null, 3, null, null), 5, "ip"));
+    }
+
+    @Test
     void terminateBlockedWhileUnpaidInvoices() {
         live("ACTIVE");
         when(query.getSingleResult()).thenReturn(new java.math.BigDecimal("1500000"));

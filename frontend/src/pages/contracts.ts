@@ -60,7 +60,7 @@ async function createContract(roomId: number | null, done: () => void): Promise<
   const end = input({ type: 'date' });
   const rent = input({ type: 'number', min: '0', step: '10000', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
   const dep = input({ type: 'number', min: '0', step: '10000', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
-  const cycle = select([['1', 'Mỗi tháng'], ['2', '2 tháng một lần'], ['3', '3 tháng một lần'], ['6', '6 tháng một lần']]);
+  const cycle = select([['1', 'Mỗi tháng']]); // hóa đơn luôn lập theo tháng
   const due = input({ type: 'number', min: '1', max: '28', value: '5', class: 'input num-in' });
   const late = input({ type: 'number', min: '0', step: '1000', value: '10000', class: 'input num-in' });
   // giữ chỗ đã duyệt: chọn đúng phòng và khách thì tiền giữ chỗ thành tiền cọc
@@ -239,10 +239,12 @@ async function terminate(c: Contract, done: () => void): Promise<void> {
   const code = input({ placeholder: `Gõ ${c.roomCode}`, autocomplete: 'off', 'aria-label': 'Gõ lại mã phòng để xác nhận' });
   const fe = input({ type: 'number', min: '0', class: 'input num-in', placeholder: 'Số điện cuối (tùy chọn)' });
   const fw = input({ type: 'number', min: '0', class: 'input num-in', placeholder: 'Số nước cuối (tùy chọn)' });
+  const forfeit = h('input', { type: 'checkbox', 'aria-label': 'Tịch thu tiền cọc' }) as HTMLInputElement;
   d.body.append(err,
-    h('p', null, `Hợp đồng ${c.contractCode} dừng ngay, phòng ${c.roomCode} trở về trống và không hoàn tác được. Tiền cọc không được quyết toán ở đây; cần hoàn cọc thì dùng Trả phòng.`),
+    h('p', null, `Hợp đồng ${c.contractCode} dừng ngay, phòng ${c.roomCode} trở về trống và không hoàn tác được. Tiền cọc không được quyết toán ở đây: cần hoàn cọc cho khách thì dùng Trả phòng; nếu giữ lại cọc thì tích ô tịch thu bên dưới.`),
     field('Lý do (bắt buộc)', reason),
     h('div', { class: 'form-grid' }, field('Số điện cuối (không bắt buộc)', fe, 'Nhập cả điện và nước nếu muốn chốt số cuối'), field('Số nước cuối (không bắt buộc)', fw)),
+    h('label', { style: 'display:flex;gap:8px;align-items:center' }, forfeit, 'Tịch thu tiền cọc đã thu (bắt buộc tích nếu hợp đồng đã thu cọc)'),
     field(`Gõ lại mã phòng ${c.roomCode} để xác nhận`, code));
   const ok = h('button', { class: 'btn danger', disabled: true }, 'Chấm dứt hợp đồng');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Giữ hợp đồng'), ok);
@@ -254,6 +256,7 @@ async function terminate(c: Contract, done: () => void): Promise<void> {
       await api.post(`/api/contracts/${c.contractId}/terminate`, {
         reason: reason.value.trim(), confirmRoomCode: code.value.trim(),
         finalElectricMeter: fe.value === '' ? null : Number(fe.value), finalWaterMeter: fw.value === '' ? null : Number(fw.value),
+        forfeitDeposit: forfeit.checked,
       });
       d.close(); toast('Đã chấm dứt hợp đồng'); done();
     } catch (x) {

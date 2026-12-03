@@ -93,6 +93,23 @@ async function openDebt(id: number, reload: () => void): Promise<void> {
     r.reminders.length ? h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Đã nhắc nợ'), h('ul', null, ...r.reminders.map((m) => h('li', { class: 'list-row' }, h('div', { class: 'grow' }, h('b', null, m.reminderLevel), h('span', null, m.messageContent)))))) : null,
   );
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'), h('button', { class: 'btn', onclick: () => { d.close(); logDialog(id, reload); } }, icon('edit', 16), 'Ghi nhận xử lý'));
+  void manualReminder(r.debt, d.body);
+}
+
+// Nhắc tay: nhắc trong ứng dụng chỉ tới khách có tài khoản, nên luôn có sẵn tin soạn sẵn + mở Zalo/gọi điện cho khách chưa có.
+async function manualReminder(debt: Debt, body: HTMLElement): Promise<void> {
+  const t = await api.get<{ phoneNumber?: string | null }>(`/api/chi/tenants/${debt.tenantId}`).catch(() => null);
+  const phone = t?.phoneNumber?.trim();
+  const text = `Chào ${debt.tenantName}, phòng ${debt.roomCode} hiện còn nợ ${money(debt.totalOutstandingDebt)} ₫${debt.overdueDays ? `, đã quá hạn ${debt.overdueDays} ngày` : ''}. Bạn vui lòng thanh toán giúp chủ trọ. Cảm ơn bạn.`;
+  const copy = h('button', { class: 'btn secondary' }, icon('send', 16), 'Chép tin nhắn');
+  copy.addEventListener('click', () => { void navigator.clipboard.writeText(text).then(() => toast('Đã chép tin nhắn nhắc nợ'), () => toast('Trình duyệt không cho chép, hãy chọn và chép tay', 'err')); });
+  const links = phone ? [
+    h('a', { class: 'btn secondary', href: `https://zalo.me/${phone.replace(/\D/g, '')}`, target: '_blank', rel: 'noopener' }, 'Mở Zalo'),
+    h('a', { class: 'btn secondary', href: `tel:${phone}` }, `Gọi ${phone}`),
+  ] : [];
+  body.append(h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Nhắc trực tiếp'),
+    h('p', { class: 'muted' }, 'Khách chưa dùng ứng dụng sẽ không nhận được thông báo trong app; hãy nhắc qua Zalo hoặc điện thoại.'),
+    h('p', null, text), h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, copy, ...links)));
 }
 
 function logDialog(id: number, done: () => void): void {

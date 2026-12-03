@@ -136,7 +136,7 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
     const months = select([['6', '6 tháng'], ['12', '12 tháng'], ['24', '24 tháng']], '12');
     const rent = input({ type: 'number', min: '0', step: '10000', class: 'input num-in' });
     const dep = input({ type: 'number', min: '0', step: '10000', class: 'input num-in' });
-    const cycle = select([['1', 'Mỗi tháng'], ['2', '2 tháng một lần'], ['3', '3 tháng một lần']]);
+    const cycle = select([['1', 'Mỗi tháng']]); // hóa đơn luôn lập theo tháng
     const due = input({ type: 'number', min: '1', max: '28', value: '5', class: 'input num-in' });
     const late = input({ type: 'number', min: '0', step: '1000', value: '10000', class: 'input num-in' });
     const info = h('p', { class: 'muted' });

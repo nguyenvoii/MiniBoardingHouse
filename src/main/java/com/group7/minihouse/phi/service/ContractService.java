@@ -128,6 +128,7 @@ public class ContractService {
         BigDecimal deposit = req.depositAmount() != null ? req.depositAmount() : room.getDepositAmount();
         int cycle = req.paymentCycleMonths() != null ? req.paymentCycleMonths() : 1;
         int dueDay = req.paymentDueDay() != null ? req.paymentDueDay() : 5;
+        requireMonthlyCycle(req.paymentCycleMonths());
         checkPricing(rent, deposit, cycle, dueDay);
         if (req.lateFeePerDay() != null && req.lateFeePerDay().signum() < 0) {
             throw bad("Tiền phạt trễ hạn mỗi ngày không được âm");
@@ -236,6 +237,7 @@ public class ContractService {
         BigDecimal deposit = req.depositAmount() != null ? req.depositAmount() : c.getDepositAmount();
         int cycle = req.paymentCycleMonths() != null ? req.paymentCycleMonths() : c.getPaymentCycleMonths();
         int dueDay = req.paymentDueDay() != null ? req.paymentDueDay() : c.getPaymentDueDay();
+        requireMonthlyCycle(req.paymentCycleMonths());
         checkPricing(rent, deposit, cycle, dueDay);
         if (rent.compareTo(c.getMonthlyRentPrice()) != 0) {
             record(c, "PRICE_CHANGE", c.getMonthlyRentPrice().toPlainString(), rent.toPlainString(), actorId);
@@ -534,6 +536,14 @@ public class ContractService {
                 .getResultList().isEmpty()) {
             throw conflict("Hợp đồng đang có yêu cầu trả phòng chưa xử lý: hoàn tất thanh lý ở mục Trả phòng hoặc hủy yêu cầu đó trước");
         }
+        // Đã thu cọc thì không để cọc treo trong sổ: khách trả phòng bình thường -> Trả phòng (hoàn cọc);
+        // chấm dứt sớm mà giữ lại cọc thì phải xác nhận "tịch thu" và được ghi vào lịch sử hợp đồng.
+        BigDecimal heldDeposit = DepositLedger.collected(em, c.getContractCode());
+        boolean forfeit = heldDeposit.signum() > 0;
+        if (forfeit && !Boolean.TRUE.equals(req.forfeitDeposit())) {
+            throw conflict("Hợp đồng đã thu cọc " + heldDeposit.toBigInteger() + " đồng. Khách trả phòng bình thường thì dùng "
+                    + "mục Trả phòng để quyết toán và hoàn cọc; nếu chấm dứt sớm và giữ lại cọc thì xác nhận tịch thu cọc");
+        }
         Integer finalE = req.finalElectricMeter();
         Integer finalW = req.finalWaterMeter();
         if (finalE != null || finalW != null) {
@@ -544,6 +554,9 @@ public class ContractService {
         }
         // Lịch sử TERMINATED, lịch sử ở, gỡ người ở, chốt chỉ số do ContractEndListener làm (cùng đường với Trả phòng)
         endService.end(c, LocalDate.now(), reason, actorId, finalE, finalW);
+        if (forfeit) {
+            record(c, "DEPOSIT_FORFEITED", heldDeposit.toPlainString(), "Tịch thu cọc khi chấm dứt sớm", actorId);
+        }
         audit(actorId, "TERMINATE_CONTRACT", "Cham dut hop dong " + c.getContractCode() + ": " + reason, ip);
         return toResponse(c);
     }
@@ -595,6 +608,13 @@ public class ContractService {
             code = base + "-" + (++n);
         }
         return code;
+    }
+
+    // Hóa đơn luôn lập theo tháng (BillingService không đọc chu kỳ), nên không nhận chu kỳ khác để khỏi ghi vào hợp đồng điều không thực hiện.
+    private static void requireMonthlyCycle(Integer requested) {
+        if (requested != null && requested != 1) {
+            throw bad("Hệ thống hiện chỉ lập hóa đơn hàng tháng nên chu kỳ thanh toán phải là 1 tháng");
+        }
     }
 
     private static void checkPricing(BigDecimal rent, BigDecimal deposit, int cycle, int dueDay) {

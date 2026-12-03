@@ -87,10 +87,15 @@ public class CheckoutService {
         if (req == null || req.expectedCheckoutDate() == null) {
             throw new BusinessException("Thiếu ngày trả phòng dự kiến");
         }
-        if (req.expectedCheckoutDate().isBefore(LocalDate.now())) {
+        RentalContract contract = resolveContract(req.contractId(), tenantId);
+        // Người thuê tự báo thì phải là hôm nay trở đi. Nhân viên được ghi lùi ngày (khách đã đi mà chưa làm thủ tục),
+        // nhưng không trước ngày bắt đầu hợp đồng; nhờ đó tiền phòng, điện nước chỉ tính đến ngày khách thực sự rời đi.
+        if (tenantId != null && req.expectedCheckoutDate().isBefore(LocalDate.now())) {
             throw new BusinessException("Ngày trả phòng dự kiến không được ở quá khứ");
         }
-        RentalContract contract = resolveContract(req.contractId(), tenantId);
+        if (req.expectedCheckoutDate().isBefore(contract.getStartDate())) {
+            throw new BusinessException("Ngày trả phòng không được trước ngày bắt đầu hợp đồng");
+        }
         // EXPIRED (het han nhung khach con o, chua thanh ly) van phai tra phong duoc
         if (!Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED").contains(contract.getStatus())) {
             throw new BusinessException("Hợp đồng không còn hiệu lực, không thể yêu cầu trả phòng");
@@ -104,6 +109,21 @@ public class CheckoutService {
         c.setStatus("PENDING");
         c.setCreatedAt(LocalDateTime.now());
         return CheckoutResponse.from(checkoutRepository.save(c));
+    }
+
+    /** Ngày khách rời đi để chốt tiền: ngày hẹn nếu đã qua (ghi lùi), còn không thì hôm nay. */
+    private static LocalDate handoverDate(CheckoutRequest c) {
+        LocalDate today = LocalDate.now();
+        LocalDate expected = c.getExpectedCheckoutDate();
+        return expected != null && expected.isBefore(today) ? expected : today;
+    }
+
+    // Phải có hóa đơn tháng cuối trước khi lập/chi phiếu hoàn cọc: nếu không, cọc có thể trả hết rồi khoản tháng cuối mới ra, không còn gì để trừ.
+    private void requireFinalMonthBilled(CheckoutRequest c) {
+        if (!finalMonthBilled(c)) {
+            throw new BusinessException("Chưa có hóa đơn tháng cuối của hợp đồng này. Hãy tính tiền và phát hành hóa đơn "
+                    + "tháng khách trả phòng (tiền phòng theo ngày ở, điện nước cuối) trước, để khoản đó được trừ vào cọc");
+        }
     }
 
     private RentalContract resolveContract(Integer contractId, Integer tenantId) {
@@ -153,8 +173,8 @@ public class CheckoutService {
         CheckoutRequest c = find(id);
         requireStatus(c, "PENDING");
         if (req != null && req.expectedCheckoutDate() != null) {
-            if (req.expectedCheckoutDate().isBefore(LocalDate.now())) {
-                throw new BusinessException("Ngày kiểm tra không được ở quá khứ");
+            if (req.expectedCheckoutDate().isBefore(c.getContract().getStartDate())) {
+                throw new BusinessException("Ngày trả phòng không được trước ngày bắt đầu hợp đồng");
             }
             c.setExpectedCheckoutDate(req.expectedCheckoutDate());
         }
@@ -191,7 +211,7 @@ public class CheckoutService {
             throw new BusinessException("Chỉ số điện/nước không được âm");
         }
         // F1: so cuoi phai >= so ky truoc, bao loi ngay luc nhap (khong de den luc thanh ly moi hong)
-        meterService.validateFinalReading(c.getContract().getRoom().getRoomId(), LocalDate.now(),
+        meterService.validateFinalReading(c.getContract().getRoom().getRoomId(), handoverDate(c),
                 req.finalElectricMeter(), req.finalWaterMeter());
         BigDecimal damageTotal = BigDecimal.ZERO;
         StringBuilder description = new StringBuilder();
@@ -220,7 +240,7 @@ public class CheckoutService {
         ins.setInspectedAt(LocalDateTime.now());
         CheckoutInspection saved = inspectionRepository.save(ins);
         // F6: ghi ngay so cuoi thanh so doc cua ky dang mo de vao hoa don thang cuoi (truoc khi quyet toan, hoan coc)
-        boolean recorded = meterService.recordFinalReading(c.getContract().getRoom().getRoomId(), LocalDate.now(),
+        boolean recorded = meterService.recordFinalReading(c.getContract().getRoom().getRoomId(), handoverDate(c),
                 req.finalElectricMeter(), req.finalWaterMeter(), saved.getInspectedBy().getUserId());
         return toResponse(saved, recorded);
     }
@@ -311,6 +331,7 @@ public class CheckoutService {
         if (voucherRepository.findByCheckout_CheckoutId(id).isPresent()) {
             throw new BusinessException("Yêu cầu trả phòng này đã có phiếu hoàn cọc");
         }
+        requireFinalMonthBilled(c);
         SettlementResponse s = settlement(id);
         DepositRefundVoucher v = new DepositRefundVoucher();
         v.setCheckout(c);
@@ -351,6 +372,7 @@ public class CheckoutService {
         }
         // M3: phieu la anh chup luc lap; khach co the da tra no / co hoa don moi phat hanh tu do. Tinh lai theo so
         // lieu hien tai ngay luc hoan (truoc khi doi trang thai) de khong tru coc cho khoan da tra hai lan.
+        requireFinalMonthBilled(v.getCheckout());
         SettlementResponse fresh = settlement(v.getCheckout().getCheckoutId());
         v.setOriginalDepositAmount(fresh.originalDeposit());
         v.setDeductedDebtAmount(fresh.deductedDebt());
@@ -400,7 +422,7 @@ public class CheckoutService {
             throw new BusinessException("Cần ghi nhận hoàn tiền đặt cọc trước khi thanh lý hợp đồng");
         }
         c.setStatus("FINALIZED");
-        c.setActualCheckoutDate(LocalDate.now());
+        c.setActualCheckoutDate(handoverDate(c));
         RentalContract contract = c.getContract();
         CheckoutRequest saved = checkoutRepository.save(c);
         var ins = inspectionRepository.findByCheckout_CheckoutId(id).orElse(null);

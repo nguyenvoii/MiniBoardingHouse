@@ -45,13 +45,18 @@ public final class ContractDtos {
     public record TransferRequest(Integer newRoomId, Integer periodId, Integer closingElectric,
                                   Integer closingWater) {}
 
-    /** UC51. */
+    /** UC51. forfeitDeposit: bắt buộc true nếu hợp đồng đã thu cọc (tịch thu cọc); muốn hoàn cọc thì dùng Trả phòng. */
     /** confirmRoomCode: người dùng gõ lại mã phòng để xác nhận, tránh bấm nhầm. */
     /** finalElectricMeter/finalWaterMeter (tuỳ chọn, phải đi cùng nhau): chỉ số cuối, được kiểm và ghi như khi trả phòng. */
     public record TerminateRequest(String reason, String confirmRoomCode, Integer finalElectricMeter,
-                                   Integer finalWaterMeter) {
+                                   Integer finalWaterMeter, Boolean forfeitDeposit) {
         public TerminateRequest(String reason, String confirmRoomCode) {
-            this(reason, confirmRoomCode, null, null);
+            this(reason, confirmRoomCode, null, null, null);
+        }
+
+        public TerminateRequest(String reason, String confirmRoomCode, Integer finalElectricMeter,
+                                Integer finalWaterMeter) {
+            this(reason, confirmRoomCode, finalElectricMeter, finalWaterMeter, null);
         }
     }
 

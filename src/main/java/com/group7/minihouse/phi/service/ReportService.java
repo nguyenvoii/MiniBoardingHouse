@@ -71,6 +71,15 @@ public class ReportService {
                 .add(money("select sum(l.amount) from PartialPaymentLog l where l.invoice.paymentStatus <> 'CANCELLED' "
                 + "and l.paidDate >= :from and l.paidDate < :to "
                 + "and (:p = 0 or l.invoice.calculatedFee.billingPeriod.property.propertyId = :p)", p,
+                ym.atDay(1).atStartOfDay(), ym.plusMonths(1).atDay(1).atStartOfDay()))
+                // Hóa đơn được gạch bằng cọc (lúc hoàn cọc) hoặc tiền trả trước cũng là tiền đã thu về cho hóa đơn đó.
+                .add(money("select sum(v.deductedDebtAmount) from DepositRefundVoucher v where v.status = 'REFUNDED' "
+                + "and v.refundDate >= :from and v.refundDate < :to "
+                + "and (:p = 0 or v.checkout.contract.room.property.propertyId = :p)", p,
+                ym.atDay(1).atStartOfDay(), ym.plusMonths(1).atDay(1).atStartOfDay()))
+                .add(money("select sum(d.deductedAmount) from PrepaymentDeduction d where d.targetInvoice.paymentStatus <> 'CANCELLED' "
+                + "and d.deductedAt >= :from and d.deductedAt < :to "
+                + "and (:p = 0 or d.targetInvoice.calculatedFee.billingPeriod.property.propertyId = :p)", p,
                 ym.atDay(1).atStartOfDay(), ym.plusMonths(1).atDay(1).atStartOfDay()));
         BigDecimal billed = money("select sum(i.totalAmount) from Invoice i where i.paymentStatus <> 'CANCELLED' "
                 + "and i.issueDate between :from and :to "
@@ -124,6 +133,14 @@ public class ReportService {
                 + "where l.invoice.paymentStatus <> 'CANCELLED' and year(l.paidDate) = :y "
                 + "and (:p = 0 or l.invoice.calculatedFee.billingPeriod.property.propertyId = :p) "
                 + "group by month(l.paidDate)", y, p).forEach((m, v) -> revenue.merge(m, v, BigDecimal::add));
+        byMonth("select month(v.refundDate), sum(v.deductedDebtAmount) from DepositRefundVoucher v "
+                + "where v.status = 'REFUNDED' and year(v.refundDate) = :y "
+                + "and (:p = 0 or v.checkout.contract.room.property.propertyId = :p) "
+                + "group by month(v.refundDate)", y, p).forEach((m, v) -> revenue.merge(m, v, BigDecimal::add));
+        byMonth("select month(d.deductedAt), sum(d.deductedAmount) from PrepaymentDeduction d "
+                + "where d.targetInvoice.paymentStatus <> 'CANCELLED' and year(d.deductedAt) = :y "
+                + "and (:p = 0 or d.targetInvoice.calculatedFee.billingPeriod.property.propertyId = :p) "
+                + "group by month(d.deductedAt)", y, p).forEach((m, v) -> revenue.merge(m, v, BigDecimal::add));
         Map<Integer, BigDecimal> expense = byMonth("select month(e.expenseDate), sum(e.amount) "
                 + "from OperatingExpense e where year(e.expenseDate) = :y "
                 + "and (:p = 0 or e.property.propertyId = :p) group by month(e.expenseDate)", y, p);

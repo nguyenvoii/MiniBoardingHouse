@@ -506,18 +506,19 @@ public class InvoiceService {
     }
 
     InvoiceNotification addNotification(Invoice inv, String channel, String status) {
-        if ("SYSTEM_APP".equals(channel)) {
-            notifyOnWebsite(inv, status);
+        String saved = status;
+        if ("SYSTEM_APP".equals(channel) && !notifyOnWebsite(inv, status) && "SENT".equals(status)) {
+            saved = "FAILED"; // khách chưa có tài khoản app: không ghi "đã gửi" khi không ai nhận được (giao diện hiểu FAILED = chưa gửi được)
         }
         InvoiceNotification n = new InvoiceNotification();
         n.setInvoice(inv);
         n.setChannel(channel);
         n.setSentAt(LocalDateTime.now());
-        n.setStatus(status);
+        n.setStatus(saved);
         return notificationRepo.save(n);
     }
 
-    private void notifyOnWebsite(Invoice invoice, String status) {
+    private boolean notifyOnWebsite(Invoice invoice, String status) {
         String code = "SENT".equals(status) ? "INVOICE_ISSUED" : status;
         String title = switch (status) {
             case ST_REMINDER -> "Hóa đơn sắp đến hạn";
@@ -526,7 +527,7 @@ public class InvoiceService {
             case "PAYMENT_CONFIRMED" -> "Đã ghi nhận thanh toán";
             default -> "Hóa đơn mới";
         };
-        webNotifications.notifyTenant(invoice.getTenant().getTenantId(), code, title,
+        return webNotifications.notifyTenant(invoice.getTenant().getTenantId(), code, title,
                 "Hóa đơn {{invoice}}, hạn thanh toán {{dueDate}}.",
                 Map.of("invoice", invoice.getInvoiceCode(), "dueDate", String.valueOf(invoice.getDueDate())),
                 "INVOICE", invoice.getInvoiceId());

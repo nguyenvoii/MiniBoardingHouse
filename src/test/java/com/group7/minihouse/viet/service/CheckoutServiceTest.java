@@ -93,6 +93,7 @@ class CheckoutServiceTest {
         contract.setTenant(t);
         contract.setDepositAmount(new BigDecimal("3000000"));
         contract.setStatus("ACTIVE");
+        contract.setStartDate(LocalDate.now().minusMonths(6));
         request = new CheckoutRequest();
         request.setCheckoutId(50);
         request.setContract(contract);
@@ -257,6 +258,7 @@ class CheckoutServiceTest {
         v.setActualRefundAmount(new BigDecimal("2200000"));
         v.setStatus("PENDING");
         when(voucherRepo.findById(9)).thenReturn(Optional.of(v));
+        when(query.getSingleResult()).thenReturn(1L); // đã có hóa đơn tháng cuối
         when(voucherRepo.save(any(DepositRefundVoucher.class))).thenAnswer(i -> i.getArgument(0));
         when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
         when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
@@ -265,6 +267,50 @@ class CheckoutServiceTest {
         assertEquals("REFUNDED", r.status());
         assertEquals(0, new BigDecimal("3000000").compareTo(r.actualRefundAmount()));
         assertEquals(0, BigDecimal.ZERO.compareTo(r.deductedDebtAmount()));
+    }
+
+    // ---- chưa có hóa đơn tháng cuối thì không lập/chi phiếu hoàn cọc (cọc còn để trừ khoản tháng cuối)
+
+    @Test
+    void refundVoucherNeedsTheFinalMonthInvoiceFirst() {
+        CheckoutInspection ins = new CheckoutInspection();
+        ins.setCheckout(request);
+        when(inspectionRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(ins));
+        BusinessException e = assertThrows(BusinessException.class, () -> service.createRefundVoucher(50));
+        assertTrue(e.getMessage().contains("hóa đơn tháng cuối"));
+        verify(voucherRepo, never()).save(any());
+    }
+
+    @Test
+    void payRefundIsBlockedWhileTheFinalMonthIsNotInvoiced() {
+        DepositRefundVoucher v = new DepositRefundVoucher();
+        v.setRefundId(9);
+        v.setCheckout(request);
+        v.setStatus("PENDING");
+        when(voucherRepo.findById(9)).thenReturn(Optional.of(v));
+        assertThrows(BusinessException.class, () -> service.payRefund(9));
+        assertEquals("PENDING", v.getStatus());
+    }
+
+    // ---- ghi lùi ngày trả: nhân viên được, người thuê tự báo thì không
+
+    @Test
+    void staffCanBackdateCheckoutButTenantCannot() {
+        LocalDate left = LocalDate.now().minusDays(15);
+        var r = service.create(new CreateCheckoutRequest(1, left), null);
+        assertEquals(left, r.expectedCheckoutDate());
+        assertThrows(BusinessException.class, () -> service.create(new CreateCheckoutRequest(1, left), 3));
+        assertThrows(BusinessException.class, () -> service.create(
+                new CreateCheckoutRequest(1, contract.getStartDate().minusDays(1)), null));
+    }
+
+    @Test
+    void finalizeChargesOnlyUntilTheAgreedDateWhenItIsInThePast() {
+        LocalDate left = LocalDate.now().minusDays(10);
+        request.setExpectedCheckoutDate(left);
+        refundedVoucher();
+        service.finalizeCheckout(50, 5);
+        assertEquals(left, request.getActualCheckoutDate());
     }
 
     @Test
