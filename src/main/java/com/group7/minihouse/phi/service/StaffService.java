@@ -13,6 +13,7 @@ import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.entity.UserRole;
 import com.group7.minihouse.shared.entity.UserRoleId;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.util.PhoneNumbers;
 import com.group7.minihouse.shared.util.PasswordGenerator;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -39,7 +40,6 @@ public class StaffService {
 
     static final Set<String> STAFF_ROLES = Set.of("MANAGER", "CASHIER", "METER_READER");
     private static final Set<String> STATUSES = Set.of("ACTIVE", "LOCKED", "INACTIVE");
-    private static final Pattern PHONE = Pattern.compile("\\+?[0-9]{9,15}");
     private static final Pattern EMAIL = Pattern.compile("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
     private static final int DEFAULT_SIZE = 20;
     private static final int MAX_SIZE = 100;
@@ -73,6 +73,9 @@ public class StaffService {
         return createWithRoles(req, List.of("LANDLORD"), "CREATE_OWNER", "Them dong chu tro ", actorId, ip);
     }
 
+    // LÕI TẠO TÀI KHOẢN (nhân viên và chủ trọ dùng chung): kiểm tra họ tên/email/SĐT hợp lệ và không trùng -> sinh mật khẩu tạm
+    // -> lưu user với mustChangePassword=true -> gán vai trò -> ghi nhật ký. Mật khẩu tạm chỉ trả về MỘT lần trong response,
+    // DB chỉ lưu bản băm BCrypt.
     private StaffCreatedResponse createWithRoles(CreateStaffRequest req, List<String> roleCodes, String action,
                                                  String label, Integer actorId, String ip) {
         Contact c = validateContact(req.fullName(), req.email(), req.phoneNumber());
@@ -126,6 +129,7 @@ public class StaffService {
         return new PageResponse<>(result.map(u -> toResponse(u, rolesByUser.getOrDefault(u.getUserId(), List.of()))));
     }
 
+    // [UC9] Sửa thông tin + đổi vai trò (nếu có gửi roles). Email/SĐT không được trùng tài khoản khác; nhật ký ghi cả vai trò cũ -> mới.
     @Transactional
     public StaffResponse update(Integer id, UpdateStaffRequest req, Integer actorId, String ip) {
         StaffRef ref = staff(id);
@@ -158,6 +162,8 @@ public class StaffService {
         return toResponse(user, roleCodes);
     }
 
+    // [UC13] KHÓA / MỞ KHÓA tài khoản. Không được tự khóa chính mình. Khóa có hiệu lực NGAY vì mỗi request đều kiểm tra lại
+    // trạng thái trong DB (UserStatusCheckerImpl), nên token cũ chưa hết hạn cũng không còn dùng được.
     @Transactional
     public StaffResponse setStatus(Integer id, String status, Integer actorId, String ip) {
         if (!"ACTIVE".equals(status) && !"LOCKED".equals(status)) {
@@ -184,6 +190,8 @@ public class StaffService {
     }
 
     /** Khoa/mo khoa chu tro khac. Khong tu khoa minh nen luon con it nhat 1 LANDLORD ACTIVE (chinh nguoi thao tac). */
+    // KHÓA / MỞ KHÓA chủ trọ khác (Cài đặt > Chủ trọ). Không được tự khóa mình nên luôn còn ít nhất một chủ trọ ACTIVE;
+    // chỉ áp dụng cho tài khoản có vai trò LANDLORD, nếu không thì coi như không tìm thấy.
     @Transactional
     public StaffResponse setOwnerStatus(Integer id, String status, Integer actorId, String ip) {
         if (!"ACTIVE".equals(status) && !"LOCKED".equals(status)) {
@@ -240,9 +248,9 @@ public class StaffService {
         if (e != null && (e.length() > 255 || !EMAIL.matcher(e).matches())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Email không hợp lệ");
         }
-        if (p != null && !PHONE.matcher(p).matches()) {
+        if (p != null && !PhoneNumbers.isValid(p)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST,
-                    "Số điện thoại chỉ gồm 9-15 chữ số (có thể bắt đầu bằng +), không có dấu cách");
+                    PhoneNumbers.MESSAGE);
         }
         return new Contact(name, e, p);
     }

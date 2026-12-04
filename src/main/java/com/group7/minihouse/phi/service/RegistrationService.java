@@ -9,6 +9,7 @@ import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.entity.UserRole;
 import com.group7.minihouse.shared.entity.UserRoleId;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.util.PhoneNumbers;
 import com.group7.minihouse.shared.notification.NotificationSender;
 import com.group7.minihouse.shared.notification.OtpMail;
 import java.util.regex.Pattern;
@@ -27,7 +28,6 @@ public class RegistrationService {
 
     private static final String TYPE = "EMAIL";
     private static final String BAD_CODE = "Mã xác thực không đúng hoặc đã hết hạn";
-    private static final Pattern PHONE = Pattern.compile("\\+?[0-9]{9,15}");
     private static final Pattern EMAIL = Pattern.compile("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
 
     /** Co khi app.otp.provider=eotp: ma xac thuc SO DIEN THOAI gui qua Zalo (eOTP) thay vi ma noi bo. */
@@ -54,6 +54,8 @@ public class RegistrationService {
         this.activityLogService = activityLogService;
     }
 
+    // [UC1] Đăng ký chủ trọ (backend còn, KHÔNG mở công khai: SecurityConfig không cho người chưa đăng nhập gọi). Tạo tài khoản LANDLORD
+    // ở trạng thái INACTIVE rồi gửi OTP qua email; đăng ký lại trên tài khoản đang chờ xác thực thì ghi đè (chống chiếm email).
     @Transactional
     public void register(RegisterRequest req, String ip) {
         String name = req.fullName() == null ? "" : req.fullName().trim();
@@ -68,9 +70,9 @@ public class RegistrationService {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Email không hợp lệ");
         }
         String phone = blankToNull(req.phoneNumber());
-        if (phone != null && !PHONE.matcher(phone).matches()) {
+        if (phone != null && !PhoneNumbers.isValid(phone)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST,
-                    "Số điện thoại chỉ gồm 9-15 chữ số (có thể bắt đầu bằng +), không có dấu cách");
+                    PhoneNumbers.MESSAGE);
         }
         if (!AccountService.isStrong(req.password())) {
             throw new BusinessException(HttpStatus.BAD_REQUEST,
@@ -106,6 +108,7 @@ public class RegistrationService {
         sendCode(saved);
     }
 
+    // [UC2] Nhập đúng OTP email thì tài khoản chuyển INACTIVE -> ACTIVE.
     @Transactional
     public void verifyEmail(String email, String code, String ip) {
         User user = userRepository.findByEmailOrPhoneNumber(email.trim(), email.trim())
@@ -122,6 +125,9 @@ public class RegistrationService {
     /** UC2: gui OTP xac thuc so dien thoai. Ban demo dung NotificationSender ghi log. */
     @Transactional
     public void requestPhoneVerification(Integer actorId, String phone) {
+        if (!PhoneNumbers.isValid(phone == null ? null : phone.trim())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, PhoneNumbers.MESSAGE);
+        }
         User user = userRepository.findById(actorId)
                 .filter(account -> phone != null && phone.trim().equals(account.getPhoneNumber()))
                 .orElseThrow(() -> new BusinessException(HttpStatus.BAD_REQUEST, BAD_CODE));

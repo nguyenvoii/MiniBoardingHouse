@@ -6,10 +6,10 @@ import com.group7.minihouse.phi.repository.UserRepository;
 import com.group7.minihouse.phi.repository.UserRoleRepository;
 import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.util.PhoneNumbers;
 import com.group7.minihouse.shared.storage.FileStorage;
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -22,7 +22,6 @@ public class AccountService {
     public static final String AVATAR_FOLDER = "avatars";
     static final String AVATAR_URL_PREFIX = "/api/auth/avatars/";
     static final long AVATAR_MAX_BYTES = 2 * 1024 * 1024;
-    private static final Pattern PHONE = Pattern.compile("\\+?[0-9]{9,15}");
 
     private final UserRepository userRepository;
     private final UserRoleRepository userRoleRepository;
@@ -40,6 +39,7 @@ public class AccountService {
         this.activityLogService = activityLogService;
     }
 
+    // [UC5] Đổi mật khẩu: phải đúng mật khẩu hiện tại, mật khẩu mới >= 8 ký tự có cả chữ và số và khác mật khẩu cũ. Đổi xong hết cờ "bắt đổi mật khẩu".
     @Transactional
     public void changePassword(Integer userId, String currentPassword, String newPassword, String ip) {
         User user = load(userId);
@@ -65,6 +65,8 @@ public class AccountService {
         return toProfile(user, userRoleRepository.findRoleCodesByUserId(userId));
     }
 
+    // [UC5] Sửa hồ sơ. Không gửi phoneNumber = giữ nguyên SĐT. Người thuê KHÔNG được tự đổi SĐT (vì tài khoản nối với hồ sơ khách bằng SĐT).
+    // Không cho xóa SĐT nếu tài khoản chưa có email (sẽ không còn cách đăng nhập).
     @Transactional
     public ProfileResponse updateProfile(Integer userId, UpdateProfileRequest req, String ip) {
         User user = load(userId);
@@ -77,9 +79,9 @@ public class AccountService {
         // Khong gui phoneNumber = giu nguyen; gui chuoi rong/khoang trang = xoa SDT
         String oldPhone = blankToNull(user.getPhoneNumber());
         String newPhone = req.phoneNumber() == null ? oldPhone : blankToNull(req.phoneNumber());
-        if (newPhone != null && !PHONE.matcher(newPhone).matches()) {
+        if (newPhone != null && !PhoneNumbers.isValid(newPhone)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST,
-                    "Số điện thoại chỉ gồm 9-15 chữ số (có thể bắt đầu bằng +), không có dấu cách");
+                    PhoneNumbers.MESSAGE);
         }
 
         if (!Objects.equals(newPhone, oldPhone)) {
