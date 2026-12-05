@@ -9,6 +9,7 @@ import com.group7.minihouse.shared.entity.Tenant;
 import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.storage.FileStorage;
+import com.group7.minihouse.viet.dto.MaintenanceDtos;
 import com.group7.minihouse.viet.dto.MaintenanceDtos.AssignRequest;
 import com.group7.minihouse.viet.dto.MaintenanceDtos.CreateMaintenanceRequest;
 import com.group7.minihouse.viet.dto.MaintenanceDtos.InvoiceAdjustmentRequest;
@@ -25,6 +26,7 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.data.domain.Sort;
@@ -58,16 +60,18 @@ public class MaintenanceService {
     private final TenantRoomResolver tenantRoomResolver;
     private final NotificationSender notificationSender;
     private final FileStorage storage;
+    private final RepairPriceService repairPrices;
 
     public MaintenanceService(MaintenanceRequestRepository requestRepository, MaintenanceLogRepository logRepository,
                               IncidentCategoryRepository categoryRepository, TenantRoomResolver tenantRoomResolver,
-                              NotificationSender notificationSender, FileStorage storage) {
+                              NotificationSender notificationSender, FileStorage storage, RepairPriceService repairPrices) {
         this.requestRepository = requestRepository;
         this.logRepository = logRepository;
         this.categoryRepository = categoryRepository;
         this.tenantRoomResolver = tenantRoomResolver;
         this.notificationSender = notificationSender;
         this.storage = storage;
+        this.repairPrices = repairPrices;
     }
 
     /** tenantFromToken != null: nguoi thue tu gui (phong suy ra tu hop dong); null: nhan vien ghi nhan ho. */
@@ -81,11 +85,16 @@ public class MaintenanceService {
         if (req == null) {
             throw new BusinessException("Thiếu nội dung yêu cầu");
         }
-        String category = VietSupport.requireText(req.category(), "nhom su co (category)").toUpperCase();
-        String description = VietSupport.requireText(req.description(), "mo ta su co");
-        String priority = VietSupport.enumOrNull(req.priority(), PRIORITIES, "priority");
+        String category = VietSupport.requireText(req.category(), "nhóm sự cố").toUpperCase(Locale.ROOT);
+        String priority = VietSupport.enumOrNull(req.priority(), PRIORITIES, "mức độ");
         if (categoryRepository.findActive(category, "INCIDENT").isEmpty()) {
             throw new BusinessException("Nhóm sự cố \"" + category + "\" không tồn tại hoặc đã tắt");
+        }
+        var pricedItems = repairPrices.snapshot(category, req.items());
+        String description = VietSupport.blankToNull(req.description());
+        if (description == null) {
+            if (pricedItems.isEmpty()) throw new BusinessException("Nhập mô tả sự cố");
+            description = String.join(", ", pricedItems.stream().map(RepairPriceService.PricedItem::name).toList());
         }
         Room room;
         Tenant tenant = null;
@@ -94,7 +103,7 @@ public class MaintenanceService {
             tenant = em.getReference(Tenant.class, tenantFromToken);
         } else {
             if (req.roomId() == null) {
-                throw new BusinessException("Thiếu roomId");
+                throw new BusinessException("Chọn phòng cần sửa chữa");
             }
             room = em.find(Room.class, req.roomId());
             if (room == null) {
@@ -111,6 +120,7 @@ public class MaintenanceService {
         r.setRoom(room);
         r.setTenant(tenant);
         r.setCategory(category);
+        r.setPricedItems(MaintenanceDtos.storePricedItems(pricedItems));
         r.setDescription(description);
         String photoUrl = VietSupport.blankToNull(req.issuePhotoUrl());
         if (photo != null) {
@@ -148,7 +158,7 @@ public class MaintenanceService {
     public PageResponse<MaintenanceResponse> search(String status, String priority, String category, Integer roomId,
                                                     int page, int size) {
         String st = VietSupport.enumOrNull(status, STATUSES, "status");
-        String pr = VietSupport.enumOrNull(priority, PRIORITIES, "priority");
+        String pr = VietSupport.enumOrNull(priority, PRIORITIES, "mức độ");
         String cat = VietSupport.blankToNull(category);
         return new PageResponse<>(requestRepository
                 .search(st, pr, cat == null ? null : cat.toUpperCase(), roomId,
@@ -222,6 +232,7 @@ public class MaintenanceService {
         if (cost.signum() < 0) {
             throw new BusinessException("Chi phí sửa chữa không được âm");
         }
+        VietSupport.validateMoneyPrecision(cost, "Chi phí sửa chữa");
         MaintenanceLog log = logRepository.findFirstByRequest_RequestIdOrderByMaintenanceLogIdDesc(id)
                 .orElseThrow(() -> new BusinessException("Chưa phân công nhân viên xử lý"));
         log.setRepairCost(cost);

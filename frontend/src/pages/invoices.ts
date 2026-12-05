@@ -8,6 +8,43 @@ import { confirmDialog, dl, emptyState, field, formError, input, openDialog, pag
 import { openPaymentDialog } from './payments';
 import { PROPERTY_ID } from '../lib/api';
 
+export interface InvoiceBreakdown {
+  invoiceId: number;
+  invoiceCode: string;
+  monthYear: string;
+  dueDate: string | null;
+  overdueDays: number;
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  items: Array<{ itemName: string; quantity: number | null; unitPrice: number | null; subtotal: number }>;
+}
+
+const invoiceNumber = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+export const invoiceAmount = (amount: number): string => invoiceNumber.format(amount);
+export const invoiceMoney = (amount: number): string => `${invoiceAmount(amount)} ₫`;
+
+export function invoicePeriod(i: InvoiceBreakdown): string {
+  return `${monthLabel(i.monthYear)} · Hạn ${date(i.dueDate)}${i.overdueDays ? ` · Quá hạn ${i.overdueDays} ngày` : ''}`;
+}
+
+export function invoiceBreakdown(i: InvoiceBreakdown): HTMLElement {
+  const amountCell = (amount: number) => h('td', { class: 'num', style: 'white-space:nowrap' }, invoiceMoney(amount));
+  const totalRow = (label: string, amount: number, strong = false) =>
+    h('tr', { class: strong ? 'total-row' : undefined }, h('td', null, label), amountCell(amount));
+  return h('div', { class: 'tbl-wrap' },
+    h('table', { class: 'tbl', 'aria-label': `Bảng kê hóa đơn ${i.invoiceCode}` },
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Khoản thu'), h('th', { scope: 'col', class: 'num' }, 'Thành tiền'))),
+      h('tbody', null, ...i.items.map((line) => h('tr', null,
+        h('td', null, line.itemName,
+          line.quantity != null && line.unitPrice != null
+            ? h('span', { class: 'sub' }, `${invoiceNumber.format(line.quantity)}${line.itemName === 'Điện' ? ' kWh' : line.itemName === 'Nước' ? ' m³' : ''} × ${invoiceMoney(line.unitPrice)}`)
+            : null),
+        amountCell(line.subtotal)))),
+      h('tfoot', null, totalRow('Tổng hóa đơn', i.totalAmount), totalRow('Đã thanh toán', i.paidAmount),
+        totalRow('Còn nợ', i.remainingAmount, true))));
+}
+
 export async function invoicesPage(view: HTMLElement, _p: Record<string, string>, query: URLSearchParams): Promise<void> {
   const month = getMonth();
   const state = { q: query.get('q') ?? '', status: query.get('status') ?? '' };

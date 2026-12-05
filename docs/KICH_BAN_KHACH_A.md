@@ -10,20 +10,20 @@ Chị An đến xem phòng, thấy hợp. Chủ trọ mở menu Khách hàng, b�
 
 Tiền: chưa thu gì.
 
-GIAI ĐOẠN 2. NHẬN PHÒNG (menu Nhận khách, làm một mạch 4 bước)
+GIAI ĐOẠN 2. NHẬN PHÒNG (menu Nhận khách, 4 bước)
 
-Bước 1. Khách hàng: chọn chị An (hoặc thêm khách mới ngay tại đây).
-Bước 2. Phòng và hợp đồng: chọn phòng H101 (chỉ hiện phòng trống), ngày bắt đầu, thời hạn 12 tháng, giá thuê, tiền cọc, hạn trả mỗi tháng (ví dụ ngày 5), phạt trễ hạn. Bấm Lập hợp đồng.
-Bước 3. Bàn giao phòng: cùng chị An đọc chỉ số điện nước ban đầu, ghi số chìa khóa, ghi tình trạng phòng và đồ đạc. Đây là biên bản nhận phòng, sau này dùng để đối chiếu khi trả phòng.
-Bước 4. Thu cọc và tài khoản:
+Bước 1. Chọn khách thuê (bắt buộc). Chủ trọ hoặc quản lý chọn chị An, hoặc thêm hồ sơ nếu là khách mới.
+Bước 2. Lập hợp đồng (bắt buộc). Chọn phòng trống H101, ngày bắt đầu, thời hạn 12 tháng, giá thuê, tiền cọc, hạn trả mỗi tháng và phạt trễ hạn. Bấm Lập hợp đồng và tiếp tục. Phòng chuyển sang Đang thuê ngay khi hợp đồng được lưu.
+Bước 3. Bàn giao phòng (bắt buộc). Cùng chị An đối chiếu số điện nước mặc định với công tơ thực tế, ghi số chìa khóa và tình trạng phòng, đồ đạc. Nếu số thấp hơn mốc đã ghi và có thay công tơ, ghi lịch sử thay trước rồi mở lại hồ sơ. Lưu biên bản để đối chiếu khi trả phòng.
+Bước 4. Thu cọc và cấp tài khoản.
   Thu tiền cọc: nhập số tiền vừa nhận (2.950.000 đồng, tiền mặt hoặc chuyển khoản), bấm Ghi nhận thu cọc. Hệ thống lập phiếu thu và ghi đã thu bao nhiêu. Có thể thu làm nhiều lần cho tới khi đủ. Chưa thu đủ cọc thì chưa bấm Hoàn tất nhận phòng được.
-  Khách ký hợp đồng: chị An ký trên màn hình.
-  Cấp tài khoản: hệ thống tạo mật khẩu tạm, chủ trọ đưa cho chị An. Chị đăng nhập bằng số điện thoại.
-  Người ở cùng và xe: khai báo ngay tại bước này để tính đúng phí theo đầu người và phí gửi xe từ tháng đầu.
+  Khách ký hợp đồng (có thể làm sau): chị An ký trên màn hình.
+  Cấp tài khoản (có thể làm sau): hệ thống tạo mật khẩu tạm, chủ trọ đưa cho chị An. Chị đăng nhập bằng số điện thoại và mật khẩu.
+  Người ở cùng và xe: nếu có, khai báo tại bước này để tính đúng phí theo đầu người và phí gửi xe từ tháng đầu.
 
-Kết quả: phòng H101 chuyển sang Đang thuê, chị An có hợp đồng, biên bản nhận phòng, phiếu thu cọc và tài khoản.
+Kết quả: bấm Hoàn tất nhận phòng để xem tổng kết hợp đồng, biên bản, cọc đã thu, chữ ký và hướng dẫn đăng nhập. Với hợp đồng không có tiền cọc, có thể hoàn tất ngay sau khi lưu biên bản.
 
-Làm dở giữa chừng: nếu đóng trình duyệt giữa các bước, Tổng quan hiện việc "Hợp đồng mới chưa bàn giao phòng". Bấm vào là quay lại đúng bước đang dở. Trong cửa sổ hợp đồng cũng có khung "Tình trạng nhận phòng" cho biết còn thiếu biên bản hay tiền cọc, kèm nút làm tiếp.
+Làm dở giữa chừng: dùng Quay lại để xem bước trước. Khi rời màn hình, các mục đã lưu vẫn được giữ, phần đang nhập cần nhập lại. Từ lúc lập hợp đồng, mở Nhận khách, tìm phòng H101 hoặc tên chị An trong Tiếp tục hồ sơ đã lập, rồi bấm Mở hồ sơ để tiếp tục bàn giao hoặc thu cọc. Nếu rời trước khi lập hợp đồng, chọn lại hồ sơ khách đã lưu và nhập điều khoản.
 
 Tiền: cọc 2.950.000 đồng đã thu, giữ đến lúc trả phòng. Tiền phòng tháng đầu CHƯA thu lúc này, vì tiền phòng thu theo hóa đơn hằng tháng (giai đoạn 3).
 

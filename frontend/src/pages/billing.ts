@@ -259,12 +259,13 @@ function addItemDialog(feeId: number, done: (f: Fee) => void): void {
   const d = openDialog('Thêm khoản vào phòng này');
   const err = h('div');
   const name = input({ placeholder: 'Ví dụ: Sửa máy lạnh, Khuyến mãi tháng 12' });
-  const qty = input({ type: 'number', min: '0', step: 'any', value: '1', class: 'input num-in' });
-  const price = input({ type: 'number', step: '1000', class: 'input num-in', placeholder: 'Số âm là giảm trừ' });
+  const qty = input({ type: 'number', min: '0.001', step: '0.001', required: true, value: '1', class: 'input num-in' });
+  const price = input({ type: 'number', step: '0.01', required: true, class: 'input num-in', placeholder: 'Số âm là giảm trừ' });
   d.body.append(err, field('Tên khoản', name), h('div', { class: 'form-grid' }, field('Số lượng', qty), field('Đơn giá (₫)', price, 'Số dương là phụ thu, số âm là giảm trừ')));
   const ok = h('button', { class: 'btn' }, 'Thêm');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (![qty, price].every((control) => control.checkValidity())) { err.replaceChildren(formError('Nhập số lượng lớn hơn 0 và đơn giá hợp lệ.')); return; }
     try { const f = await api.post<Fee>(`/api/billing/fees/${feeId}/items`, { itemName: name.value, quantity: Number(qty.value), unitPrice: Number(price.value) }); d.close(); done(f); }
     catch (e) { err.replaceChildren(formError(errText(e))); }
   }));

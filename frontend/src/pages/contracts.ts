@@ -1,3 +1,5 @@
+import { optionPicker, roomOption } from '../ui/roomPicker';
+import { closingMeters } from '../ui/closingMeters';
 import { contractTemplateField, manageContractTemplates } from './contractTemplates';
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
@@ -7,7 +9,7 @@ import { date, dateTime, money, isoDay } from '../lib/format';
 import { loadLive } from '../data/live';
 import type { Contract, ContractDetail } from '../data/types';
 import { tenantPicker } from '../ui/tenantPicker';
-import { residentsBox } from '../ui/occupancy';
+import { primaryResidenceBox, primaryResidences, residentsBox, tempBadge } from '../ui/occupancy';
 import { confirmDialog, dl, emptyState, field, formError, input, openDialog, pageHead, plate, select, statusBadge, table, toast } from '../ui/kit';
 
 export const ADJ: Record<string, string> = {
@@ -22,7 +24,11 @@ export async function contractsPage(view: HTMLElement, _p: Record<string, string
   const q = input({ type: 'search', placeholder: 'Mã hợp đồng, tên khách hoặc phòng', 'aria-label': 'Tìm hợp đồng' });
   const status = select([['', 'Mọi trạng thái'], ['ACTIVE', 'Đang hiệu lực'], ['EXPIRING_SOON', 'Sắp hết hạn'], ['EXPIRED', 'Đã hết hạn'], ['TERMINATED', 'Đã chấm dứt']], '', { 'aria-label': 'Lọc theo trạng thái hợp đồng' });
   const load = async () => {
-    const r = await api.get<Page<Contract>>(`/api/contracts?keyword=${encodeURIComponent(state.keyword)}&status=${state.status}&size=50`);
+    const [r, residenceRows] = await Promise.all([
+      api.get<Page<Contract>>(`/api/contracts?keyword=${encodeURIComponent(state.keyword)}&status=${state.status}&size=50`),
+      primaryResidences().catch(() => null),
+    ]);
+    const residences = new Map(residenceRows?.map((row) => [row.contractId, row.residence]));
     holder.replaceChildren(table<Contract>([
       { key: 'c', label: 'Mã hợp đồng', render: (c) => h('span', { class: 'cell-main' }, c.contractCode) },
       { key: 'r', label: 'Phòng', render: (c) => plate(c.roomCode), sort: (a, b) => a.roomCode.localeCompare(b.roomCode) },
@@ -30,6 +36,10 @@ export async function contractsPage(view: HTMLElement, _p: Record<string, string
       { key: 'p', label: 'Thời hạn', render: (c) => `${date(c.startDate)} – ${date(c.endDate)}`, sort: (a, b) => a.endDate.localeCompare(b.endDate) },
       { key: 'm', label: 'Giá thuê (₫)', num: true, render: (c) => money(c.monthlyRentPrice), sort: (a, b) => a.monthlyRentPrice - b.monthlyRentPrice },
       { key: 's', label: 'Trạng thái', render: (c) => statusBadge(c.status) },
+      { key: 'tr', label: 'Tạm trú', render: (c) => {
+        const residence = residences.get(c.contractId);
+        return residence ? tempBadge(residence) : residenceRows ? '–' : 'Chưa tải được';
+      } },
       { key: 'g', label: 'Ký', render: (c) => c.digitalSignatureUrl ? h('span', { class: 'st ok' }, icon('check', 14), 'Đã ký') : h('span', { class: 'st wait' }, icon('clock', 14), 'Chưa ký') },
     ], r.items, { onRow: (c) => openContract(c.contractId, load),
       empty: emptyState('Chưa có hợp đồng', state.keyword || state.status ? 'Không hợp đồng nào khớp bộ lọc.' : 'Lập hợp đồng đầu tiên từ một phòng đang trống.') }));
@@ -50,31 +60,36 @@ export async function contractsPage(view: HTMLElement, _p: Record<string, string
 }
 
 async function createContract(roomId: number | null, done: () => void): Promise<void> {
-  const { rooms: liveRooms } = await loadLive();
+  const data = await loadLive().catch(() => null);
+  if (!data) { toast('Không tải được danh sách phòng, thử lại.', 'err'); return; }
+  const { rooms: liveRooms } = data;
   const d = openDialog('Lập hợp đồng thuê', { width: 640 });
   const err = h('div');
-  const vacant = liveRooms.filter((r) => r.status === 'VACANT');
-  const room = select(vacant.map((r) => [String(r.roomId), `${r.code} · ${money(r.price)} ₫/tháng`] as [string, string]), roomId ? String(roomId) : '');
   const tenant = tenantPicker({ label: 'Tìm người thuê' });
   const start = input({ type: 'date', value: isoDay() });
   const end = input({ type: 'date' });
-  const rent = input({ type: 'number', min: '0', step: '10000', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
-  const dep = input({ type: 'number', min: '0', step: '10000', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
+  const rent = input({ type: 'number', min: '0', step: '0.01', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
+  const dep = input({ type: 'number', min: '0', step: '0.01', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
   const cycle = select([['1', 'Mỗi tháng']]); // hóa đơn luôn lập theo tháng
-  const due = input({ type: 'number', min: '1', max: '28', value: '5', class: 'input num-in' });
-  const late = input({ type: 'number', min: '0', step: '1000', value: '10000', class: 'input num-in' });
+  const due = input({ type: 'number', min: '1', max: '28', step: '1', required: true, value: '5', class: 'input num-in' });
+  const late = input({ type: 'number', min: '0', step: '0.01', value: '10000', class: 'input num-in' });
   // giữ chỗ đã duyệt: chọn đúng phòng và khách thì tiền giữ chỗ thành tiền cọc
-  const bookings = await api.get<Array<{ bookingId: number; roomId: number; roomCode: string; tenantId: number; tenantName: string; depositPaid: number | null }>>('/api/chi/bookings?status=APPROVED').catch(() => []);
+  const bookings = await api.get<Array<{ bookingId: number; roomId: number; roomCode: string; tenantId: number; tenantName: string; depositPaid: number | null }>>('/api/chi/bookings?status=APPROVED').catch(() => null);
+  const options = () => liveRooms.filter((r) => r.status === 'VACANT' && (!r.holdUntil || bookings?.some((b) => b.roomId === r.roomId && b.tenantId === Number(tenant.value()))))
+    .map((r) => roomOption(r, money(r.price) + ' ₫/tháng'));
+  const room = optionPicker(options, 'Tìm phòng', options().find(([id]) => Number(id) === roomId));
+  const bookingError = bookings ? null : formError('Không tải được danh sách giữ chỗ. Mở lại hộp thoại để thử lại.');
   const template = contractTemplateField();
   const booking = select([['', 'Không gắn giữ chỗ']], '');
   const syncBooking = () => {
-    const r = Number(room.value); const t = Number(tenant.value());
-    const fit = bookings.filter((b) => b.roomId === r && b.tenantId === t);
-    booking.replaceChildren(...[['', fit.length ? 'Không gắn giữ chỗ' : 'Không có giữ chỗ đã duyệt cho phòng và khách này'], ...fit.map((b) => [String(b.bookingId), `Giữ chỗ #${b.bookingId}${b.depositPaid ? ` · đã giữ ${money(b.depositPaid)} ₫` : ''}`])].map(([v, l]) => h('option', { value: v }, l)));
+    const r = Number(room.value()); const t = Number(tenant.value());
+    const fit = (bookings ?? []).filter((b) => b.roomId === r && b.tenantId === t);
+    booking.replaceChildren(...[['', !bookings ? 'Không tải được giữ chỗ' : fit.length ? 'Không gắn giữ chỗ' : 'Không có giữ chỗ đã duyệt cho phòng và khách này'], ...fit.map((b) => [String(b.bookingId), `Giữ chỗ #${b.bookingId}${b.depositPaid ? ` · đã giữ ${money(b.depositPaid)} ₫` : ''}`])].map(([v, l]) => h('option', { value: v }, l)));
   };
-  room.addEventListener('change', syncBooking); tenant.onChange(syncBooking); syncBooking();
+  room.onChange(syncBooking); tenant.onChange(syncBooking); syncBooking();
   d.body.append(err,
-    h('div', { class: 'form-grid' }, field('Phòng (chỉ phòng trống)', room), field('Người thuê', tenant.root),
+    ...(bookingError ? [bookingError] : []),
+    h('div', { class: 'form-grid' }, field('Phòng', room.root), field('Người thuê', tenant.root),
       field('Ngày bắt đầu', start), field('Ngày kết thúc', end),
       field('Giá thuê (₫/tháng)', rent), field('Tiền cọc (₫)', dep),
       field('Chu kỳ thanh toán', cycle), field('Hạn trả mỗi kỳ (ngày trong tháng)', due, 'Từ 1 đến 28'),
@@ -83,11 +98,11 @@ async function createContract(roomId: number | null, done: () => void): Promise<
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
-    if (!room.value || !end.value) { err.replaceChildren(formError('Chọn phòng và ngày kết thúc.')); return; }
+    if (!room.value() || !start.value || !end.value) { err.replaceChildren(formError('Chọn phòng và nhập thời hạn hợp đồng.')); return; }
     if (!tenant.value()) { err.replaceChildren(formError('Chọn người thuê (gõ tên hoặc số điện thoại để tìm). Khách mới thì thêm ở màn Khách hàng trước.')); return; }
     try {
       const c = await api.post<Contract>('/api/contracts', {
-        roomId: Number(room.value), tenantId: Number(tenant.value()), startDate: start.value, endDate: end.value,
+        roomId: Number(room.value()), tenantId: Number(tenant.value()), startDate: start.value, endDate: end.value,
         monthlyRentPrice: rent.value ? Number(rent.value) : null, depositAmount: dep.value ? Number(dep.value) : null,
         paymentCycleMonths: Number(cycle.value), paymentDueDay: Number(due.value), lateFeePerDay: Number(late.value),
         templateId: template.value(), bookingId: booking.value ? Number(booking.value) : null,
@@ -101,7 +116,8 @@ async function createContract(roomId: number | null, done: () => void): Promise<
 }
 
 /** Người ở ghép của phòng trong hợp đồng: một người đứng tên, những người còn lại khai ở đây (CCCD, ngày vào ở, tạm trú). */
-function residentsSection(roomId: number): HTMLElement {
+function residentsSection(c: Contract): HTMLElement {
+  const roomId = c.roomId;
   const box = h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Người ở cùng'), h('p', { class: 'muted' }, 'Đang tải…'));
   void api.get<{ maxOccupants: number }>(`/api/chi/rooms/${roomId}`).then((r) => r.maxOccupants, () => 0)
     .then((max) => box.replaceChildren(h('h3', { style: 'margin-bottom:10px' }, 'Người ở cùng'), residentsBox(roomId, max)));
@@ -130,7 +146,10 @@ async function openContract(id: number, reload: () => void): Promise<void> {
       ['Chữ ký', c.digitalSignatureUrl ? h('img', { src: c.digitalSignatureUrl, alt: 'Chữ ký', style: 'height:56px;border:1px solid var(--line);border-radius:6px;background:#fff' }) : 'Chưa ký'],
     ]),
     status,
-    ...(occupying ? [residentsSection(c.roomId)] : []),
+    ...(occupying ? [
+      h('section', null, h('h3', null, 'Tạm trú người đứng tên'), primaryResidenceBox(c.tenantId, c.contractId, undefined, reload)),
+      residentsSection(c),
+    ] : []),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Lịch sử thay đổi'),
       history.length
         ? h('ol', { class: 'timeline' }, ...history.map((a) => h('li', null, h('span', { class: 'pip' }),
@@ -172,10 +191,10 @@ async function sendMsg(id: number): Promise<string> {
 function editTerms(c: Contract, done: () => void): void {
   const d = openDialog('Sửa điều khoản hợp đồng', { width: 640 });
   const err = h('div');
-  const rent = input({ type: 'number', value: String(c.monthlyRentPrice), class: 'input num-in' });
-  const dep = input({ type: 'number', value: String(c.depositAmount), class: 'input num-in' });
+  const rent = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(c.monthlyRentPrice), class: 'input num-in' });
+  const dep = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(c.depositAmount), class: 'input num-in' });
   const due = input({ type: 'number', min: '1', max: '28', value: String(c.paymentDueDay), class: 'input num-in' });
-  const late = input({ type: 'number', value: String(c.lateFeePerDay ?? 0), class: 'input num-in' });
+  const late = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(c.lateFeePerDay ?? 0), class: 'input num-in' });
   const el = input({ value: c.electricTerms ?? '' });
   const wa = input({ value: c.waterTerms ?? '' });
   const refund = h('textarea', { class: 'textarea', 'aria-label': 'Điều kiện hoàn cọc' }, c.depositRefundConditions ?? '') as HTMLTextAreaElement;
@@ -186,9 +205,11 @@ function editTerms(c: Contract, done: () => void): void {
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
+    if (![rent, dep, due, late].every((control) => control.checkValidity())) { err.replaceChildren(formError('Kiểm tra giá thuê, tiền cọc và hạn thanh toán.')); return; }
     // cọc mới thấp hơn số đã thu: cảnh báo trước vì tiền đã nhận không tự hoàn lại
     const dinfo = await api.get<{ collected: number }>(`/api/contracts/${c.contractId}/deposit`).catch(() => null);
-    if (dinfo && Number(dep.value) < dinfo.collected && !(await confirmDialog('Cọc thấp hơn số đã thu', `Đã thu ${money(dinfo.collected)} ₫ nhưng cọc mới chỉ ${money(Number(dep.value))} ₫. Tiền đã thu không tự hoàn lại. Vẫn lưu?`, 'Vẫn lưu', true))) return;
+    if (!dinfo) { err.replaceChildren(formError('Không tải được tiền cọc đã thu. Bấm Lưu để thử lại.')); return; }
+    if (Number(dep.value) < dinfo.collected && !(await confirmDialog('Cọc thấp hơn số đã thu', `Đã thu ${money(dinfo.collected)} ₫ nhưng cọc mới chỉ ${money(Number(dep.value))} ₫. Tiền đã thu không tự hoàn lại. Vẫn lưu?`, 'Vẫn lưu', true))) return;
     try {
       await api.put(`/api/contracts/${c.contractId}/pricing`, { monthlyRentPrice: Number(rent.value), depositAmount: Number(dep.value), paymentDueDay: Number(due.value) });
       await api.put(`/api/contracts/${c.contractId}/payment-terms`, { lateFeePerDay: Number(late.value), depositRefundConditions: refund.value });
@@ -212,22 +233,30 @@ function extend(c: Contract, done: () => void): void {
 }
 
 async function transfer(c: Contract, done: () => void): Promise<void> {
-  const { rooms: liveRooms } = await loadLive();
+  const data = await loadLive().catch(() => null);
+  if (!data) { toast('Không tải được danh sách phòng, thử lại.', 'err'); return; }
+  const { rooms: liveRooms } = data;
   const d = openDialog('Đổi phòng cho khách');
   const err = h('div');
-  const room = select(liveRooms.filter((r) => r.status === 'VACANT' && r.roomId !== c.roomId).map((r) => [String(r.roomId), `${r.code} · ${money(r.price)} ₫`] as [string, string]));
-  const period = input({ type: 'number', placeholder: 'Mã kỳ ghi chỉ số (tùy chọn)' });
-  const e = input({ type: 'number', placeholder: 'Số điện chốt phòng cũ', class: 'input num-in' });
-  const w = input({ type: 'number', placeholder: 'Số nước chốt phòng cũ', class: 'input num-in' });
-  d.body.append(err, field('Phòng mới', room),
-    h('p', { class: 'muted' }, 'Muốn chốt chỉ số phòng cũ thì nhập đủ cả ba ô dưới.'),
-    h('div', { class: 'form-grid' }, field('Kỳ ghi chỉ số', period), field('Số điện chốt', e), field('Số nước chốt', w)));
+  const room = optionPicker(() => liveRooms.filter((r) => r.status === 'VACANT' && !r.holdUntil && r.roomId !== c.roomId)
+    .map((r) => roomOption(r, money(r.price) + ' ₫/tháng')), 'Tìm phòng mới');
+  const period = input({ type: 'number', min: '1', step: '1', placeholder: 'Mã kỳ ghi chỉ số (tùy chọn)' });
+  const e = input({ type: 'number', min: '0', step: '1', placeholder: 'Số điện chốt phòng cũ', class: 'input num-in' });
+  const w = input({ type: 'number', min: '0', step: '1', placeholder: 'Số nước chốt phòng cũ', class: 'input num-in' });
+  const meters = closingMeters(c.roomId, e, w);
+  d.body.append(err, field('Phòng mới', room.root), meters.status,
+    h('p', { class: 'muted' }, 'Nhập mã kỳ và cả hai chỉ số để chốt phòng cũ. Bỏ trống mã kỳ nếu chưa chốt.'),
+    h('div', { class: 'form-grid' }, field('Kỳ ghi chỉ số', period), meters.electric, meters.water));
   const ok = h('button', { class: 'btn' }, 'Đổi phòng');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (!room.value()) { err.replaceChildren(formError('Chọn phòng mới.')); return; }
+    if (period.value && (!period.checkValidity() || !e.value || !w.value || !e.checkValidity() || !w.checkValidity())) {
+      err.replaceChildren(formError('Nhập mã kỳ hợp lệ và đủ chỉ số điện, nước.')); return;
+    }
     try {
-      await api.post(`/api/contracts/${c.contractId}/transfer`, { newRoomId: Number(room.value), periodId: period.value ? Number(period.value) : null, closingElectric: e.value ? Number(e.value) : null, closingWater: w.value ? Number(w.value) : null });
-      d.close(); toast('Đã đổi phòng'); done();
+      await api.post(`/api/contracts/${c.contractId}/transfer`, { newRoomId: Number(room.value()), periodId: period.value ? Number(period.value) : null, closingElectric: period.value ? Number(e.value) : null, closingWater: period.value ? Number(w.value) : null });
+      d.close(); toast('Đã đổi phòng, phòng cũ đã trống'); done();
     } catch (x) { err.replaceChildren(formError(errText(x))); }
   }));
 }
@@ -239,11 +268,13 @@ async function terminate(c: Contract, done: () => void): Promise<void> {
   const code = input({ placeholder: `Gõ ${c.roomCode}`, autocomplete: 'off', 'aria-label': 'Gõ lại mã phòng để xác nhận' });
   const fe = input({ type: 'number', min: '0', class: 'input num-in', placeholder: 'Số điện cuối (tùy chọn)' });
   const fw = input({ type: 'number', min: '0', class: 'input num-in', placeholder: 'Số nước cuối (tùy chọn)' });
+  const meters = closingMeters(c.roomId, fe, fw, false);
   const forfeit = h('input', { type: 'checkbox', 'aria-label': 'Tịch thu tiền cọc' }) as HTMLInputElement;
   d.body.append(err,
     h('p', null, `Hợp đồng ${c.contractCode} dừng ngay, phòng ${c.roomCode} trở về trống và không hoàn tác được. Tiền cọc không được quyết toán ở đây: cần hoàn cọc cho khách thì dùng Trả phòng; nếu giữ lại cọc thì tích ô tịch thu bên dưới.`),
     field('Lý do (bắt buộc)', reason),
-    h('div', { class: 'form-grid' }, field('Số điện cuối (không bắt buộc)', fe, 'Nhập cả điện và nước nếu muốn chốt số cuối'), field('Số nước cuối (không bắt buộc)', fw)),
+    h('p', { class: 'muted' }, 'Nhập cả hai chỉ số nếu muốn chốt điện nước.'), meters.status,
+    h('div', { class: 'form-grid' }, meters.electric, meters.water),
     h('label', { style: 'display:flex;gap:8px;align-items:center' }, forfeit, 'Tịch thu tiền cọc đã thu (bắt buộc tích nếu hợp đồng đã thu cọc)'),
     field(`Gõ lại mã phòng ${c.roomCode} để xác nhận`, code));
   const ok = h('button', { class: 'btn danger', disabled: true }, 'Chấm dứt hợp đồng');
@@ -251,6 +282,7 @@ async function terminate(c: Contract, done: () => void): Promise<void> {
   const check = () => { (ok as HTMLButtonElement).disabled = reason.value.trim().length < 10 || code.value.trim().toLowerCase() !== c.roomCode.toLowerCase(); };
   reason.addEventListener('input', check); code.addEventListener('input', check);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (![fe, fw].every((control) => control.checkValidity())) { err.replaceChildren(formError('Chỉ số phải là số nguyên không âm.')); return; }
     if ((fe.value === '') !== (fw.value === '')) { err.replaceChildren(formError('Muốn chốt số cuối thì nhập đủ cả số điện và số nước, hoặc để trống cả hai.')); return; }
     try {
       await api.post(`/api/contracts/${c.contractId}/terminate`, {
@@ -258,7 +290,7 @@ async function terminate(c: Contract, done: () => void): Promise<void> {
         finalElectricMeter: fe.value === '' ? null : Number(fe.value), finalWaterMeter: fw.value === '' ? null : Number(fw.value),
         forfeitDeposit: forfeit.checked,
       });
-      d.close(); toast('Đã chấm dứt hợp đồng'); done();
+      d.close(); toast('Đã chấm dứt hợp đồng, phòng đã trống'); done();
     } catch (x) {
       // 409: phòng đang có yêu cầu trả phòng chưa xong, phải xử lý bên Trả phòng
       if (x instanceof ApiError && x.status === 409 && /tra phong/i.test(x.message)) {
@@ -299,20 +331,24 @@ interface DepositInfo { required: number; collected: number; remaining: number }
 
 /** Hợp đồng đã đủ thủ tục nhận phòng chưa: biên bản bàn giao và tiền cọc đã thu. */
 async function fillStatus(box: HTMLElement, c: Contract, live: boolean, refresh: () => void, closeDrawer: () => void): Promise<void> {
-  const [dep, ins] = await Promise.all([
-    api.get<DepositInfo>(`/api/contracts/${c.contractId}/deposit`).catch(() => null),
-    api.get<Array<{ contractId: number | null }>>(`/api/chi/checkin-inspections?roomId=${c.roomId}`).catch(() => [] as Array<{ contractId: number | null }>),
+  box.replaceChildren(h('p', { class: 'muted' }, 'Đang tải tình trạng nhận phòng…'));
+  const [deposit, inspection] = await Promise.allSettled([
+    api.get<DepositInfo>(`/api/contracts/${c.contractId}/deposit`),
+    api.get<Array<{ contractId: number | null }>>(`/api/chi/checkin-inspections?roomId=${c.roomId}`),
   ]);
-  if (!dep) return;
-  const handed = ins.some((x) => x.contractId === c.contractId);
+  const dep = deposit.status === 'fulfilled' ? deposit.value : null;
+  const handed = inspection.status === 'fulfilled' ? inspection.value.some((x) => x.contractId === c.contractId) : null;
+  const retry = () => void fillStatus(box, c, live, refresh, closeDrawer);
+  const failed = (label: string) => h('div', null, formError('Không tải được ' + label + '.'),
+    h('button', { class: 'btn secondary sm', onclick: retry }, 'Thử lại'));
   const row = (ok: boolean, title: string, text: string, action?: HTMLElement) =>
     h('div', { style: 'display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:8px' },
       h('span', { style: 'display:flex;gap:8px;align-items:center' }, icon(ok ? 'check' : 'alert', 16), h('span', null, h('b', null, title), ` ${text}`)), action ?? null);
   box.replaceChildren(
     h('h3', { style: 'margin-bottom:2px' }, 'Tình trạng nhận phòng'),
-    row(handed, 'Bàn giao phòng:', handed ? 'đã có biên bản' : 'chưa có biên bản',
+    handed === null ? failed('biên bản bàn giao') : row(handed, 'Bàn giao phòng:', handed ? 'đã có biên bản' : 'chưa có biên bản',
       !handed && live ? h('a', { class: 'btn sm', href: `#/checkin?contract=${c.contractId}`, onclick: closeDrawer }, 'Bàn giao phòng') : undefined),
-    row(dep.remaining <= 0, 'Tiền cọc:', `đã thu ${money(dep.collected)} trên ${money(dep.required)} ₫`,
+    !dep ? failed('tiền cọc') : row(dep.remaining <= 0, 'Tiền cọc:', `đã thu ${money(dep.collected)} trên ${money(dep.required)} ₫`,
       dep.remaining > 0 && live ? h('button', { class: 'btn sm', onclick: () => collectDeposit(c, dep.remaining, refresh) }, 'Thu cọc') : undefined),
   );
 }
@@ -320,11 +356,12 @@ async function fillStatus(box: HTMLElement, c: Contract, live: boolean, refresh:
 function collectDeposit(c: Contract, remaining: number, done: () => void): void {
   const d = openDialog('Thu tiền cọc', { width: 420 });
   const err = h('div');
-  const amount = input({ type: 'number', min: '0', step: '10000', value: String(remaining), class: 'input num-in' });
+  const amount = input({ type: 'number', min: '0.01', step: '0.01', required: true, value: String(remaining), class: 'input num-in' });
   d.body.append(err, h('p', null, `Hợp đồng ${c.contractCode} còn thiếu ${money(remaining)} ₫ tiền cọc.`), field('Số tiền vừa nhận (₫)', amount));
   const ok = h('button', { class: 'btn' }, 'Ghi nhận thu cọc');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (!amount.checkValidity()) { err.replaceChildren(formError('Nhập số tiền vừa nhận lớn hơn 0.')); return; }
     try { await api.post(`/api/contracts/${c.contractId}/deposit`, { amount: Number(amount.value) }); d.close(); toast('Đã lập phiếu thu cọc'); done(); }
     catch (e) { err.replaceChildren(formError(errText(e))); }
   }));

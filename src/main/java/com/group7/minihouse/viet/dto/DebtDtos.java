@@ -4,6 +4,7 @@ import com.group7.minihouse.shared.entity.DebtPenaltyLog;
 import com.group7.minihouse.shared.entity.DebtProcessingLog;
 import com.group7.minihouse.shared.entity.DebtReminder;
 import com.group7.minihouse.shared.entity.TenantDebt;
+import com.group7.minihouse.toan.dto.InvoiceDtos.FeeLine;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -54,8 +55,14 @@ public final class DebtDtos {
     }
 
     public record DebtDetailResponse(DebtResponse debt, BigDecimal latestPenaltyAmount,
+                                     List<InvoiceBreakdown> invoices,
                                      List<PenaltyResponse> penalties, List<ReminderResponse> reminders,
                                      List<ProcessingLogResponse> processingLogs) {
+    }
+
+    public record InvoiceBreakdown(Integer invoiceId, String invoiceCode, String monthYear, LocalDate dueDate,
+                                   int overdueDays, BigDecimal totalAmount, BigDecimal paidAmount,
+                                   BigDecimal remainingAmount, List<FeeLine> items) {
     }
 
     /** UC100: ghi nhan cam ket thanh toan / ly do cham / ghi chu xu ly. */

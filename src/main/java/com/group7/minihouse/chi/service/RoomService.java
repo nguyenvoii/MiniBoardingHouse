@@ -3,6 +3,7 @@ package com.group7.minihouse.chi.service;
 import com.group7.minihouse.chi.dto.RoomDTO;
 import com.group7.minihouse.chi.repository.PropertyFloorRepository;
 import com.group7.minihouse.chi.repository.RoomRepository;
+import com.group7.minihouse.phi.service.ActivityLogService;
 import com.group7.minihouse.shared.entity.Property;
 import com.group7.minihouse.shared.entity.PropertyFloor;
 import com.group7.minihouse.shared.entity.Room;
@@ -28,11 +29,16 @@ public class RoomService {
     private final RoomRepository roomRepository;
     private final PropertyFloorRepository floorRepository;
     private final EntityManager em;
+    private final RoomFurnishingService furnishingService;
+    private final ActivityLogService activityLogs;
 
-    public RoomService(RoomRepository roomRepository, PropertyFloorRepository floorRepository, EntityManager em) {
+    public RoomService(RoomRepository roomRepository, PropertyFloorRepository floorRepository, EntityManager em,
+                       RoomFurnishingService furnishingService, ActivityLogService activityLogs) {
         this.roomRepository = roomRepository;
         this.floorRepository = floorRepository;
         this.em = em;
+        this.furnishingService = furnishingService;
+        this.activityLogs = activityLogs;
     }
 
     public List<RoomDTO> getAllRooms(Integer propertyId) {
@@ -88,28 +94,15 @@ public class RoomService {
     }
 
     @Transactional
-@CacheEvict(cacheNames = "properties", allEntries = true)
-    public RoomDTO createRoom(RoomDTO dto) {
+    @CacheEvict(cacheNames = "properties", allEntries = true)
+    public RoomDTO createRoom(RoomDTO dto, Integer actorId, String ip) {
         if (dto == null || dto.getFloorId() == null) {
             throw new BusinessException("Chưa chọn tầng");
         }
-        if (dto.getRoomCode() == null || dto.getRoomCode().isBlank()) {
-            throw new BusinessException("Mã phòng không được để trống");
-        }
-        String code = dto.getRoomCode().trim();
-        if (code.length() > 50) {
-            throw new BusinessException("Mã phòng tối đa 50 ký tự");
-        }
-        if (dto.getAreaSqm() == null || dto.getAreaSqm().signum() <= 0) {
-            throw new BusinessException("Diện tích phải lớn hơn 0");
-        }
-        if (dto.getMaxOccupants() == null || dto.getMaxOccupants() < 1) {
-            throw new BusinessException("Số người tối đa phải từ 1 trở lên");
-        }
-        if ((dto.getInitialElectricMeter() != null && dto.getInitialElectricMeter() < 0)
-                || (dto.getInitialWaterMeter() != null && dto.getInitialWaterMeter() < 0)) {
-            throw new BusinessException("Chỉ số điện nước ban đầu không được âm");
-        }
+        String code = validateCode(dto.getRoomCode());
+        validateArea(dto.getAreaSqm());
+        validateOccupants(dto.getMaxOccupants());
+        validateMeters(dto);
         String status = dto.getStatus() != null ? dto.getStatus().trim().toUpperCase() : "VACANT";
         if (!STATUSES.contains(status)) {
             throw new BusinessException("Trạng thái phòng không hợp lệ (VACANT, RENTED, REPAIRING, CLEANING, SUSPENDED)");
@@ -118,15 +111,14 @@ public class RoomService {
             throw new BusinessException("Phòng mới chưa có hợp đồng nên không thể ở trạng thái RENTED");
         }
 
-        PropertyFloor floor = floorRepository.findById(dto.getFloorId())
-                .orElseThrow(() -> BusinessException.notFound("Tầng"));
+        PropertyFloor floor = findFloor(dto.getFloorId(), dto.getPropertyId());
         Property property = floor.getProperty();
 
         RoomType type = findRoomType(dto.getRoomTypeId(), property);
         BigDecimal rent = dto.getBaseRentPrice() == null && type != null ? type.getDefaultRentPrice() : dto.getBaseRentPrice();
         BigDecimal deposit = dto.getDepositAmount() == null && type != null ? type.getDefaultDepositAmount() : dto.getDepositAmount();
-        if (rent == null || rent.signum() < 0) throw new BusinessException("Giá thuê không hợp lệ");
-        if (deposit == null || deposit.signum() < 0) throw new BusinessException("Tiền cọc không hợp lệ");
+        RoomPricing.validateRent(rent);
+        RoomPricing.validateDeposit(deposit);
 
         if (roomRepository.existsByProperty_PropertyIdAndRoomCode(property.getPropertyId(), code)) {
             throw new BusinessException("Mã phòng " + code + " đã tồn tại trong nhà này");
@@ -146,7 +138,15 @@ public class RoomService {
         room.setStatus(status);
         room.setCreatedAt(LocalDateTime.now());
 
-        return toDTO(roomRepository.save(room));
+        Room saved = roomRepository.save(room);
+        if (dto.isApplyStandardFurnishings() && furnishingService.applyStandardFurnishings(saved.getRoomId()).isEmpty()) {
+            throw new BusinessException("Danh mục nội thất chuẩn đang trống. Bỏ chọn bộ nội thất chuẩn hoặc thêm thiết bị vào danh mục.");
+        }
+        if (actorId != null) {
+            activityLogs.log(actorId, "CREATE_ROOM", "Tạo phòng " + code
+                    + (dto.isApplyStandardFurnishings() ? " kèm bộ nội thất chuẩn" : ""), ip);
+        }
+        return toDTO(saved);
     }
 
     // UC 18 & UC 27: Cập nhật thông tin phòng, giá, cọc, chỉ số công tơ (trạng thái phòng không đổi ở đây, xem updateRoomStatus)
@@ -155,28 +155,26 @@ public class RoomService {
         Room room = roomRepository.findById(id)
                 .orElseThrow(() -> new BusinessException("Không tìm thấy phòng có ID: " + id));
 
+        validateMeters(dto);
+        if (dto.getAreaSqm() != null) validateArea(dto.getAreaSqm());
+        if (dto.getMaxOccupants() != null) validateOccupants(dto.getMaxOccupants());
+        if (dto.getBaseRentPrice() != null) RoomPricing.validateRent(dto.getBaseRentPrice());
+        if (dto.getDepositAmount() != null) RoomPricing.validateDeposit(dto.getDepositAmount());
+
+        if (dto.getFloorId() != null) {
+            room.setFloor(findFloor(dto.getFloorId(), room.getProperty().getPropertyId()));
+        }
         if (dto.roomTypeSpecified()) {
             room.setRoomType(findRoomType(dto.getRoomTypeId(), room.getProperty()));
         }
-        if ((dto.getInitialElectricMeter() != null && dto.getInitialElectricMeter() < 0)
-                || (dto.getInitialWaterMeter() != null && dto.getInitialWaterMeter() < 0)) {
-            throw new BusinessException("Chỉ số điện nước ban đầu không được âm");
-        }
 
-        if (dto.getFloorId() != null && !dto.getFloorId().equals(room.getFloor().getFloorId())) {
-            PropertyFloor floor = floorRepository.findById(dto.getFloorId())
-                    .orElseThrow(() -> new BusinessException("Tầng không tồn tại"));
-            if (!room.getProperty().getPropertyId().equals(floor.getProperty().getPropertyId())) {
-                throw new BusinessException("Tầng phải thuộc cùng khu trọ");
+        if (dto.getRoomCode() != null) {
+            String code = validateCode(dto.getRoomCode());
+            if (!code.equalsIgnoreCase(room.getRoomCode())
+                    && roomRepository.existsByProperty_PropertyIdAndRoomCode(room.getProperty().getPropertyId(), code)) {
+                throw new BusinessException("Mã phòng " + code + " đã tồn tại trong nhà này");
             }
-            room.setFloor(floor);
-        }
-
-        if (dto.getRoomCode() != null && !dto.getRoomCode().equalsIgnoreCase(room.getRoomCode())) {
-            if (roomRepository.existsByProperty_PropertyIdAndRoomCode(room.getProperty().getPropertyId(), dto.getRoomCode())) {
-                throw new BusinessException("Mã phòng " + dto.getRoomCode() + " đã tồn tại trong nhà này");
-            }
-            room.setRoomCode(dto.getRoomCode());
+            room.setRoomCode(code);
         }
 
         if (dto.getAreaSqm() != null) {
@@ -235,6 +233,47 @@ public class RoomService {
             throw new BusinessException("Chỉ xác nhận vệ sinh cho phòng đang chờ vệ sinh");
         }
         return updateRoomStatus(roomId, "VACANT");
+    }
+
+    private static String validateCode(String value) {
+        if (value == null || value.isBlank()) {
+            throw new BusinessException("Mã phòng không được để trống");
+        }
+        String code = value.trim();
+        if (code.length() > 50) {
+            throw new BusinessException("Mã phòng tối đa 50 ký tự");
+        }
+        return code;
+    }
+
+    private static void validateArea(BigDecimal area) {
+        if (area == null || area.signum() <= 0 || area.compareTo(new BigDecimal("999.99")) > 0
+                || area.stripTrailingZeros().scale() > 2) {
+            throw new BusinessException("Diện tích phải từ 0,01 đến 999,99 m², tối đa 2 chữ số thập phân");
+        }
+    }
+
+    private static void validateOccupants(Integer occupants) {
+        if (occupants == null || occupants < 1) {
+            throw new BusinessException("Số người tối đa phải từ 1 trở lên");
+        }
+    }
+
+    private static void validateMeters(RoomDTO dto) {
+        if ((dto.getInitialElectricMeter() != null && dto.getInitialElectricMeter() < 0)
+                || (dto.getInitialWaterMeter() != null && dto.getInitialWaterMeter() < 0)) {
+            throw new BusinessException("Chỉ số điện nước ban đầu không được âm");
+        }
+    }
+
+    private PropertyFloor findFloor(Integer floorId, Integer propertyId) {
+        if (floorId < 1) throw new BusinessException("Tầng không hợp lệ");
+        PropertyFloor floor = floorRepository.findById(floorId)
+                .orElseThrow(() -> BusinessException.notFound("Tầng"));
+        if (propertyId != null && !propertyId.equals(floor.getProperty().getPropertyId())) {
+            throw new BusinessException("Tầng phải thuộc cùng khu trọ");
+        }
+        return floor;
     }
 
     private RoomType findRoomType(Integer id, Property property) {

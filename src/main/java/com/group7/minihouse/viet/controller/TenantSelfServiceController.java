@@ -6,6 +6,7 @@ import com.group7.minihouse.shared.security.CurrentUser;
 import com.group7.minihouse.viet.dto.CheckoutDtos.CheckoutResponse;
 import com.group7.minihouse.viet.dto.CheckoutDtos.CreateCheckoutRequest;
 import com.group7.minihouse.viet.dto.DebtDtos.DebtResponse;
+import com.group7.minihouse.viet.dto.DebtDtos.InvoiceBreakdown;
 import com.group7.minihouse.viet.dto.DebtDtos.InvoiceHistoryItem;
 import com.group7.minihouse.viet.dto.DebtDtos.PaymentHistoryItem;
 import com.group7.minihouse.viet.dto.EquipmentDtos.CategoryResponse;
@@ -76,6 +77,12 @@ public class TenantSelfServiceController {
     @GetMapping("/debts/invoices")
     public ApiResponse<List<InvoiceHistoryItem>> invoiceHistory(@AuthenticationPrincipal AuthUser user) {
         return ApiResponse.ok(debtService.myInvoiceHistory(CurrentUser.requireTenantId(user)));
+    }
+
+    @GetMapping("/debts/invoices/{invoiceId}/detail")
+    public ApiResponse<InvoiceBreakdown> invoiceDetail(@PathVariable Integer invoiceId,
+                                                       @AuthenticationPrincipal AuthUser user) {
+        return ApiResponse.ok(debtService.myInvoiceDetail(CurrentUser.requireTenantId(user), invoiceId));
     }
 
     @GetMapping("/debts/invoices/{invoiceId}/payments")

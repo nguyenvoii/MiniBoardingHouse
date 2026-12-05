@@ -2,18 +2,45 @@ package com.group7.minihouse.viet.dto;
 
 import com.group7.minihouse.shared.entity.MaintenanceLog;
 import com.group7.minihouse.shared.entity.MaintenanceRequest;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.group7.minihouse.viet.service.RepairPriceService.PricedItem;
+import com.group7.minihouse.viet.service.RepairPriceService.Selection;
 import java.math.BigDecimal;
+import java.util.List;
 import java.time.LocalDateTime;
 
 /** DTO cho su co, yeu cau sua chua (UC110-115). */
 public final class MaintenanceDtos {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final TypeReference<List<PricedItem>> ITEM_LIST = new TypeReference<>() {};
+
+    public static String storePricedItems(List<PricedItem> items) {
+        if (items.isEmpty()) return null;
+        try {
+            return JSON.writeValueAsString(items);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Không lưu được hạng mục sửa chữa", e);
+        }
+    }
+
+    private static List<PricedItem> readPricedItems(String stored) {
+        if (stored == null) return List.of();
+        try {
+            return JSON.readValue(stored, ITEM_LIST);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Không đọc được hạng mục sửa chữa", e);
+        }
+    }
 
     private MaintenanceDtos() {
     }
 
     /** category = category_code cua nhom su co (UC113). roomId chi can khi nguoi thue co nhieu phong. */
     public record CreateMaintenanceRequest(Integer roomId, Integer tenantId, String category, String description,
-                                           String issuePhotoUrl, String priority) {
+                                           String issuePhotoUrl, String priority, List<Selection> items) {
     }
 
     public record AssignRequest(Integer staffId) {
@@ -47,13 +74,17 @@ public final class MaintenanceDtos {
 
     public record MaintenanceResponse(Integer requestId, Integer roomId, String roomCode, Integer tenantId,
                                       String tenantName, String category, String description, String issuePhotoUrl,
-                                      String priority, String status, LocalDateTime createdAt, LogResponse log) {
+                                      String priority, String status, LocalDateTime createdAt, LogResponse log,
+                                      List<PricedItem> pricedItems, BigDecimal estimatedCost) {
         public static MaintenanceResponse from(MaintenanceRequest r, MaintenanceLog log) {
+            List<PricedItem> items = readPricedItems(r.getPricedItems());
+            BigDecimal estimate = items.isEmpty() ? null : items.stream()
+                    .map(PricedItem::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
             return new MaintenanceResponse(r.getRequestId(), r.getRoom().getRoomId(), r.getRoom().getRoomCode(),
                     r.getTenant() == null ? null : r.getTenant().getTenantId(),
                     r.getTenant() == null ? null : r.getTenant().getFullName(), r.getCategory(),
                     r.getDescription(), r.getIssuePhotoUrl(), r.getPriority(), r.getStatus(), r.getCreatedAt(),
-                    log == null ? null : LogResponse.from(log));
+                    log == null ? null : LogResponse.from(log), items, estimate);
         }
     }
 }

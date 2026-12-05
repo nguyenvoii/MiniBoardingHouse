@@ -2,7 +2,8 @@ package com.group7.minihouse.phi.controller;
 
 import com.group7.minihouse.phi.dto.OccupancyDtos.ResidentResponse;
 import com.group7.minihouse.phi.service.ResidentDocumentService;
-import com.group7.minihouse.phi.service.ResidentDocumentService.TempResidenceDue;
+import com.group7.minihouse.phi.service.OccupancyService;
+import com.group7.minihouse.phi.dto.OccupancyDtos.TempResidencePerson;
 import com.group7.minihouse.shared.dto.ApiResponse;
 import com.group7.minihouse.shared.security.AuthUser;
 import com.group7.minihouse.shared.storage.FileStorage;
@@ -29,8 +30,11 @@ public class ResidentDocumentController {
 
     private final ResidentDocumentService service;
 
-    public ResidentDocumentController(ResidentDocumentService service) {
+    private final OccupancyService occupancy;
+
+    public ResidentDocumentController(ResidentDocumentService service, OccupancyService occupancy) {
         this.service = service;
+        this.occupancy = occupancy;
     }
 
     @PostMapping("/api/residents/{id}/id-card")
@@ -41,10 +45,7 @@ public class ResidentDocumentController {
             throws IOException {
         var r = service.uploadIdCard(id, front == null ? null : front.getBytes(), back == null ? null : back.getBytes(),
                 user == null ? null : user.userId(), http.getRemoteAddr());
-        return ApiResponse.ok("Đã lưu ảnh căn cước", new ResidentResponse(r.getResidentId(), r.getRoom().getRoomId(),
-                r.getFullName(), r.getPhoneNumber(), r.getIdentityNumber(), r.getRelationshipWithPrimary(),
-                r.getStartDate(), r.getDateOfBirth(), r.getPermanentAddress(), r.getTempResidenceRegisteredOn(),
-                r.getIdFrontImageUrl(), r.getIdBackImageUrl(), null));
+        return ApiResponse.ok("Đã lưu ảnh căn cước", occupancy.residentResponse(r));
     }
 
     @GetMapping("/api/residents/{id}/id-card/photos/{name}")
@@ -59,7 +60,7 @@ public class ResidentDocumentController {
     }
 
     @GetMapping("/api/residents/temp-residence-due")
-    public ApiResponse<List<TempResidenceDue>> due(@RequestParam(value = "propertyId", required = false) Integer propertyId) {
-        return ApiResponse.ok(service.tempResidenceDue(propertyId));
+    public ApiResponse<List<TempResidencePerson>> due(@RequestParam(value = "propertyId", required = false) Integer propertyId) {
+        return ApiResponse.ok(occupancy.tempResidenceDue(propertyId));
     }
 }

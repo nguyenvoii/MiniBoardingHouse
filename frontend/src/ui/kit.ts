@@ -206,13 +206,13 @@ export function searchablePicker(options: Array<[string, string]>, value = '', a
  * Ô chọn tìm trên server: chỉ tải vài dòng khớp từ khóa (gõ xong 250ms mới hỏi), không đổ cả danh sách ra.
  * `search` trả về [giá trị, nhãn]; kết quả cũ về muộn hơn kết quả mới thì bị bỏ.
  */
-export function remotePicker(search: (q: string) => Promise<Array<[string, string]>>, attrs: { label?: string; placeholder?: string } = {}): { root: HTMLElement; input: HTMLInputElement; value: () => string; onChange: (cb: () => void) => void } {
-  let selected: [string, string] = ['', ''];
+export function remotePicker(search: (q: string) => Promise<Array<[string, string]>>, attrs: { label?: string; placeholder?: string; initial?: [string, string] } = {}): { root: HTMLElement; input: HTMLInputElement; value: () => string; onChange: (cb: () => void) => void } {
+  let selected: [string, string] = attrs.initial ?? ['', ''];
   let seq = 0;
   let timer: number | undefined;
   const listeners: Array<() => void> = [];
   const root = h('div', { class: 'search-picker' });
-  const box = input({ type: 'search', class: 'input', placeholder: attrs.placeholder ?? 'Gõ tên, số điện thoại hoặc CCCD để tìm…', 'aria-label': attrs.label ?? 'Tìm kiếm', autocomplete: 'off' });
+  const box = input({ type: 'search', value: selected[1], class: 'input', placeholder: attrs.placeholder ?? 'Gõ tên, số điện thoại hoặc CCCD để tìm…', 'aria-label': attrs.label ?? 'Tìm kiếm', autocomplete: 'off' });
   const list = h('div', { class: 'search-picker-list', role: 'listbox' });
   const choose = (item: [string, string]) => { selected = item; box.value = item[1]; list.hidden = true; listeners.forEach((cb) => cb()); };
   const run = async () => {

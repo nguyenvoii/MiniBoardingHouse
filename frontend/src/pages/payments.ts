@@ -151,7 +151,8 @@ async function newReceipt(done: () => void): Promise<void> {
   const err = h('div');
   const ok = h('button', { class: 'btn' }, 'Lập phiếu');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
-  const paid = await api.get<Page<Payment>>('/api/payments?status=SUCCESS&page=0&size=100').then((r) => r.items).catch(() => [] as Payment[]);
+  const paid = await api.get<Page<Payment>>('/api/payments?status=SUCCESS&page=0&size=100').then((r) => r.items).catch(() => null);
+  if (!paid) { d.body.append(formError('Không tải được giao dịch đã thu, thử lại.')); ok.disabled = true; return; }
   const type = select([['MONTHLY_RENT', 'Tiền phòng tháng (gắn giao dịch)'], ['EXTRA_SERVICE', 'Dịch vụ thêm']], 'MONTHLY_RENT');
   const tx = select([['', '— Chọn giao dịch đã thu —'], ...paid.map((p) => [String(p.transactionId), `${p.invoiceCode} · ${money(p.amountPaid)} ₫ · ${dateTime(p.paymentDate)}`] as [string, string])], '');
   const amount = input({ type: 'number', min: '1', step: '1000', class: 'input num-in' });
@@ -173,13 +174,14 @@ async function newReceipt(done: () => void): Promise<void> {
 function confirmPayment(p: Payment, done: () => void): void {
   const d = openDialog(`Xác nhận giao dịch ${p.transactionCode ?? p.transactionId}`);
   const err = h('div');
-  const amt = input({ type: 'number', value: String(p.amountPaid), class: 'input num-in' });
+  const amt = input({ type: 'number', min: '0.01', step: '0.01', required: true, value: String(p.amountPaid), class: 'input num-in' });
   d.body.append(err,
     h('p', null, `Hóa đơn ${p.invoiceCode}, số tiền giao dịch ${money(p.amountPaid)} ₫. Nhập số tiền thực nhận trên sao kê ngân hàng.`),
     field('Số tiền thực nhận (₫)', amt, 'Khớp đúng thì tiền được cộng vào hóa đơn; lệch thì giao dịch giữ nguyên chờ xử lý.'));
   const ok = h('button', { class: 'btn' }, 'Xác nhận');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (!amt.checkValidity()) { err.replaceChildren(formError('Nhập số tiền thực nhận lớn hơn 0.')); return; }
     try {
       const r = await api.post<{ confirmed: boolean; message: string }>(`/api/payments/${p.transactionId}/confirm`, { amountReceived: Number(amt.value) });
       if (!r.confirmed) { err.replaceChildren(formError(r.message)); return; }
@@ -206,6 +208,7 @@ function matchDialog(done: () => void): void {
         h('button', { class: 'btn sm', onclick: async () => {
           // ưu tiên xác nhận giao dịch QR đang chờ của hóa đơn này, tránh để lại giao dịch chờ mồ côi
           const pend = await api.get<Page<Payment>>(`/api/payments?invoiceId=${m.invoiceId}&status=FAILED&size=20`).then((r) => r.items).catch(() => [] as Payment[]);
+          if (!pend) { toast('Không tải được giao dịch đang chờ, thử lại.', 'err'); return; }
           if (pend.length) { d.close(); confirmPayment(pend[0], done); return; }
           const inv = await api.get<Invoice>(`/api/invoices/${m.invoiceId}`);
           d.close();

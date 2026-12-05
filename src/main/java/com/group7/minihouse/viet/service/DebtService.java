@@ -6,6 +6,7 @@ import com.group7.minihouse.shared.dto.PageResponse;
 import com.group7.minihouse.shared.entity.DebtPenaltyLog;
 import com.group7.minihouse.shared.entity.DebtProcessingLog;
 import com.group7.minihouse.shared.entity.DebtReminder;
+import com.group7.minihouse.shared.entity.FeeItemDetail;
 import com.group7.minihouse.shared.entity.Invoice;
 import com.group7.minihouse.shared.entity.PartialPaymentLog;
 import com.group7.minihouse.shared.entity.PaymentTransaction;
@@ -13,9 +14,11 @@ import com.group7.minihouse.shared.entity.PrepaymentDeduction;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.TenantDebt;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.toan.dto.InvoiceDtos.FeeLine;
 import com.group7.minihouse.viet.dto.DebtDtos.DebtDetailResponse;
 import com.group7.minihouse.viet.dto.DebtDtos.DebtResponse;
 import com.group7.minihouse.viet.dto.DebtDtos.DebtSummaryResponse;
+import com.group7.minihouse.viet.dto.DebtDtos.InvoiceBreakdown;
 import com.group7.minihouse.viet.dto.DebtDtos.InvoiceHistoryItem;
 import com.group7.minihouse.viet.dto.DebtDtos.PaymentHistoryItem;
 import com.group7.minihouse.viet.dto.DebtDtos.PenaltyResponse;
@@ -71,6 +74,9 @@ public class DebtService {
     /** Moc nhac no: tu ngay qua han thu 1, thu 7, thu 15. */
     static final int SECOND_REMINDER_DAYS = 7;
     static final int FINAL_WARNING_DAYS = 15;
+    private static final String OPEN_INVOICE_FILTER =
+            " where i.paymentStatus in ('UNPAID','PARTIALLY_PAID','OVERDUE')"
+            + " and i.totalAmount > coalesce(i.paidAmount, 0)";
 
     @PersistenceContext
     private EntityManager em;
@@ -113,7 +119,76 @@ public class DebtService {
         List<ProcessingLogResponse> logs = processingRepository.findByDebt_DebtIdOrderByRecordedAtDesc(debtId)
                 .stream().map(ProcessingLogResponse::from).toList();
         BigDecimal latest = penalties.isEmpty() ? BigDecimal.ZERO : penalties.get(0).calculatedPenaltyAmount();
-        return new DebtDetailResponse(DebtResponse.from(d), latest, penalties, reminders, logs);
+        LocalDate today = LocalDate.now();
+        List<Invoice> open = em.createQuery("select i from Invoice i join fetch i.calculatedFee f"
+                        + " join fetch f.room join fetch f.billingPeriod" + OPEN_INVOICE_FILTER
+                        + " and i.tenant.tenantId = :tenant and f.room.roomId = :room"
+                        + " order by i.dueDate, i.invoiceId", Invoice.class)
+                .setParameter("tenant", d.getTenant().getTenantId())
+                .setParameter("room", d.getRoom().getRoomId()).getResultList();
+        Outstanding balance = outstanding(open, today);
+        List<InvoiceBreakdown> invoices = breakdowns(open, today);
+        DebtResponse debt = new DebtResponse(d.getDebtId(), d.getTenant().getTenantId(), d.getTenant().getFullName(),
+                d.getRoom().getRoomId(), d.getRoom().getRoomCode(),
+                balance.latest() == null ? null : balance.latest().getInvoiceId(),
+                balance.total().subtract(balance.current()), balance.current(), balance.total(), balance.overdue(),
+                statusFor(balance.total(), balance.overdue()), d.getUpdatedAt());
+        return new DebtDetailResponse(debt, latest, invoices, penalties, reminders, logs);
+    }
+
+    @Transactional(readOnly = true)
+    public InvoiceBreakdown myInvoiceDetail(Integer tenantId, Integer invoiceId) {
+        List<Invoice> owned = em.createQuery("select i from Invoice i join fetch i.calculatedFee f"
+                        + " join fetch f.billingPeriod where i.invoiceId = :invoice"
+                        + " and i.tenant.tenantId = :tenant and i.paymentStatus <> 'CANCELLED'", Invoice.class)
+                .setParameter("invoice", invoiceId).setParameter("tenant", tenantId).getResultList();
+        if (owned.isEmpty()) {
+            throw BusinessException.notFound("Hóa đơn");
+        }
+        return breakdowns(owned, LocalDate.now()).get(0);
+    }
+
+    private List<InvoiceBreakdown> breakdowns(List<Invoice> invoices, LocalDate today) {
+        if (invoices.isEmpty()) {
+            return List.of();
+        }
+        List<Integer> feeIds = invoices.stream().map(i -> i.getCalculatedFee().getCalculatedFeeId()).distinct().toList();
+        Map<Integer, List<FeeLine>> byFee = new LinkedHashMap<>();
+        em.createQuery("select d from FeeItemDetail d where d.calculatedFee.calculatedFeeId in :ids"
+                        + " order by d.detailId", FeeItemDetail.class)
+                .setParameter("ids", feeIds).getResultList().forEach(d ->
+                        byFee.computeIfAbsent(d.getCalculatedFee().getCalculatedFeeId(), id -> new ArrayList<>())
+                                .add(new FeeLine(d.getItemName(), d.getQuantity(), d.getUnitPrice(), d.getSubtotal())));
+        return invoices.stream().map(i -> breakdown(i, byFee.get(i.getCalculatedFee().getCalculatedFeeId()), today))
+                .toList();
+    }
+
+    private static InvoiceBreakdown breakdown(Invoice i, List<FeeLine> items, LocalDate today) {
+        var fee = i.getCalculatedFee();
+        List<FeeLine> lines = new ArrayList<>();
+        if (items == null || items.isEmpty()) {
+            addAmount(lines, "Tiền phòng", fee.getRentAmount());
+            addAmount(lines, "Điện", fee.getElectricAmount());
+            addAmount(lines, "Nước", fee.getWaterAmount());
+            addAmount(lines, "Dịch vụ", fee.getServiceAmount());
+            addAmount(lines, "Phụ thu", fee.getSurchargeAmount());
+            addAmount(lines, "Phạt trễ hạn", fee.getLatePenaltyAmount());
+            addAmount(lines, "Giảm trừ", nz(fee.getDiscountAmount()).negate());
+        } else {
+            lines.addAll(items);
+        }
+        // Hóa đơn cũ có thể thiếu dòng chi tiết hoặc có tổng khác bảng tính.
+        BigDecimal itemTotal = lines.stream().map(FeeLine::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+        addAmount(lines, "Chênh lệch so với tổng hóa đơn", i.getTotalAmount().subtract(itemTotal));
+        return new InvoiceBreakdown(i.getInvoiceId(), i.getInvoiceCode(), fee.getBillingPeriod().getMonthYear(),
+                i.getDueDate(), remainingOf(i).signum() > 0 ? overdueDays(i, today) : 0,
+                i.getTotalAmount(), nz(i.getPaidAmount()), remainingOf(i), List.copyOf(lines));
+    }
+
+    private static void addAmount(List<FeeLine> lines, String name, BigDecimal amount) {
+        if (nz(amount).signum() != 0) {
+            lines.add(new FeeLine(name, null, null, amount));
+        }
     }
 
     /** UC94: cong no cua chinh nguoi thue (tenantId lay tu token o controller). */
@@ -130,7 +205,7 @@ public class DebtService {
                 "select i from Invoice i where i.tenant.tenantId = :t order by i.dueDate desc, i.invoiceId desc",
                 Invoice.class).setParameter("t", tenantId).getResultList();
         return invoices.stream().map(i -> new InvoiceHistoryItem(i.getInvoiceId(), i.getInvoiceCode(),
-                i.getIssueDate(), i.getDueDate(), i.getTotalAmount(), i.getPaidAmount(), i.getRemainingAmount(),
+                i.getIssueDate(), i.getDueDate(), i.getTotalAmount(), nz(i.getPaidAmount()), remainingOf(i),
                 i.getPaymentStatus())).toList();
     }
 
@@ -229,9 +304,7 @@ public class DebtService {
     public RecalcResult recalculate() {
         LocalDate today = LocalDate.now();
         List<Invoice> open = em.createQuery("select i from Invoice i join fetch i.calculatedFee f join fetch f.room"
-                + " join fetch f.contract join fetch i.tenant"
-                + " where i.paymentStatus in ('UNPAID','PARTIALLY_PAID','OVERDUE') and i.remainingAmount > 0",
-                Invoice.class).getResultList();
+                + " join fetch f.contract join fetch i.tenant" + OPEN_INVOICE_FILTER, Invoice.class).getResultList();
 
         Map<String, List<Invoice>> groups = new LinkedHashMap<>();
         for (Invoice i : open) {
@@ -242,28 +315,15 @@ public class DebtService {
         Set<Integer> seen = new HashSet<>();
         int penalties = 0;
         for (List<Invoice> list : groups.values()) {
-            Invoice latest = list.get(0);
-            Invoice oldestOverdue = null;
-            BigDecimal total = BigDecimal.ZERO;
-            int overdue = 0;
-            for (Invoice i : list) {
-                total = total.add(remainingOf(i));
-                if (isLater(i, latest)) {
-                    latest = i;
-                }
-                if (i.getDueDate() != null) {
-                    int days = (int) ChronoUnit.DAYS.between(i.getDueDate(), today);
-                    if (days > overdue) {
-                        overdue = days;
-                        oldestOverdue = i;
-                    }
-                }
-            }
+            Outstanding balance = outstanding(list, today);
+            Invoice latest = balance.latest();
+            BigDecimal total = balance.total();
+            int overdue = balance.overdue();
             Integer tenantId = latest.getTenant().getTenantId();
             Integer roomId = latest.getCalculatedFee().getRoom().getRoomId();
             TenantDebt debt = debtRepository.findFirstByTenant_TenantIdAndRoom_RoomIdOrderByDebtIdDesc(tenantId, roomId)
                     .orElseGet(TenantDebt::new);
-            BigDecimal current = remainingOf(latest);
+            BigDecimal current = balance.current();
             debt.setTenant(latest.getTenant());
             debt.setRoom(latest.getCalculatedFee().getRoom());
             debt.setInvoice(latest);
@@ -276,7 +336,7 @@ public class DebtService {
             debt = debtRepository.save(debt);
             seen.add(debt.getDebtId());
 
-            if (overdue > 0 && oldestOverdue != null && logPenalty(debt, oldestOverdue, overdue)) {
+            if (balance.oldestOverdue() != null && logPenalty(debt, balance.oldestOverdue(), overdue)) {
                 penalties++;
             }
         }
@@ -295,6 +355,33 @@ public class DebtService {
             }
         }
         return new RecalcResult(groups.size(), cleared, penalties);
+    }
+
+    private record Outstanding(Invoice latest, Invoice oldestOverdue, BigDecimal total, BigDecimal current,
+                               int overdue) {}
+
+    private static Outstanding outstanding(List<Invoice> invoices, LocalDate today) {
+        Invoice latest = null;
+        Invoice oldestOverdue = null;
+        BigDecimal total = BigDecimal.ZERO;
+        int overdue = 0;
+        for (Invoice invoice : invoices) {
+            total = total.add(remainingOf(invoice));
+            if (latest == null || isLater(invoice, latest)) {
+                latest = invoice;
+            }
+            int days = overdueDays(invoice, today);
+            if (days > overdue) {
+                overdue = days;
+                oldestOverdue = invoice;
+            }
+        }
+        return new Outstanding(latest, oldestOverdue, total,
+                latest == null ? BigDecimal.ZERO : remainingOf(latest), overdue);
+    }
+
+    private static int overdueDays(Invoice invoice, LocalDate today) {
+        return invoice.getDueDate() == null ? 0 : Math.max(0, (int) ChronoUnit.DAYS.between(invoice.getDueDate(), today));
     }
 
     private static boolean isLater(Invoice a, Invoice b) {

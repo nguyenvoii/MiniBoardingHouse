@@ -176,6 +176,14 @@ class PaymentServiceTest {
     }
 
     @Test
+    void confirmRejectsNegativeAmount() {
+        pending("BANK_TRANSFER", "3000000");
+        var ex = assertThrows(BusinessException.class,
+                () -> service.confirm(901, new ConfirmRequest(new BigDecimal("-10")), 5, "ip"));
+        assertEquals("Số tiền thực nhận phải lớn hơn 0", ex.getMessage());
+    }
+
+    @Test
     void confirmWithMatchingAmountAppliesToInvoice() {
         PaymentTransaction t = pending("BANK_TRANSFER", "3000000");
         var r = service.confirm(901, new ConfirmRequest(new BigDecimal("3000000")), 5, "ip");

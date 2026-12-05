@@ -1,3 +1,4 @@
+import type { TempResidencePerson } from '../ui/occupancy';
 import { requestBooking } from './bookings';
 import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
@@ -7,8 +8,9 @@ import type { Contract, ContractDetail, Notification, QrInfo } from '../data/typ
 import { dl, emptyState, field, formError, openDialog, plate, select, statusBadge, toast } from '../ui/kit';
 import { signPad, ADJ, fmtVal, isNum } from './contracts';
 import { input } from '../ui/kit';
-import type { InvoiceDetail } from '../data/types';
+import { invoiceBreakdown, invoiceMoney, invoicePeriod, type InvoiceBreakdown } from './invoices';
 import { routeLine } from '../ui/route';
+import { openRepairForm, repairEstimate, type PricedItem } from './repairForm';
 
 interface MyInvoice { invoiceId: number; invoiceCode: string; issueDate: string; dueDate: string; totalAmount: number; paidAmount: number; remainingAmount: number; paymentStatus: string }
 
@@ -38,10 +40,11 @@ function daysTo(iso: string): number {
 
 export async function meHomePage(view: HTMLElement): Promise<void> {
   const s = loadSession()!;
-  const [invoices, contracts, checkouts] = await Promise.all([
+  const [invoices, contracts, checkouts, residences] = await Promise.all([
     api.get<MyInvoice[]>('/api/me/debts/invoices'),
     api.get<Contract[]>('/api/me/contracts'),
-    api.get<MyCheckout[]>('/api/me/checkout-requests').catch(() => [] as MyCheckout[]),
+    api.get<MyCheckout[]>('/api/me/checkout-requests').catch(() => null),
+    api.get<TempResidencePerson[]>('/api/me/temp-residence').catch(() => null),
   ]);
   const due = invoices.filter(owed).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const next = due[0];
@@ -49,15 +52,15 @@ export async function meHomePage(view: HTMLElement): Promise<void> {
   const live = contracts.find((x) => x.status === 'ACTIVE' || x.status === 'EXPIRING_SOON');
   const c = live ?? contracts[0];
   const unsigned = contracts.filter((x) => !x.digitalSignatureUrl && (x.status === 'ACTIVE' || x.status === 'EXPIRING_SOON'));
-  const openCheckout = checkouts.find((x) => x.status === 'PENDING' || x.status === 'INSPECTING');
-  const doneCheckout = checkouts.find((x) => x.status === 'FINALIZED');
+  const openCheckout = checkouts?.find((x) => x.status === 'PENDING' || x.status === 'INSPECTING');
+  const doneCheckout = checkouts?.find((x) => x.status === 'FINALIZED');
 
   // Câu mở đầu nói thẳng việc cần làm, không bắt khách đọc bảng
   const headline = next
     ? daysTo(next.dueDate) < 0 ? `Bạn có hóa đơn quá hạn ${-daysTo(next.dueDate)} ngày.`
       : daysTo(next.dueDate) === 0 ? 'Hóa đơn của bạn đến hạn hôm nay.'
       : `Hóa đơn tiếp theo đến hạn sau ${daysTo(next.dueDate)} ngày.`
-    : 'Bạn đã trả đủ tiền phòng. Không có việc gì cần làm.';
+    : 'Bạn đã trả đủ tiền phòng.';
 
   const bill = next
     ? h('section', { class: 'panel bill-card' },
@@ -77,10 +80,10 @@ export async function meHomePage(view: HTMLElement): Promise<void> {
     routeLine([
       { name: 'Nhận phòng', sub: c ? date(c.startDate) : '–', state: c ? 'done' : 'current' },
       { name: 'Đang ở', sub: c ? `đến ${date(c.endDate)}` : '–', state: stage === 1 ? 'current' : 'done' },
-      { name: 'Báo trả phòng', sub: openCheckout ? 'Đang xử lý' : doneCheckout ? 'Xong' : 'Khi bạn cần', state: stage === 2 ? 'current' : stage === 3 ? 'done' : 'todo' },
+      { name: 'Báo trả phòng', sub: !checkouts ? 'Chưa tải được' : openCheckout ? 'Đang xử lý' : doneCheckout ? 'Xong' : 'Khi bạn cần', state: stage === 2 ? 'current' : stage === 3 ? 'done' : 'todo' },
       { name: 'Nhận lại cọc', sub: doneCheckout ? 'Đã thanh lý' : '–', state: stage === 3 ? 'done' : 'todo' },
     ]),
-    openCheckout
+    !checkouts ? h('div', null, formError('Không tải được yêu cầu trả phòng.'), h('button', { class: 'btn secondary sm', onclick: () => meHomePage(view) }, 'Thử lại')) : openCheckout
       ? h('div', { class: 'route-next' }, icon('route', 20), h('p', null, h('b', null, `Báo trả phòng ngày ${date(openCheckout.expectedCheckoutDate)}. `), CHECKOUT_TEXT[openCheckout.status] ?? ''))
       : live && !doneCheckout
         ? h('div', { class: 'route-next' }, icon('info', 20), h('p', { style: 'flex:1' }, 'Sắp chuyển đi? Báo trước để chủ trọ hẹn kiểm tra phòng và hoàn tiền cọc.'),
@@ -108,6 +111,11 @@ export async function meHomePage(view: HTMLElement): Promise<void> {
 
   mount(view,
     h('div', { class: 'me-hello' }, h('h2', null, greeting(s.name)), h('p', { class: 'muted' }, headline)),
+    ...(residences ?? []).filter((row) => row.residence.status === 'PENDING' && row.residence.dueDate)
+      .map((row) => h('section', { class: 'panel', style: 'padding:14px 18px' },
+        h('span', { class: `st ${row.residence.overdue ? 'danger' : row.residence.dueSoon ? 'warn' : 'wait'}` }, row.roomCode),
+        h('p', null, `Bạn cần đăng ký tạm trú trước ngày ${date(row.residence.dueDate)}.`))),
+    residences === null ? h('p', { class: 'muted' }, 'Chưa tải được nhắc tạm trú.') : null,
     h('div', { class: 'me-grid' },
       h('div', { class: 'stack' }, bill, journey, history),
       h('div', { class: 'stack' }, room, shortcuts),
@@ -132,13 +140,10 @@ function requestCheckout(c: Contract, done: () => void): void {
 }
 
 async function openMyInvoice(i: MyInvoice): Promise<void> {
-  const detail = await api.get<InvoiceDetail>(`/api/invoices/${i.invoiceId}/detail`).catch((e) => { toast(errText(e), 'err'); return null; });
+  const detail = await api.get<InvoiceBreakdown>(`/api/me/debts/invoices/${i.invoiceId}/detail`).catch((e) => { toast(errText(e), 'err'); return null; });
   if (!detail) return;
   const d = openDialog(`Hóa đơn ${i.invoiceCode}`, { width: 460 });
-  d.body.append(
-    dl([['Hạn trả', date(i.dueDate)], ['Tổng', `${money(i.totalAmount)} ₫`], ['Đã trả', `${money(i.paidAmount)} ₫`], ['Còn lại', `${money(i.remainingAmount)} ₫`]]),
-    h('div', { class: 'stack', style: 'gap:6px' }, ...detail.items.map((x) => h('div', { class: 'list-row' },
-      h('div', { class: 'grow' }, h('b', null, x.itemName), h('span', null, `${x.quantity} × ${money(x.unitPrice)} ₫`)), h('b', { class: 'money' }, `${money(x.subtotal)} ₫`)))));
+  d.body.append(h('p', { class: 'muted' }, invoicePeriod(detail)), invoiceBreakdown(detail));
   const pays = h('div', null, h('span', { class: 'muted' }, 'Đang tải lịch sử thanh toán…'));
   d.body.append(h('section', null, h('h3', { style: 'margin:10px 0 6px' }, 'Lịch sử thanh toán'), pays));
   const PAY_METHOD: Record<string, string> = { CASH: 'tiền mặt', BANK_TRANSFER: 'chuyển khoản', QR_CODE: 'mã QR', GATEWAY: 'cổng thanh toán', PREPAYMENT: 'trừ vào số dư' };
@@ -175,15 +180,18 @@ async function payQr(inv: MyInvoice, btn: HTMLElement): Promise<void> {
 
 export async function meInvoicesPage(view: HTMLElement): Promise<void> {
   const list = (await api.get<MyInvoice[]>('/api/me/debts/invoices')).filter((i) => i.paymentStatus !== 'CANCELLED');
-  view.replaceChildren(
+  const due = list.filter(owed);
+  mount(view,
     h('h2', null, 'Hóa đơn của tôi'),
+    due.length ? h('p', { class: 'muted' }, `${due.length} hóa đơn còn nợ · Tổng cộng `, h('b', { class: 'money' },
+      invoiceMoney(due.reduce((total, invoice) => total + invoice.remainingAmount, 0)))) : null,
     list.length
       ? h('section', { class: 'panel panel-flush' }, ...[...list].sort((a, b) => Number(owed(b)) - Number(owed(a)) || a.dueDate.localeCompare(b.dueDate)).map((i) => h('div', { class: 'inv-row' },
-          h('div', { class: 'inv-top' }, h('b', { class: 'money', style: 'font-size:18px' }, `${money(i.totalAmount)} ₫`), statusBadge(i.paymentStatus)),
+          h('div', { class: 'inv-top' }, h('b', { class: 'money', style: 'font-size:18px' }, invoiceMoney(i.totalAmount)), statusBadge(i.paymentStatus)),
           h('span', { class: 'muted' }, `${i.invoiceCode} · hạn ${date(i.dueDate)}`),
           h('button', { class: 'btn secondary', onclick: () => void openMyInvoice(i) }, icon('receipt', 16), 'Xem chi tiết các khoản'),
-          owed(i) && i.paidAmount > 0 ? h('span', { class: 'muted' }, `Đã trả ${money(i.paidAmount)} ₫, còn ${money(i.remainingAmount)} ₫`) : null,
-          owed(i) ? h('button', { class: 'btn block', onclick: (e: Event) => payQr(i, e.currentTarget as HTMLElement) }, icon('qr', 16), `Trả ${money(i.remainingAmount)} ₫ bằng QR`) : null,
+          owed(i) ? h('span', { class: 'muted' }, `Đã thanh toán ${invoiceMoney(i.paidAmount ?? 0)} · Còn nợ ${invoiceMoney(i.remainingAmount)}`) : null,
+          owed(i) ? h('button', { class: 'btn block', onclick: (e: Event) => payQr(i, e.currentTarget as HTMLElement) }, icon('qr', 16), `Trả ${invoiceMoney(i.remainingAmount)} bằng QR`) : null,
           owed(i) ? h('button', { class: 'btn secondary block', onclick: (e: Event) => payOnline(i, e.currentTarget as HTMLElement) }, icon('card', 16), 'Thanh toán online (payOS)') : null)))
       : h('section', { class: 'panel' }, emptyState('Chưa có hóa đơn', 'Hóa đơn hàng tháng sẽ hiện ở đây khi chủ trọ phát hành.')),
     receiptsBox(),
@@ -244,22 +252,23 @@ const TICKET_LABEL: Record<string, [string, string]> = {
   OPEN: ['Đã gửi, chờ tiếp nhận', 'warn'], ASSIGNED: ['Đã phân công', 'info'], IN_PROGRESS: ['Đang xử lý', 'info'], RESOLVED: ['Đã xử lý xong', 'ok'], CLOSED: ['Đã đóng', 'off'],
 };
 
-interface MyTicket { requestId: number; roomCode: string; category: string; description: string; priority: string; status: string; createdAt: string; log: { resolutionNotes: string | null; tenantRating: number | null } | null }
+interface MyTicket { requestId: number; roomCode: string; category: string; description: string; priority: string; status: string; createdAt: string; pricedItems?: PricedItem[]; estimatedCost?: number | null;
+  log: { resolutionNotes: string | null; tenantRating: number | null; repairCost: number | null } | null }
 
 interface MyEquip { equipmentRequestId: number; roomCode: string; equipmentName: string; requestType: string; estimatedMonthlyFee: number | null; status: string; note: string | null }
 const EQ_LABEL: Record<string, [string, string]> = { PENDING: ['Chờ chủ trọ duyệt', 'warn'], APPROVED: ['Đã duyệt, chờ lắp đặt', 'info'], REJECTED: ['Bị từ chối', 'off'], INSTALLED: ['Đã lắp đặt, tính phụ phí hàng tháng', 'ok'], REMOVED: ['Đã tháo', 'off'] };
 
 export async function meSupportPage(view: HTMLElement): Promise<void> {
   const list = await api.get<MyTicket[]>('/api/me/maintenance-requests');
-  const equip = await api.get<MyEquip[]>('/api/me/equipment-requests').catch(() => [] as MyEquip[]);
+  const equip = await api.get<MyEquip[]>('/api/me/equipment-requests').catch(() => null);
   const booking = h('button', { class: 'btn secondary block', onclick: () => requestBooking() }, 'Gửi yêu cầu thuê phòng');
-  const send = h('button', { class: 'btn lg block', onclick: () => newTicket(() => void meSupportPage(view)) }, icon('plus', 20), 'Báo sự cố');
+  const send = h('button', { class: 'btn lg block', onclick: () => openRepairForm(true, () => void meSupportPage(view)) }, icon('plus', 20), 'Báo sự cố');
   mount(view,
     h('h2', null, 'Hỗ trợ'),
     send,
     h('button', { class: 'btn secondary block', onclick: () => newEquipment(() => void meSupportPage(view)) }, icon('plus', 20), 'Xin lắp hoặc dùng thêm thiết bị'),
     booking,
-    equip.length ? h('section', { class: 'panel panel-flush' }, h('h3', { style: 'padding:12px 16px 0' }, 'Yêu cầu thiết bị của bạn'), ...equip.map((q) => h('div', { class: 'inv-row' },
+    !equip ? h('p', { role: 'alert' }, 'Không tải được yêu cầu thiết bị, thử lại.') : equip.length ? h('section', { class: 'panel panel-flush' }, h('h3', { style: 'padding:12px 16px 0' }, 'Yêu cầu thiết bị của bạn'), ...equip.map((q) => h('div', { class: 'inv-row' },
       h('div', { class: 'inv-top' }, h('b', null, q.equipmentName), (() => { const [l, tone] = EQ_LABEL[q.status] ?? [q.status, 'off']; return h('span', { class: `st ${tone}` }, l); })()),
       h('span', { class: 'muted' }, `Phòng ${q.roomCode} · ${q.requestType === 'INSTALL' ? 'Lắp mới' : 'Dùng thêm'}${q.estimatedMonthlyFee ? ` · phí dự kiến ${money(q.estimatedMonthlyFee)} ₫/tháng` : ''}`),
       q.note ? h('span', { class: 'muted' }, `Ghi chú của chủ trọ: ${q.note}`) : null))) : null,
@@ -268,39 +277,14 @@ export async function meSupportPage(view: HTMLElement): Promise<void> {
           h('div', { class: 'inv-top' }, h('b', null, SUPPORT_CATEGORIES.find((c) => c[0] === t.category)?.[1] ?? t.category), (() => { const [l, tone] = TICKET_LABEL[t.status] ?? [t.status, 'off']; return h('span', { class: `st ${tone}` }, l); })()),
           h('span', null, t.description),
           h('span', { class: 'muted' }, `Phòng ${t.roomCode} · ${dateTime(t.createdAt)}`),
+          repairEstimate(t.pricedItems, t.estimatedCost),
+          t.log?.repairCost != null ? h('span', null, `Chi phí thực tế ${money(t.log.repairCost)} ₫`) : null,
           t.log?.resolutionNotes ? h('span', { class: 'muted' }, `Kết quả: ${t.log.resolutionNotes}`) : null,
           t.status === 'RESOLVED' || t.status === 'CLOSED'
             ? (t.log?.tenantRating ? h('span', { class: 'st ok', style: 'align-self:flex-start' }, `Bạn đã đánh giá ${t.log.tenantRating}/5 sao`) : h('button', { class: 'btn secondary', onclick: () => rate(t.requestId, () => void meSupportPage(view)) }, 'Đánh giá chất lượng xử lý'))
             : null)))
       : h('section', { class: 'panel' }, emptyState('Chưa có yêu cầu nào', 'Điện nước hư, máy lạnh, ổ khóa... bấm Báo sự cố, chủ trọ sẽ phân công người xử lý.')),
   );
-}
-
-function newTicket(done: () => void): void {
-  const d = openDialog('Báo sự cố');
-  const err = h('div');
-  const cat = select(SUPPORT_CATEGORIES);
-  // danh mục do chủ trọ quản lý (UC113); lỗi thì dùng danh sách mặc định
-  void api.get<Array<{ categoryCode: string; categoryName: string }>>('/api/me/incident-categories?type=INCIDENT').then((l) => { if (l.length) { cat.replaceChildren(...l.map((c) => new Option(c.categoryName, c.categoryCode))); } }).catch(() => undefined);
-  const photo = input({ type: 'file', accept: 'image/*', 'aria-label': 'Ảnh sự cố' });
-  const desc = h('textarea', { class: 'textarea', placeholder: 'Mô tả sự cố để chủ trọ xử lý nhanh' }) as HTMLTextAreaElement;
-  const urgent = h('input', { type: 'checkbox' }) as HTMLInputElement;
-  d.body.append(err, field('Loại sự cố', cat), field('Mô tả', desc), field('Ảnh sự cố (không bắt buộc)', photo), h('label', { style: 'display:flex;gap:8px;align-items:center;font-weight:500' }, urgent, 'Khẩn cấp (nguy hiểm hoặc mất điện nước hoàn toàn)'));
-  const ok = h('button', { class: 'btn' }, 'Gửi');
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
-  ok.addEventListener('click', () => busy(ok, async () => {
-    try {
-      const body = { category: cat.value, description: desc.value.trim(), priority: urgent.checked ? 'URGENT' : 'NORMAL' };
-      if (photo.files?.[0]) {
-        const form = new FormData();
-        form.append('request', new Blob([JSON.stringify(body)], { type: 'application/json' }));
-        form.append('file', photo.files[0]);
-        await api.uploadForm('/api/me/maintenance-requests', form);
-      } else await api.post('/api/me/maintenance-requests', body);
-      d.close(); toast('Đã gửi yêu cầu'); done();
-    }
-    catch (e) { err.replaceChildren(formError(errText(e))); }
-  }));
 }
 
 function rate(id: number, done: () => void): void {

@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 18 (chạy lại an toàn; database mới thì không làm gì)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 20 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -189,6 +189,9 @@ CREATE TABLE [tenant_id_cards] (
 
 -- 14. Danh sách Người ở cùng trong phòng
 CREATE TABLE [room_residents] (
+    [temp_residence_move_in_on] DATE NULL,
+    [temp_residence_exempt] BIT NULL,
+    [temp_residence_note] NVARCHAR(255) NULL,
     [resident_id] INT IDENTITY(1,1) PRIMARY KEY,
     [room_id] INT NOT NULL FOREIGN KEY REFERENCES [rooms]([room_id]),
     [tenant_id] INT NULL FOREIGN KEY REFERENCES [tenants]([tenant_id]), -- Trống nếu là người ở cùng không làm hợp đồng
@@ -254,6 +257,10 @@ CREATE TABLE [contract_templates] (
 
 -- 18. Hợp đồng Thuê phòng chính
 CREATE TABLE [rental_contracts] (
+    [temp_residence_registered_on] DATE NULL,
+    [temp_residence_move_in_on] DATE NULL,
+    [temp_residence_exempt] BIT NULL,
+    [temp_residence_note] NVARCHAR(255) NULL,
     [contract_id] INT IDENTITY(1,1) PRIMARY KEY,
     [contract_code] VARCHAR(50) NOT NULL UNIQUE,
     [room_id] INT NOT NULL FOREIGN KEY REFERENCES [rooms]([room_id]),
@@ -621,6 +628,7 @@ CREATE TABLE [maintenance_requests] (
     [room_id] INT NOT NULL FOREIGN KEY REFERENCES [rooms]([room_id]),
     [tenant_id] INT NULL FOREIGN KEY REFERENCES [tenants]([tenant_id]),
     [category] NVARCHAR(50) NOT NULL, -- ELECTRIC_ISSUE, WATER_ISSUE, APPLIANCE_REPAIR...
+    [priced_items] NVARCHAR(MAX) NULL,
     [description] NVARCHAR(MAX) NOT NULL,
     [issue_photo_url] NVARCHAR(500) NULL,
     [priority] NVARCHAR(20) NOT NULL DEFAULT 'NORMAL' CHECK ([priority] IN ('LOW', 'NORMAL', 'URGENT')),
@@ -666,6 +674,46 @@ CREATE TABLE [incident_categories] (
     [description] NVARCHAR(255) NULL,
     [is_active] BIT NOT NULL DEFAULT 1
 );
+
+CREATE TABLE dbo.repair_prices (
+    price_id INT IDENTITY(1,1) PRIMARY KEY,
+    category_id INT NOT NULL REFERENCES dbo.incident_categories(category_id),
+    item_name NVARCHAR(120) NOT NULL,
+    unit_price DECIMAL(14,0) NOT NULL CHECK (unit_price >= 0),
+    unit NVARCHAR(20) NOT NULL CHECK (unit IN (N'lần', N'cái', N'm²')),
+    payer VARCHAR(10) NOT NULL CHECK (payer IN ('LANDLORD', 'TENANT')),
+    is_active BIT NOT NULL DEFAULT 1
+);
+
+INSERT INTO [incident_categories] ([category_code], [category_name], [category_type], [description], [is_active])
+SELECT v.code, v.name, v.type, v.descr, 1
+FROM (VALUES
+    ('ELECTRIC_ISSUE',  N'Điện: mất điện, chập, nhảy aptomat', 'INCIDENT',  N'Sự cố về điện trong phòng'),
+    ('WATER_ISSUE',     N'Nước: yếu, rò rỉ, tắc',              'INCIDENT',  N'Sự cố về nước trong phòng'),
+    ('AIR_CONDITIONER', N'Máy lạnh',                           'INCIDENT',  N'Máy lạnh không mát, chảy nước, kêu to'),
+    ('DOOR_LOCK',       N'Cửa, ổ khóa',                        'INCIDENT',  N'Hỏng cửa, kẹt khóa, mất chìa'),
+    ('INTERNET',        N'Mạng Internet',                      'INCIDENT',  N'Mất mạng, wifi yếu'),
+    ('METER_CHECK',     N'Nghi ngờ công tơ tính sai',          'INCIDENT',  N'Đề nghị kiểm tra đồng hồ điện, nước'),
+    ('OTHER_INCIDENT',  N'Sự cố khác',                         'INCIDENT',  N'Các sự cố không thuộc nhóm trên'),
+    ('EQ_AIR_CONDITIONER', N'Máy lạnh (thiết bị)',             'EQUIPMENT', N'Lắp thêm hoặc dùng thêm máy lạnh'),
+    ('EQ_FRIDGE',       N'Tủ lạnh',                            'EQUIPMENT', N'Lắp thêm hoặc dùng thêm tủ lạnh'),
+    ('EQ_WASHER',       N'Máy giặt',                           'EQUIPMENT', N'Lắp thêm hoặc dùng thêm máy giặt'),
+    ('EQ_WATER_HEATER', N'Bình nước nóng',                     'EQUIPMENT', N'Lắp thêm bình nước nóng'),
+    ('EQ_OTHER',        N'Thiết bị khác',                      'EQUIPMENT', N'Thiết bị khác cần tính phụ phí')
+) AS v(code, name, type, descr)
+WHERE NOT EXISTS (SELECT 1 FROM [incident_categories] c WHERE c.[category_code] = v.code);
+
+INSERT INTO dbo.repair_prices (category_id, item_name, unit_price, unit, payer)
+SELECT c.category_id, v.item_name, v.unit_price, v.unit, v.payer
+FROM (VALUES
+    ('ELECTRIC_ISSUE', N'Thay bóng đèn', 30000, N'cái', 'LANDLORD'),
+    ('WATER_ISSUE', N'Sửa vòi nước', 80000, N'lần', 'LANDLORD'),
+    ('WATER_ISSUE', N'Thông nghẹt cống', 150000, N'lần', 'TENANT'),
+    ('AIR_CONDITIONER', N'Vệ sinh máy lạnh', 150000, N'lần', 'LANDLORD'),
+    ('DOOR_LOCK', N'Sửa ổ khóa', 100000, N'lần', 'LANDLORD'),
+    ('OTHER_INCIDENT', N'Sơn lại tường', 45000, N'm²', 'LANDLORD')
+) v(category_code, item_name, unit_price, unit, payer)
+JOIN dbo.incident_categories c ON c.category_code = v.category_code AND c.category_type = 'INCIDENT';
 
 -- 51. Yêu cầu sử dụng thêm / lắp đặt thiết bị trong phòng (Usecase 108)
 CREATE TABLE [room_equipment_requests] (
@@ -853,7 +901,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 18), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 20), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -1178,6 +1226,64 @@ IF COL_LENGTH(N'dbo.room_residents', N'id_back_image_url') IS NULL
 COMMIT TRANSACTION;
 GO
 
+-- ---- patch_19_temp_residence.sql
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+
+IF COL_LENGTH(N'dbo.rental_contracts', N'temp_residence_registered_on') IS NULL
+    ALTER TABLE dbo.rental_contracts ADD temp_residence_registered_on DATE NULL;
+IF COL_LENGTH(N'dbo.rental_contracts', N'temp_residence_move_in_on') IS NULL
+    ALTER TABLE dbo.rental_contracts ADD temp_residence_move_in_on DATE NULL;
+IF COL_LENGTH(N'dbo.rental_contracts', N'temp_residence_exempt') IS NULL
+    ALTER TABLE dbo.rental_contracts ADD temp_residence_exempt BIT NULL;
+IF COL_LENGTH(N'dbo.rental_contracts', N'temp_residence_note') IS NULL
+    ALTER TABLE dbo.rental_contracts ADD temp_residence_note NVARCHAR(255) NULL;
+IF COL_LENGTH(N'dbo.room_residents', N'temp_residence_exempt') IS NULL
+    ALTER TABLE dbo.room_residents ADD temp_residence_exempt BIT NULL;
+IF COL_LENGTH(N'dbo.room_residents', N'temp_residence_note') IS NULL
+    ALTER TABLE dbo.room_residents ADD temp_residence_note NVARCHAR(255) NULL;
+
+IF COL_LENGTH(N'dbo.room_residents', N'temp_residence_move_in_on') IS NULL
+    ALTER TABLE dbo.room_residents ADD temp_residence_move_in_on DATE NULL;
+
+COMMIT TRANSACTION;
+GO
+
+-- ---- patch_20_repair_prices.sql
+-- Chạy sau patch_05 để có nhóm sự cố cho bảng giá mẫu.
+USE [MiniBoardingHouseDB];
+GO
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+IF OBJECT_ID(N'dbo.repair_prices', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.repair_prices (
+        price_id INT IDENTITY(1,1) PRIMARY KEY,
+        category_id INT NOT NULL REFERENCES dbo.incident_categories(category_id),
+        item_name NVARCHAR(120) NOT NULL,
+        unit_price DECIMAL(14,0) NOT NULL CHECK (unit_price >= 0),
+        unit NVARCHAR(20) NOT NULL CHECK (unit IN (N'lần', N'cái', N'm²')),
+        payer VARCHAR(10) NOT NULL CHECK (payer IN ('LANDLORD', 'TENANT')),
+        is_active BIT NOT NULL DEFAULT 1
+    );
+    INSERT INTO dbo.repair_prices (category_id, item_name, unit_price, unit, payer)
+    SELECT c.category_id, v.item_name, v.unit_price, v.unit, v.payer
+    FROM (VALUES
+        ('ELECTRIC_ISSUE', N'Thay bóng đèn', 30000, N'cái', 'LANDLORD'),
+        ('WATER_ISSUE', N'Sửa vòi nước', 80000, N'lần', 'LANDLORD'),
+        ('WATER_ISSUE', N'Thông nghẹt cống', 150000, N'lần', 'TENANT'),
+        ('AIR_CONDITIONER', N'Vệ sinh máy lạnh', 150000, N'lần', 'LANDLORD'),
+        ('DOOR_LOCK', N'Sửa ổ khóa', 100000, N'lần', 'LANDLORD'),
+        ('OTHER_INCIDENT', N'Sơn lại tường', 45000, N'm²', 'LANDLORD')
+    ) v(category_code, item_name, unit_price, unit, payer)
+    JOIN dbo.incident_categories c ON c.category_code = v.category_code AND c.category_type = 'INCIDENT';
+END;
+IF COL_LENGTH('dbo.maintenance_requests', 'priced_items') IS NULL
+    ALTER TABLE dbo.maintenance_requests ADD priced_items NVARCHAR(MAX) NULL;
+COMMIT TRANSACTION;
+GO
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -1296,7 +1402,7 @@ GO
 --   Bình Minh tháng 11: đã phát hành hóa đơn (3 đã trả, 1 trả một phần, 5 chưa trả).
 --   H304: nợ kéo dài (tháng 9 + 10), có phạt trễ hạn và đủ 3 mức nhắc nợ.   H105: giao dịch bị hoàn tác rồi thu lại.
 --   H301: hóa đơn có giao dịch QR chờ xác nhận.   H102: cấn trừ tiền trả trước.   H206: hóa đơn tháng 9 đã hủy.
---   H303: vừa trả phòng xong (hoàn cọc đã chi, phòng chờ dọn).   H306: đang kiểm tra trả phòng.   H203: chờ xác nhận trả phòng.
+--   H303: vừa trả phòng xong (hoàn cọc đã chi, phòng trống).   H306: đang kiểm tra trả phòng.   H203: chờ xác nhận trả phòng.
 --   H101, B101: hợp đồng hết hạn khách vẫn ở.   H102, H201, H208, H305, B202: sắp hết hạn.   người ở cùng quá hạn khai tạm trú: H108, H201, H204, H306; sắp tới hạn: H304.
 --   H107, H302, B205: hợp đồng chưa ký.   H107: mới thu một nửa tiền cọc.   H308, H207: đang giữ chỗ.   H206 đang sửa chữa, B203 tạm ngưng.
 -- ============================================================================
@@ -1383,7 +1489,7 @@ BEGIN
     (16, 1, 2, N'H208', 34, 3, 4400000, 4400000, 1555, 175, N'RENTED', '2025-05-10 09:00:00', 3),
     (17, 1, 3, N'H301', 21, 2, 3000000, 3000000, 1592, 186, N'RENTED', '2025-05-10 09:00:00', 1),
     (18, 1, 3, N'H302', 22, 2, 3000000, 3000000, 1029, 107, N'RENTED', '2025-05-10 09:00:00', 1),
-    (19, 1, 3, N'H303', 20, 2, 3000000, 3000000, 1066, 118, N'CLEANING', '2025-05-10 09:00:00', 1),
+    (19, 1, 3, N'H303', 20, 2, 3000000, 3000000, 1066, 118, N'VACANT', '2025-05-10 09:00:00', 1),
     (20, 1, 3, N'H304', 21, 2, 3000000, 3000000, 1103, 129, N'RENTED', '2025-05-10 09:00:00', 1),
     (21, 1, 3, N'H305', 30, 4, 3800000, 3800000, 1140, 140, N'RENTED', '2025-05-10 09:00:00', 2),
     (22, 1, 3, N'H306', 28, 4, 3800000, 3800000, 1177, 151, N'RENTED', '2025-05-10 09:00:00', 2),

@@ -1,10 +1,11 @@
+import { optionPicker, roomOption } from '../ui/roomPicker';
 import type { LiveRoom } from '../data/live';
 import { busy, h } from '../lib/dom';
 import { api, errText } from '../lib/api';
 import { date, dateTime, isoDay, money } from '../lib/format';
-import { confirmDialog, field, formError, input, openDialog, select, statusBadge, table, toast } from '../ui/kit';
+import { confirmDialog, field, formError, input, openDialog, statusBadge, table, toast } from '../ui/kit';
 
-interface AvailableRoom { roomId: number; roomCode: string; maxOccupants: number }
+interface AvailableRoom { roomId: number; roomCode: string; maxOccupants: number; roomTypeName?: string | null }
 interface Booking {
   bookingId: number;
   roomId: number;
@@ -22,28 +23,29 @@ interface Booking {
 export function requestBooking(guest = false): void {
   const dialog = openDialog('Gửi yêu cầu thuê phòng');
   const error = h('div', { role: 'alert' }, 'Đang tải phòng trống…');
-  const room = select([['', 'Chọn phòng']]);
+  let options: Array<[string, string]> = [];
+  const room = optionPicker(() => options, 'Tìm phòng trống');
   const name = input({ maxlength: '100', required: true, autocomplete: 'name' });
   const phone = input({ type: 'tel', maxlength: '20', required: true, autocomplete: 'tel' });
   const start = input({ type: 'date', min: isoDay(), required: true });
   const occupants = input({ type: 'number', min: '1', step: '1', value: '1', required: true });
   const send = h('button', { class: 'btn', disabled: true }, 'Gửi yêu cầu');
-  dialog.body.append(error, field('Phòng trống', room), ...(guest ? [field('Họ tên khách', name), field('Số điện thoại khách', phone)] : []), field('Ngày dự kiến thuê', start), field('Số người ở', occupants));
+  dialog.body.append(error, field('Phòng trống', room.root), ...(guest ? [field('Họ tên khách', name), field('Số điện thoại khách', phone)] : []), field('Ngày dự kiến thuê', start), field('Số người ở', occupants));
   dialog.foot.append(h('button', { class: 'btn secondary', onclick: dialog.close }, 'Đóng'), send);
   void api.get<AvailableRoom[]>(guest ? '/api/public/booking/rooms' : '/api/me/bookings/available-rooms').then((rooms) => {
-    room.append(...rooms.map((item) => h('option', { value: String(item.roomId) }, item.roomCode + ' · tối đa ' + item.maxOccupants + ' người')));
+    options = rooms.map((item) => [String(item.roomId), [item.roomCode, item.roomTypeName, 'Tối đa ' + item.maxOccupants + ' người'].filter(Boolean).join(' · ')]);
     error.textContent = rooms.length ? '' : 'Hiện chưa có phòng trống.';
     send.disabled = !rooms.length;
   }).catch((e) => error.replaceChildren(formError(errText(e))));
   send.addEventListener('click', () => busy(send, async () => {
-    if (!room.value || !start.checkValidity() || !occupants.checkValidity() || (guest && (!name.value.trim() || !phone.value.trim()))) {
+    if (!room.value() || !start.checkValidity() || !occupants.checkValidity() || (guest && (!name.value.trim() || !phone.value.trim()))) {
       error.replaceChildren(formError(guest ? 'Nhập phòng, họ tên, số điện thoại, ngày thuê và số người ở.' : 'Chọn phòng, ngày thuê và số người ở.'));
       return;
     }
     try {
       await api.post(guest ? '/api/public/booking' : '/api/me/bookings', {
         ...(guest ? { fullName: name.value.trim(), phoneNumber: phone.value.trim() } : {}),
-        roomId: Number(room.value), expectedStartDate: start.value, occupantsCount: occupants.valueAsNumber,
+        roomId: Number(room.value()), expectedStartDate: start.value, occupantsCount: occupants.valueAsNumber,
       });
       dialog.close();
       toast('Đã gửi yêu cầu. Chủ trọ sẽ xem xét và liên hệ.');
@@ -78,23 +80,23 @@ export function manageBookings(rooms: LiveRoom[]): void {
 function createGuestBooking(rooms: LiveRoom[], reload: () => Promise<void>): void {
   const dialog = openDialog('Nhập yêu cầu của khách');
   const error = h('div', { role: 'alert' });
-  const room = select(rooms.map((item): [string, string] => [String(item.roomId), item.code]));
+  const room = optionPicker(() => rooms.map((r) => roomOption(r)), 'Tìm phòng trống');
   const name = input({ required: true, maxlength: '100', autocomplete: 'name' });
   const phone = input({ type: 'tel', required: true, maxlength: '20', autocomplete: 'tel' });
   const start = input({ type: 'date', min: isoDay(), required: true });
   const occupants = input({ type: 'number', min: '1', step: '1', value: '1', required: true });
   const save = h('button', { class: 'btn' }, 'Lưu yêu cầu');
-  dialog.body.append(error, field('Phòng trống', room), field('Họ tên khách', name), field('Số điện thoại khách', phone),
+  dialog.body.append(error, field('Phòng trống', room.root), field('Họ tên khách', name), field('Số điện thoại khách', phone),
     field('Ngày dự kiến thuê', start), field('Số người ở', occupants));
   dialog.foot.append(h('button', { class: 'btn secondary', onclick: dialog.close }, 'Hủy'), save);
   save.addEventListener('click', () => busy(save, async () => {
-    if (!name.value.trim() || !phone.value.trim() || !start.checkValidity() || !occupants.checkValidity()) {
-      error.replaceChildren(formError('Nhập họ tên, số điện thoại, ngày thuê và số người ở.'));
+    if (!room.value() || !name.value.trim() || !phone.value.trim() || !start.checkValidity() || !occupants.checkValidity()) {
+      error.replaceChildren(formError('Chọn phòng, nhập họ tên, số điện thoại, ngày thuê và số người ở.'));
       return;
     }
     try {
       await api.post('/api/chi/bookings/public-request', {
-        roomId: Number(room.value), fullName: name.value.trim(), phoneNumber: phone.value.trim(),
+        roomId: Number(room.value()), fullName: name.value.trim(), phoneNumber: phone.value.trim(),
         expectedStartDate: start.value, occupantsCount: occupants.valueAsNumber,
       });
       dialog.close();

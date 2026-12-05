@@ -1,5 +1,6 @@
 package com.group7.minihouse.phi.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.LocalDate;
 
 /** DTO xe cua khach thue va nguoi o cung trong phong: nguon so luong that cho dich vu tinh theo xe / dau nguoi. */
@@ -22,9 +23,27 @@ public final class OccupancyDtos {
         }
     }
 
+    public record TempResidenceRequest(String status, LocalDate registeredOn, String note) {}
+
+    public record TempResidence(String status, LocalDate dueDate, Long daysLeft,
+                                LocalDate registeredOn, String note) {
+        public boolean pending() { return "PENDING".equals(status); }
+        @JsonProperty("dueSoon")
+        public boolean dueSoon() { return pending() && daysLeft != null && daysLeft <= 7; }
+        @JsonProperty("overdue")
+        public boolean overdue() { return pending() && daysLeft != null && daysLeft < 0; }
+    }
+
+    public record TempResidencePerson(String role, Integer tenantId, Integer residentId, Integer contractId,
+                                      Integer roomId, String roomCode, String fullName, TempResidence residence) {
+        @JsonProperty("dueDate") public LocalDate dueDate() { return residence.dueDate(); }
+        @JsonProperty("overdue") public boolean overdue() { return residence.overdue(); }
+    }
+
     /** Nguoi o cung (khong tinh nguoi dung ten hop dong: nguoi do luon duoc tinh la 1 nguoi). */
     public record ResidentResponse(Integer residentId, Integer roomId, String fullName, String phoneNumber,
                                    String identityNumber, String relationship, LocalDate startDate,
                                    LocalDate dateOfBirth, String permanentAddress, LocalDate tempResidenceRegisteredOn,
-                                   String idFrontImageUrl, String idBackImageUrl, LocalDate tempResidenceDueDate) {}
+                                   String idFrontImageUrl, String idBackImageUrl, LocalDate tempResidenceDueDate,
+                                   TempResidence tempResidence) {}
 }

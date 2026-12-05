@@ -7,16 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.group7.minihouse.phi.service.ActivityLogService;
 import com.group7.minihouse.chi.dto.BookingRequestDTO;
 import com.group7.minihouse.chi.dto.CheckinInspectionDTO;
 import com.group7.minihouse.chi.dto.ContractTemplateDTO;
 import com.group7.minihouse.chi.dto.RoomDTO;
+import com.group7.minihouse.chi.dto.RoomFurnishingDTO;
 import com.group7.minihouse.chi.dto.RoomMediaDTO;
 import com.group7.minihouse.chi.dto.TenantVehicleDTO;
 import com.group7.minihouse.chi.repository.BookingRequestRepository;
@@ -32,6 +35,8 @@ import com.group7.minihouse.chi.repository.TenantVehicleRepository;
 import com.group7.minihouse.chi.repository.RoomResidentRepository;
 import com.group7.minihouse.shared.entity.BookingRequest;
 import com.group7.minihouse.shared.entity.ContractTemplate;
+import com.group7.minihouse.shared.entity.Property;
+import com.group7.minihouse.shared.entity.PropertyFloor;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.RoomEquipmentRequest;
@@ -40,6 +45,7 @@ import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.storage.FileStorage;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -150,7 +156,7 @@ class ChiServicesTest {
     // ------------------------------------------------------------------ RoomService: trạng thái
 
     private RoomService roomService(RoomRepository rooms, EntityManager em) {
-        return new RoomService(rooms, mock(PropertyFloorRepository.class), em);
+        return new RoomService(rooms, mock(PropertyFloorRepository.class), em, mock(RoomFurnishingService.class), mock(ActivityLogService.class));
     }
 
     @Test
@@ -210,9 +216,69 @@ class ChiServicesTest {
     void createRoomValidatesInputBeforeTouchingDb() {
         RoomService s = roomService(mock(RoomRepository.class), mock(EntityManager.class));
         RoomDTO d = new RoomDTO();
-        assertThrows(BusinessException.class, () -> s.createRoom(d)); // thiếu tầng
+        assertThrows(BusinessException.class, () -> s.createRoom(d, null, null)); // thiếu tầng
         d.setFloorId(1);
-        assertThrows(BusinessException.class, () -> s.createRoom(d)); // thiếu mã phòng
+        assertThrows(BusinessException.class, () -> s.createRoom(d, null, null)); // thiếu mã phòng
+    }
+
+    @Test
+    void updateRoomRejectsInvalidNumbersBeforeSaving() {
+        RoomRepository rooms = mock(RoomRepository.class);
+        when(rooms.findById(1)).thenReturn(Optional.of(room(1)));
+        RoomService service = roomService(rooms, mock(EntityManager.class));
+        RoomDTO patch = new RoomDTO();
+        patch.setAreaSqm(new BigDecimal("-100"));
+        assertThrows(BusinessException.class, () -> service.updateRoom(1, patch));
+        patch.setAreaSqm(null);
+        patch.setBaseRentPrice(BigDecimal.TEN);
+        assertThrows(BusinessException.class, () -> service.updateRoom(1, patch));
+        patch.setBaseRentPrice(null);
+        patch.setDepositAmount(new BigDecimal("-100"));
+        assertThrows(BusinessException.class, () -> service.updateRoom(1, patch));
+        patch.setDepositAmount(null);
+        patch.setMaxOccupants(0);
+        assertThrows(BusinessException.class, () -> service.updateRoom(1, patch));
+        verify(rooms, never()).save(any());
+    }
+
+    @Test
+    void createRoomAppliesStandardFurnishingsOnlyWhenRequested() {
+        RoomRepository rooms = mock(RoomRepository.class);
+        PropertyFloorRepository floors = mock(PropertyFloorRepository.class);
+        RoomFurnishingService furnishings = mock(RoomFurnishingService.class);
+        Property property = new Property();
+        property.setPropertyId(1);
+        PropertyFloor floor = new PropertyFloor();
+        floor.setFloorId(2);
+        floor.setProperty(property);
+        when(floors.findById(2)).thenReturn(Optional.of(floor));
+        when(rooms.save(any(Room.class))).thenAnswer(i -> {
+            Room saved = i.getArgument(0);
+            saved.setRoomId(24);
+            return saved;
+        });
+        ActivityLogService activityLogs = mock(ActivityLogService.class);
+        RoomService service = new RoomService(rooms, floors, mock(EntityManager.class), furnishings, activityLogs);
+        RoomDTO request = new RoomDTO();
+        request.setPropertyId(1);
+        request.setFloorId(2);
+        request.setRoomCode("P24");
+        request.setAreaSqm(new BigDecimal("20.25"));
+        request.setMaxOccupants(3);
+        request.setBaseRentPrice(BigDecimal.TEN);
+        request.setDepositAmount(BigDecimal.ZERO);
+        assertThrows(BusinessException.class, () -> service.createRoom(request, 5, "ip"));
+        verify(rooms, never()).save(any());
+
+        request.setBaseRentPrice(BigDecimal.ZERO);
+        assertEquals("VACANT", service.createRoom(request, 5, "ip").getStatus());
+        verify(furnishings, never()).applyStandardFurnishings(anyInt());
+
+        when(furnishings.applyStandardFurnishings(24)).thenReturn(List.of(new RoomFurnishingDTO()));
+        request.setApplyStandardFurnishings(true);
+        assertEquals(24, service.createRoom(request, 5, "ip").getRoomId());
+        verify(activityLogs).log(eq(5), eq("CREATE_ROOM"), contains("kèm bộ nội thất chuẩn"), eq("ip"));
+        verify(furnishings).applyStandardFurnishings(24);
     }
 
     // ------------------------------------------------------------------ BookingRequestService: luồng trạng thái
@@ -292,6 +358,7 @@ class ChiServicesTest {
         r.setContractId(contractId);
         r.setInitialElectricMeter(120);
         r.setInitialWaterMeter(15);
+        r.setFurnishingsCondition("Đã kiểm tra phòng và đồ đạc");
         return r;
     }
 
@@ -301,7 +368,20 @@ class ChiServicesTest {
         c.setContractCode("HD" + id);
         c.setRoom(r);
         c.setTenant(t);
+        c.setStatus("ACTIVE");
         return c;
+    }
+
+    private static RoomMeterReferenceService meterReferences(RoomMeterReferenceService.Meter electric,
+                                                              RoomMeterReferenceService.Meter water) {
+        RoomMeterReferenceService references = mock(RoomMeterReferenceService.class);
+        when(references.forRoom(any(Room.class), any())).thenReturn(new RoomMeterReferenceService.RoomMeters(electric, water));
+        return references;
+    }
+
+    private static CheckinInspectionService checkinService(CheckinInspectionRepository repo, RoomRepository rooms, EntityManager em) {
+        var initial = new RoomMeterReferenceService.Meter(0, null, "INITIAL");
+        return new CheckinInspectionService(repo, rooms, em, meterReferences(initial, initial));
     }
 
     @Test
@@ -312,8 +392,24 @@ class ChiServicesTest {
         when(rooms.findById(1)).thenReturn(Optional.of(room(1)));
         when(em.find(Tenant.class, 1)).thenReturn(tenant(1));
         when(em.find(RentalContract.class, 9)).thenReturn(contract(9, room(2), tenant(1)));
-        CheckinInspectionService s = new CheckinInspectionService(repo, rooms, em);
+        CheckinInspectionService s = checkinService(repo, rooms, em);
         assertThrows(BusinessException.class, () -> s.create(checkinReq(9)));
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    void checkinRejectsTerminatedContract() {
+        CheckinInspectionRepository repo = mock(CheckinInspectionRepository.class);
+        RoomRepository rooms = mock(RoomRepository.class);
+        EntityManager em = mock(EntityManager.class);
+        Room r = room(1);
+        Tenant t = tenant(1);
+        RentalContract c = contract(9, r, t);
+        c.setStatus("TERMINATED");
+        when(rooms.findById(1)).thenReturn(Optional.of(r));
+        when(em.find(Tenant.class, 1)).thenReturn(t);
+        when(em.find(RentalContract.class, 9)).thenReturn(c);
+        assertThrows(BusinessException.class, () -> checkinService(repo, rooms, em).create(checkinReq(9)));
         verify(repo, never()).save(any());
     }
 
@@ -327,8 +423,8 @@ class ChiServicesTest {
         when(rooms.findById(1)).thenReturn(Optional.of(r));
         when(em.find(Tenant.class, 1)).thenReturn(t);
         when(em.find(RentalContract.class, 9)).thenReturn(contract(9, r, t));
-        when(repo.existsByContract_ContractId(9)).thenReturn(true);
-        CheckinInspectionService s = new CheckinInspectionService(repo, rooms, em);
+        when(repo.existsByContract_ContractIdAndRoom_RoomId(9, 1)).thenReturn(true);
+        CheckinInspectionService s = checkinService(repo, rooms, em);
         BusinessException e = assertThrows(BusinessException.class, () -> s.create(checkinReq(9)));
         assertEquals(HttpStatus.CONFLICT, e.getStatus());
     }
@@ -345,7 +441,7 @@ class ChiServicesTest {
         when(em.find(Tenant.class, 1)).thenReturn(tenant(1));
         when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
         longQuery(em, 3L); // phòng đã có 3 lần ghi chỉ số
-        new CheckinInspectionService(repo, rooms, em).create(checkinReq(null));
+        checkinService(repo, rooms, em).create(checkinReq(null));
         assertEquals(100, r.getInitialElectricMeter());
         assertEquals(10, r.getInitialWaterMeter());
         verify(rooms, never()).save(any(Room.class));
@@ -363,9 +459,42 @@ class ChiServicesTest {
         when(em.find(Tenant.class, 1)).thenReturn(tenant(1));
         when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
         longQuery(em, 0L);
-        new CheckinInspectionService(repo, rooms, em).create(checkinReq(null));
+        checkinService(repo, rooms, em).create(checkinReq(null));
         assertEquals(120, r.getInitialElectricMeter());
         assertEquals(15, r.getInitialWaterMeter());
+    }
+
+    @Test
+    void checkinRejectsDecreasedReadingAndAcceptsRecordedReplacementForOneMeter() {
+        CheckinInspectionRepository repo = mock(CheckinInspectionRepository.class);
+        RoomRepository rooms = mock(RoomRepository.class);
+        EntityManager em = mock(EntityManager.class);
+        Room r = room(1);
+        Tenant t = tenant(1);
+        when(rooms.findById(1)).thenReturn(Optional.of(r));
+        when(em.find(Tenant.class, 1)).thenReturn(t);
+        when(em.find(RentalContract.class, 9)).thenReturn(contract(9, r, t));
+        var day = java.time.LocalDate.now();
+        var electric = new RoomMeterReferenceService.Meter(130, day.minusDays(1), "READING");
+        var water = new RoomMeterReferenceService.Meter(15, day.minusDays(1), "CHECKOUT");
+        var req = checkinReq(9);
+        var s = new CheckinInspectionService(repo, rooms, em, meterReferences(electric, water));
+        assertTrue(assertThrows(BusinessException.class, () -> s.create(req)).getMessage().contains("130"));
+        verify(repo, never()).save(any());
+
+        var replacement = new RoomMeterReferenceService.Meter(2, day, "REPLACEMENT");
+        var afterReplacement = new CheckinInspectionService(repo, rooms, em, meterReferences(replacement, water));
+        req.setInitialElectricMeter(3);
+        req.setInitialWaterMeter(14);
+        assertTrue(assertThrows(BusinessException.class, () -> afterReplacement.create(req)).getMessage().contains("nước"));
+
+        req.setInitialWaterMeter(15);
+        longQuery(em, 1L);
+        when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
+        var saved = afterReplacement.create(req);
+        assertEquals(3, saved.getInitialElectricMeter());
+        assertEquals(15, saved.getInitialWaterMeter());
+        verify(rooms, never()).save(any(Room.class));
     }
 
     // ------------------------------------------------------------------ RoomMediaService: upload ảnh

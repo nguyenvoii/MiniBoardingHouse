@@ -3,7 +3,7 @@ import { icon } from '../lib/icons';
 import { api, errText } from '../lib/api';
 import { date } from '../lib/format';
 import { liveContracts, mapTenants, LiveTenant, ApiTenant } from '../data/live';
-import { vehiclesBox } from '../ui/occupancy';
+import { primaryResidenceBox, primaryResidences, tempBadge, vehiclesBox, type TempResidencePerson } from '../ui/occupancy';
 import { qrImage } from '../ui/qr';
 import { confirmDialog, dl, field, formError, input, openDialog, pageHead, panel, plate, select, statusBadge, table, toast } from '../ui/kit';
 
@@ -12,7 +12,17 @@ interface AccountInfo { exists: boolean; userId: number | null; phoneNumber: str
 type Accounts = Map<number, AccountInfo | null>;
 
 export async function tenantsPage(view: HTMLElement): Promise<void> {
-  const contracts = await liveContracts().catch(() => []);
+  const [contracts, residenceRows] = await Promise.all([
+    liveContracts(),
+    primaryResidences().catch(() => null),
+  ]);
+  const residences = new Map<number, TempResidencePerson[]>();
+  for (const row of residenceRows ?? []) {
+    if (row.tenantId === null) continue;
+    const current = residences.get(row.tenantId) ?? [];
+    current.push(row);
+    residences.set(row.tenantId, current);
+  }
   const PAGE = 50; // khách tải theo từng đợt, lọc ở server: danh sách lớn không bị đổ hết ra màn hình
   let tenants: LiveTenant[] = [];
   // Chỉ tải trạng thái tài khoản khi mở hồ sơ; danh sách không tạo N+1 request.
@@ -29,8 +39,14 @@ export async function tenantsPage(view: HTMLElement): Promise<void> {
       { key: 'p', label: 'Điện thoại', render: (t) => t.phone },
       { key: 'j', label: 'Nghề nghiệp', render: (t) => t.job },
       { key: 's', label: 'Ở từ', render: (t) => date(t.since), sort: (a, b) => (a.since ?? '').localeCompare(b.since ?? '') },
+      { key: 'tr', label: 'Tạm trú', render: (t) => {
+        const rows = residences.get(t.tenantId);
+        return rows?.length ? h('div', { class: 'stack', style: 'gap:4px' }, ...rows.map((row) =>
+          h('div', null, rows.length > 1 ? row.roomCode + ' ' : null, tempBadge(row.residence))))
+          : residenceRows ? '–' : 'Chưa tải được';
+      } },
       { key: 'a', label: 'Tài khoản đăng nhập', render: (t) => accountBadge(accounts.get(t.tenantId)) },
-    ], rows, { onRow: (t) => open(t, accounts, () => void tenantsPage(view)) }),
+    ], rows, { onRow: (t) => open(t, accounts, () => void tenantsPage(view), (rows) => { residences.set(t.tenantId, rows); paint(); }) }),
       ...(rows.length >= PAGE ? [h('p', { class: 'muted', style: 'padding:10px 16px' }, `Đang hiện ${PAGE} khách đầu theo tên. Gõ tên, số điện thoại, CCCD hoặc mã phòng để thu hẹp.`)] : []));
   };
   let seq = 0;
@@ -123,7 +139,7 @@ function accountBadge(a: AccountInfo | null | undefined): HTMLElement {
   return statusBadge(a.status === 'LOCKED' ? 'LOCKED' : 'ACTIVE');
 }
 
-function open(t: LiveTenant, accounts: Accounts, refresh: () => void): void {
+function open(t: LiveTenant, accounts: Accounts, refresh: () => void, updateResidence: (rows: TempResidencePerson[]) => void): void {
   const d = openDialog(t.name, { drawer: true });
   const history = h('div', null, 'Đang tải lịch sử thuê…');
   void loadStayHistory(t.tenantId, history);
@@ -132,6 +148,9 @@ function open(t: LiveTenant, accounts: Accounts, refresh: () => void): void {
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, t.roomCode ? plate(t.roomCode, 'lg') : null),
     dl([['Điện thoại', t.phone], ['Email', t.email ?? '–'], ['CCCD', t.idNumber], ['Nghề nghiệp', t.job], ['Ở từ', date(t.since)], ['Hợp đồng', t.contract ? t.contract.contractCode : 'Chưa có']]),
     h('section', null, h('h3', { style: 'margin-bottom:10px' }, 'Hồ sơ cư trú và CCCD'), idCardBox(t.tenantId)),
+    h('section', null, h('h3', null, 'Tạm trú'), primaryResidenceBox(t.tenantId, undefined, (rows) => {
+      if (rows) updateResidence(rows);
+    })),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Xe đăng ký (tính tiền gửi xe)'), vehiclesBox(t.tenantId)),
     h('section', null, h('h3', null, 'Lịch sử thuê phòng'), history),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Tài khoản đăng nhập'), acct),

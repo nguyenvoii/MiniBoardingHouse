@@ -51,6 +51,7 @@ public class PropertyService {
         String name = dto.getPropertyName() == null ? "" : dto.getPropertyName().trim();
         String address = dto.getAddress() == null ? "" : dto.getAddress().trim();
         if (name.isEmpty() || address.isEmpty()) throw new BusinessException("Nhập tên và địa chỉ khu trọ");
+        validateTotalFloors(dto.getTotalFloors());
         Property p = new Property();
         p.setLandlord(em.getReference(User.class, landlordUserId));
         p.setPropertyName(name);
@@ -67,11 +68,18 @@ public class PropertyService {
     public PropertyDTO update(Integer id, PropertyDTO dto) {
         Property p = propertyRepository.findById(id)
                 .orElseThrow(() -> new BusinessException("Không tìm thấy khu trọ ID: " + id));
+        validateTotalFloors(dto.getTotalFloors());
         if (dto.getPropertyName() != null && !dto.getPropertyName().isBlank()) p.setPropertyName(dto.getPropertyName().trim());
         if (dto.getAddress() != null && !dto.getAddress().isBlank()) p.setAddress(dto.getAddress().trim());
         if (dto.getTotalFloors() != null) p.setTotalFloors(dto.getTotalFloors());
         if (dto.getSupportPhone() != null) p.setSupportPhone(dto.getSupportPhone().trim());
         return toDTO(propertyRepository.save(p));
+    }
+
+    private static void validateTotalFloors(Integer totalFloors) {
+        if (totalFloors != null && totalFloors < 1) {
+            throw new BusinessException("Tổng số tầng phải từ 1 trở lên");
+        }
     }
 
     private PropertyDTO toDTO(Property p) {

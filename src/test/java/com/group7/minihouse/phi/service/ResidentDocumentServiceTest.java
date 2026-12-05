@@ -15,9 +15,7 @@ import com.group7.minihouse.shared.entity.RoomResident;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.storage.FileStorage;
 import jakarta.persistence.EntityManager;
-import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,7 +39,7 @@ class ResidentDocumentServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new ResidentDocumentService(em, storage, activityLogService, Clock.systemDefaultZone());
+        service = new ResidentDocumentService(em, storage, activityLogService);
         Room room = new Room();
         room.setRoomId(1);
         room.setRoomCode("P101");
@@ -83,9 +81,9 @@ class ResidentDocumentServiceTest {
 
     @Test
     void dueDateIs30DaysAfterMovingInAndOverdueAfterThat() {
-        var onDue = ResidentDocumentService.toDue(resident, LocalDate.of(2026, 12, 1)); // dung ngay han
+        var onDue = OccupancyService.roommateResidence(resident, LocalDate.of(2026, 12, 1)).residence(); // dung ngay han
         assertEquals(LocalDate.of(2026, 12, 1), onDue.dueDate());
         assertFalse(onDue.overdue());
-        assertTrue(ResidentDocumentService.toDue(resident, LocalDate.of(2026, 12, 2)).overdue());
+        assertTrue(OccupancyService.roommateResidence(resident, LocalDate.of(2026, 12, 2)).residence().overdue());
     }
 }

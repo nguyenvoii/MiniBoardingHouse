@@ -1,3 +1,4 @@
+import { debtDetailsButton } from './debts';
 import { h } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, PROPERTY_ID, can, Page } from '../lib/api';
@@ -5,7 +6,7 @@ import { liveContracts, loadLive } from '../data/live';
 import { getMonth, setOverdue } from '../lib/ctx';
 import { date, money, monthLabel, isoDay } from '../lib/format';
 import type { Contract, Dashboard, Invoice, MonthSummary, Period, RevenueReport } from '../data/types';
-import { emptyState, pageHead, panel, plate, statusBadge, table } from '../ui/kit';
+import { emptyState, errorState, pageHead, panel, plate, statusBadge, table } from '../ui/kit';
 import { routeLine, Stop } from '../ui/route';
 
 export async function dashboardPage(view: HTMLElement): Promise<void> {
@@ -16,14 +17,15 @@ export async function dashboardPage(view: HTMLElement): Promise<void> {
     staffOnly ? api.get<Period[]>(`/api/billing/periods?propertyId=${PROPERTY_ID}`) : Promise.resolve([] as Period[]),
     api.get<Invoice[]>(`/api/invoices?propertyId=${PROPERTY_ID}&monthYear=${month}`),
     api.get<MonthSummary>(`/api/invoices/summary/${month}?propertyId=${PROPERTY_ID}`).catch(() => null),
-    staffOnly ? liveContracts().catch(() => [] as Contract[]) : Promise.resolve(null),
+    staffOnly ? liveContracts().catch(() => null) : Promise.resolve(null),
     // cùng nguồn số với màn Báo cáo, để «đã thu» hai màn không lệch nhau
     staffOnly ? api.get<RevenueReport>(`/api/reports/revenue?propertyId=${PROPERTY_ID}&year=${month.slice(0, 4)}`).catch(() => null) : Promise.resolve(null),
   ]);
   const period = periods.find((p) => p.monthYear === month) ?? null;
-  const overdueAll = await api.get<Invoice[]>(`/api/invoices?propertyId=${PROPERTY_ID}&status=OVERDUE`).catch(() => [] as Invoice[]);
-  const life = staffOnly ? await loadLifecycle() : null;
-  setOverdue(overdueAll.length);
+  const overdueAll = await api.get<Invoice[]>(`/api/invoices?propertyId=${PROPERTY_ID}&status=OVERDUE`).catch(() => null);
+  const life = staffOnly ? await loadLifecycle().catch(() => null) : null;
+  const retry = () => void dashboardPage(view).catch(() => view.replaceChildren(errorState('Không tải được Tổng quan.', retry)));
+  if (overdueAll) setOverdue(overdueAll.length);
   const flow = stage(month, period, invoices);
 
   view.replaceChildren(
@@ -33,10 +35,10 @@ export async function dashboardPage(view: HTMLElement): Promise<void> {
       flow.cur !== 4 ? h('a', { class: 'btn ghost', href: '#/payments' }, icon('wallet', 16), 'Ghi nhận thanh toán') : null,
     ].filter(Boolean) as Node[]),
     h('div', { class: 'stack' },
-      life ? lifecyclePanel(life, overdueAll.length) : null,
+      staffOnly ? life && overdueAll ? lifecyclePanel(life, overdueAll.length) : errorState('Không tải được việc tồn.', retry) : null,
       staffOnly ? routePanel(month, period, invoices, flow) : null,
-      figures(summary, dash, overdueAll, revenue?.months.find((m) => m.month === Number(month.slice(5)))?.revenue ?? null),
-      h('div', { class: 'grid-2' }, attentionPanel(invoices, overdueAll), staffOnly ? expiringPanel(endingSoon(expiring ?? []), dash) : h('div')),
+      figures(summary, dash, invoices, overdueAll, retry, revenue?.months.find((m) => m.month === Number(month.slice(5)))?.revenue ?? null),
+      h('div', { class: 'grid-2' }, overdueAll ? attentionPanel(invoices, overdueAll) : errorState('Không tải được hóa đơn quá hạn.', retry), staffOnly ? expiring ? expiringPanel(endingSoon(expiring), dash) : errorState('Không tải được hợp đồng sắp hết hạn.', retry) : h('div')),
     ),
   );
 }
@@ -92,25 +94,24 @@ function routePanel(month: string, period: Period | null, all: Invoice[], flow: 
   );
 }
 
-function figures(summary: MonthSummary | null, dash: Dashboard | null, overdue: Invoice[], revenue: number | null): HTMLElement {
-  const cell = (label: string, value: string, unit: string, note: string, alert = false) =>
+function figures(summary: MonthSummary | null, dash: Dashboard | null, invoices: Invoice[], overdue: Invoice[] | null, retry: () => void, revenue: number | null): HTMLElement {
+  const cell = (label: string, value: string, unit: string, note: string, action?: HTMLElement, alert = false) =>
     h('div', { class: `figure ${alert ? 'alert' : ''}` }, h('span', { class: 'label' }, label),
-      h('span', { class: 'value' }, value, unit ? h('small', null, unit) : null), h('span', { class: 'note' }, note));
-  const total = summary?.totalAmount ?? 0;
-  const paid = summary?.paidAmount ?? 0;
+      h('span', { class: 'value' }, value, unit ? h('small', null, unit) : null), h('span', { class: 'note' }, note), action);
+  const due = invoices.filter((i) => i.remainingAmount > 0 && !['PAID', 'CANCELLED'].includes(i.paymentStatus));
+  const again = () => h('button', { class: 'btn secondary sm', onclick: retry }, 'Thử lại');
+  const collected = revenue ?? summary?.paidAmount;
   return h('div', { class: 'figures' },
-    cell('Đã thu tháng này', money(revenue ?? paid), '₫', total ? `trên ${money(total)} ₫ đã lập hóa đơn${revenue !== null ? ', khớp màn Báo cáo' : ''}` : 'Chưa có hóa đơn'),
-    cell('Còn phải thu tháng này', money(summary?.remainingAmount ?? 0), '₫', 'trên các hóa đơn của tháng đang xem'),
-    linkCell(cell('Hóa đơn quá hạn', String(overdue.length), 'hóa đơn', overdue.length ? `${money(overdue.reduce((a, i) => a + i.remainingAmount, 0))} ₫ chưa trả, mọi tháng. Bấm để xem` : 'Không có hóa đơn quá hạn', overdue.length > 0), '#/invoices?status=OVERDUE'),
+    cell('Đã thu tháng này', collected == null ? '–' : money(collected), collected == null ? '' : '₫',
+      revenue !== null ? 'Khớp màn Báo cáo' : summary ? 'Theo hóa đơn của tháng' : 'Không tải được số đã thu', collected == null ? again() : undefined),
+    cell('Còn phải thu tháng này', summary ? money(summary.remainingAmount) : '–', summary ? '₫' : '',
+      summary ? 'Theo hóa đơn của tháng' : 'Không tải được tổng phải thu',
+      summary ? debtDetailsButton('Bảng kê phải thu tháng này', due) : again()),
+    cell('Hóa đơn quá hạn', overdue ? String(overdue.length) : '–', overdue ? 'hóa đơn' : '',
+      overdue ? `${money(overdue.reduce((a, i) => a + i.remainingAmount, 0))} ₫ chưa trả, mọi tháng` : 'Không tải được hóa đơn quá hạn',
+      overdue ? debtDetailsButton('Bảng kê hóa đơn quá hạn', overdue) : again(), !!overdue?.length),
     cell('Phòng đang thuê', dash ? `${dash.rentedRooms}/${dash.totalRooms}` : '–', '', dash ? `lấp đầy ${dash.occupancyPercent}%` : 'chỉ chủ trọ và quản lý xem'),
   );
-}
-
-function linkCell(cell: HTMLElement, href: string): HTMLElement {
-  if (!cell.classList.contains('alert')) return cell;
-  const a = h('a', { href, style: 'display:contents;color:inherit;text-decoration:none' }, ...Array.from(cell.childNodes));
-  cell.replaceChildren(a);
-  return cell;
 }
 
 function attentionPanel(invoices: Invoice[], overdueAll: Invoice[]): HTMLElement {
@@ -167,31 +168,31 @@ interface Lifecycle {
 
 async function loadLifecycle(): Promise<Lifecycle> {
   const [live, prospectList, tempDue, inspections, tickets, checkouts] = await Promise.all([
-    loadLive().catch(() => null),
-    api.get<unknown[]>('/api/chi/tenants?available=true&limit=50').catch(() => null), // chỉ cần đếm, tối đa 50
-    api.get<unknown[]>(`/api/residents/temp-residence-due?propertyId=${PROPERTY_ID}`).catch(() => null), // người ở cùng sắp/đã quá hạn khai tạm trú
+    loadLive(),
+    api.get<unknown[]>('/api/chi/tenants?available=true&limit=50'), // chỉ cần đếm, tối đa 50
+    api.get<unknown[]>(`/api/residents/temp-residence-due?propertyId=${PROPERTY_ID}`),
     // biên bản nhận phòng: hợp đồng mới (30 ngày) chưa có biên bản là việc còn dang dở
-    api.get<Array<{ contractId: number | null }>>('/api/chi/checkin-inspections').catch(() => null),
-    api.get<Page<{ status: string }>>('/api/maintenance-requests?size=200').catch(() => null),
-    api.get<Page<{ status: string }>>('/api/checkout-requests?size=200').catch(() => null),
+    api.get<Array<{ contractId: number | null }>>('/api/chi/checkin-inspections'),
+    api.get<Page<{ status: string }>>('/api/maintenance-requests?size=200'),
+    api.get<Page<{ status: string }>>('/api/checkout-requests?size=200'),
   ]);
-  const rooms = live?.rooms ?? [];
-  const contracts = live?.contracts ?? [];
-  const t = tickets?.items ?? [];
-  const handed = new Set((inspections ?? []).map((x) => x.contractId));
+  const rooms = live.rooms;
+  const contracts = live.contracts;
+  const t = tickets.items;
+  const handed = new Set(inspections.map((x) => x.contractId));
   const since = isoDay(-30);
-  const unhandedList = inspections ? contracts.filter((c) => c.startDate >= since && !handed.has(c.contractId)) : [];
+  const unhandedList = contracts.filter((c) => c.startDate >= since && !handed.has(c.contractId));
   return {
     unhanded: unhandedList.length, firstUnhanded: unhandedList[0]?.contractId ?? null,
-    prospects: prospectList?.length ?? 0,
-    tempDue: tempDue?.length ?? 0,
-    vacant: rooms.filter((r) => r.status === 'VACANT').length,
+    prospects: prospectList.length,
+    tempDue: tempDue.length,
+    vacant: rooms.filter((r) => r.status === 'VACANT' && !r.holdUntil).length,
     unsigned: contracts.filter((c) => !c.digitalSignatureUrl).length,
     renting: rooms.filter((r) => r.status === 'RENTED').length,
     totalRooms: rooms.length,
     openTickets: t.filter((x) => x.status === 'OPEN' || x.status === 'ASSIGNED' || x.status === 'IN_PROGRESS').length,
     awaitingClose: t.filter((x) => x.status === 'RESOLVED').length,
-    checkoutOpen: (checkouts?.items ?? []).filter((x) => x.status === 'PENDING' || x.status === 'INSPECTING').length,
+    checkoutOpen: checkouts.items.filter((x) => x.status === 'PENDING' || x.status === 'INSPECTING').length,
     endingSoon: endingSoon(contracts).length,
   };
 }
@@ -210,7 +211,7 @@ function lifecyclePanel(l: Lifecycle, overdue: number): HTMLElement {
       rows: [{ label: 'Hóa đơn quá hạn', n: overdue, href: '#/invoices?status=OVERDUE', hot: overdue > 0 },
         { label: 'Sự cố đang xử lý', n: l.openTickets, href: '#/maintenance', hot: l.openTickets > 0 },
         { label: 'Sự cố chờ xác nhận xong', n: l.awaitingClose, href: '#/maintenance' },
-        { label: 'Người ở cùng cần khai tạm trú', n: l.tempDue, href: '#/rooms', hot: l.tempDue > 0 }] },
+        { label: 'Người cần khai tạm trú', n: l.tempDue, href: '#/contracts', hot: l.tempDue > 0 }] },
     { name: 'Trả phòng', sub: l.checkoutOpen ? `${l.checkoutOpen} đang làm thủ tục` : 'Không có yêu cầu', action: { label: 'Mở Trả phòng', href: '#/checkout' },
       rows: [{ label: 'Yêu cầu trả phòng đang làm', n: l.checkoutOpen, href: '#/checkout', hot: l.checkoutOpen > 0 },
         { label: 'Hợp đồng hết hạn trong 30 ngày', n: l.endingSoon, href: '#/contracts', hot: l.endingSoon > 0 }] },

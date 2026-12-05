@@ -392,6 +392,9 @@ public class PaymentService {
     // ------------------------------------------------------------------ noi bo
 
     private ConfirmResult confirmWith(PaymentTransaction t, BigDecimal received, String note, boolean replayAllowed) {
+        if (received == null || received.signum() <= 0) {
+            throw bad("Số tiền thực nhận phải lớn hơn 0");
+        }
         if (!PENDING_METHODS.contains(t.getPaymentMethod())) {
             throw new BusinessException(HttpStatus.CONFLICT, "Giao dịch tiền mặt không cần xác nhận");
         }

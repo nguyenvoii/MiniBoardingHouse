@@ -27,6 +27,7 @@ import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.toan.service.MeterReadingService;
 import com.group7.minihouse.viet.dto.CheckoutDtos.CreateCheckoutRequest;
 import com.group7.minihouse.viet.dto.CheckoutDtos.InspectionRequest;
+import com.group7.minihouse.viet.dto.CheckoutDtos.DamageItem;
 import com.group7.minihouse.viet.dto.CheckoutDtos.InspectionResponse;
 import com.group7.minihouse.viet.dto.CheckoutDtos.RefundVoucherResponse;
 import com.group7.minihouse.viet.repository.CheckoutInspectionRepository;
@@ -149,6 +150,15 @@ class CheckoutServiceTest {
     // ---- F6: so cuoi duoc ghi thanh so doc ngay khi lap bien ban
 
     @Test
+    void rejectsDamageAmountThatWouldBeRoundedWhenStored() {
+        var damages = List.of(new DamageItem("Ổ khóa", new BigDecimal("100.001")));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.recordInspection(50, new InspectionRequest(120, 30, damages, null), 5));
+        assertTrue(ex.getMessage().contains("2 chữ số thập phân"));
+        verify(inspectionRepo, never()).save(any());
+    }
+
+    @Test
     void inspectionRecordsFinalMetersAsReadingRightAway() {
         when(meterService.recordFinalReading(eq(7), any(LocalDate.class), eq(120), eq(30), eq(5))).thenReturn(true);
         InspectionResponse r = service.recordInspection(50, new InspectionRequest(120, 30, List.of(), null), 5);
@@ -191,7 +201,7 @@ class CheckoutServiceTest {
         when(inspectionRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(ins));
         service.finalizeCheckout(50, 5);
         assertEquals("TERMINATED", contract.getStatus());
-        assertEquals("CLEANING", room.getStatus());
+        assertEquals("VACANT", room.getStatus());
         assertEquals("FINALIZED", request.getStatus());
         ArgumentCaptor<ContractEndedEvent> ev = ArgumentCaptor.forClass(ContractEndedEvent.class);
         verify(publisher).publishEvent(ev.capture());

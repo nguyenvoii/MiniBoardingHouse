@@ -1,9 +1,11 @@
+import { optionPicker, roomOption } from '../ui/roomPicker';
 import { roomFurnishings } from './roomFurnishings';
 import { h, busy } from '../lib/dom';
 import { icon, type IconName } from '../lib/icons';
 import { enterView } from '../lib/motion';
 import { api, can, errText, loadSession, PROPERTY_ID, setProperty } from '../lib/api';
 import { ownersTab } from './ownersTab';
+import { repairPricesTab } from './repairPricesTab';
 import { backupTab, categoriesTab, equipmentTab, jobsTab, templatesTab } from './systemTabs';
 import { date, money, isoDay } from '../lib/format';
 import { loadLive, loadProperties, loadRoomTypes, type PropertyInfo, type RoomType } from '../data/live';
@@ -34,6 +36,7 @@ const GROUPS: Array<[string, Array<[string, string, string]>]> = [
     ['bank', 'Ngân hàng và mã QR', 'Tài khoản mặc định được dùng khi tạo mã QR cho người thuê.'],
   ]],
   ['Vận hành', [
+    ['repair-prices', 'Bảng giá sửa chữa', 'Đơn giá niêm yết dùng để tính chi phí dự kiến khi tạo yêu cầu.'],
     ['categories', 'Nhóm sự cố, thiết bị', 'Phân loại dùng khi người thuê báo sự cố.'],
     ['templates', 'Mẫu thông báo', 'Nội dung thông báo gửi tới người thuê.'],
     ['jobs', 'Lịch tự động', 'Các tác vụ chạy theo giờ (chỉ chủ trọ).'],
@@ -43,11 +46,11 @@ const GROUPS: Array<[string, Array<[string, string, string]>]> = [
     ['owners', 'Đồng chủ trọ', 'Người có quyền chủ trọ đầy đủ như bạn (chỉ chủ trọ).'],
   ]],
 ];
-const OWNER_ONLY = ['jobs', 'backup', 'owners']; // chỉ chủ trọ
+const OWNER_ONLY = ['jobs', 'backup', 'owners', 'repair-prices']; // chỉ chủ trọ
 
 const TAB_ICON: Record<string, IconName> = {
   rates: 'zap', services: 'receipt', custom: 'calc', property: 'building', 'room-types': 'bed', furnishings: 'home',
-  equipment: 'wrench', bank: 'bank', categories: 'alert', templates: 'mail', jobs: 'clock', backup: 'shield', owners: 'user',
+  'repair-prices': 'wrench', equipment: 'wrench', bank: 'bank', categories: 'alert', templates: 'mail', jobs: 'clock', backup: 'shield', owners: 'user',
 };
 
 export async function settingsPage(view: HTMLElement, _p: Record<string, string>, query: URLSearchParams): Promise<void> {
@@ -83,6 +86,7 @@ export async function settingsPage(view: HTMLElement, _p: Record<string, string>
     if (tab === 'custom') return customTab();
     if (tab === 'room-types') return roomTypesTab(reload);
     if (tab === 'equipment') return equipmentTab(reload);
+    if (tab === 'repair-prices' && can('LANDLORD')) return repairPricesTab(reload);
     if (tab === 'categories') return categoriesTab(reload);
     if (tab === 'templates') return templatesTab(reload);
     if (tab === 'jobs' && can('LANDLORD')) return jobsTab(reload);
@@ -150,14 +154,15 @@ function planDialog(p: Plan | null, done: () => void): void {
   const d = openDialog(p ? 'Sửa bảng giá' : 'Thêm bảng giá');
   const err = h('div');
   const name = input({ value: p?.planName ?? '', placeholder: 'Ví dụ: Bảng giá 2027' });
-  const e = input({ type: 'number', min: '0', step: '100', value: String(p?.electricUnitPrice ?? ''), class: 'input num-in' });
-  const w = input({ type: 'number', min: '0', step: '500', value: String(p?.waterUnitPrice ?? ''), class: 'input num-in' });
+  const e = input({ type: 'number', min: '0', step: '0.01', value: String(p?.electricUnitPrice ?? ''), class: 'input num-in' });
+  const w = input({ type: 'number', min: '0', step: '0.01', value: String(p?.waterUnitPrice ?? ''), class: 'input num-in' });
   const from = input({ type: 'date', value: p?.effectiveStartDate ?? isoDay() });
   const to = input({ type: 'date', value: p?.effectiveEndDate ?? '' });
   d.body.append(err, field('Tên bảng giá', name), h('div', { class: 'form-grid' }, field('Giá điện (₫/kWh)', e), field('Giá nước (₫/m³)', w), field('Áp dụng từ', from), field('Đến ngày (bỏ trống = không giới hạn)', to)));
   const ok = h('button', { class: 'btn' }, 'Lưu');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (![e, w].every((control) => control.checkValidity())) { err.replaceChildren(formError('Đơn giá điện nước phải là số không âm.')); return; }
     const body = { planName: name.value.trim(), electricUnitPrice: Number(e.value), waterUnitPrice: Number(w.value), effectiveStartDate: from.value, effectiveEndDate: to.value || null };
     try { await (p ? api.put(`/api/service-rate-plans/${p.planId}`, body) : api.post('/api/service-rate-plans', body)); d.close(); toast('Đã lưu bảng giá'); done(); }
     catch (x) { err.replaceChildren(formError(errText(x))); }
@@ -190,7 +195,7 @@ function svcDialog(s: Svc | null, done: () => void): void {
   const err = h('div');
   const name = input({ value: s?.serviceName ?? '', placeholder: 'Ví dụ: Internet' });
   const type = select(Object.entries(CHARGE).filter(([k]) => k !== 'PER_METER_UNIT').map(([k, l]) => [k, l] as [string, string]), s?.chargeType ?? 'FIXED_ROOM');
-  const price = input({ type: 'number', min: '0', step: '1000', value: String(s?.unitPrice ?? ''), class: 'input num-in' });
+  const price = input({ type: 'number', min: '0', step: '0.01', value: String(s?.unitPrice ?? ''), class: 'input num-in' });
   const active = h('input', { type: 'checkbox', checked: s ? s.active : true }) as HTMLInputElement;
   const impact = h('div', { class: 'route-next', style: 'margin:0' }, icon('info', 18), h('p', { style: 'flex:1' }, 'Nhập đơn giá để xem dịch vụ này cộng thêm bao nhiêu mỗi tháng.'));
   const UNIT: Record<string, string> = { FIXED_ROOM: 'phòng', PER_PERSON: 'người (1 người đứng tên + người ở cùng đã khai)', PER_VEHICLE: 'xe đã đăng ký' };
@@ -213,6 +218,7 @@ function svcDialog(s: Svc | null, done: () => void): void {
   const ok = h('button', { class: 'btn' }, 'Lưu');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (!price.checkValidity()) { err.replaceChildren(formError('Đơn giá dịch vụ phải là số không âm.')); return; }
     const body = { propertyId: PROPERTY_ID, serviceName: name.value.trim(), chargeType: type.value, unitPrice: Number(price.value), active: active.checked, changedByUserId: loadSession()?.userId ?? null };
     try { await (s ? api.put(`/api/property-service-rates/${s.rateId}`, body) : api.post('/api/property-service-rates', body)); d.close(); toast('Đã lưu dịch vụ'); done(); }
     catch (x) { err.replaceChildren(formError(errText(x))); }
@@ -223,23 +229,35 @@ function svcDialog(s: Svc | null, done: () => void): void {
 async function customTab(): Promise<HTMLElement> {
   const { rooms } = await loadLive();
   const holder = h('div');
-  const sel = select(rooms.map((r) => [String(r.roomId), `${r.code}${r.tenantName ? ' · ' + r.tenantName : ''}`] as [string, string]), String(rooms[0]?.roomId ?? ''));
+  const options = rooms.map((r) => roomOption(r));
+  const sel = optionPicker(() => options, 'Tìm phòng', options[0]);
+  const add = h('button', { class: 'btn', onclick: () => customDialog(Number(sel.value()), null, load) }, icon('plus', 16), 'Thêm khoản');
   const load = async () => {
-    const list = await api.get<Custom[]>(`/api/room-custom-rates?roomId=${sel.value}`);
-    holder.replaceChildren(table<Custom>([
-      { key: 'n', label: 'Khoản', render: (c) => h('b', null, c.rateName) },
-      { key: 'k', label: 'Loại', render: (c) => (c.customPrice < 0 ? h('span', { class: 'st ok' }, 'Giảm trừ') : h('span', { class: 'st warn' }, 'Phụ thu')) },
-      { key: 'p', label: 'Số tiền (₫)', num: true, render: (c) => money(c.customPrice) },
-      { key: 'o', label: 'Ghi chú', render: (c) => c.notes ?? '–' },
-      { key: 'a', label: '', render: (c) => h('div', { class: 'row-actions' },
-        h('button', { class: 'btn secondary sm', onclick: () => customDialog(Number(sel.value), c, load) }, icon('edit', 14), 'Sửa'),
-        h('button', { class: 'btn secondary sm', onclick: async () => { try { await api.del(`/api/room-custom-rates/${c.customRateId}`); toast('Đã xóa'); void load(); } catch (x) { toast(errText(x), 'err'); } } }, 'Xóa')) },
-    ], list, { empty: emptyState('Phòng này không có phụ thu hay giảm trừ', 'Khoản dương là phụ thu (ví dụ máy lạnh), khoản âm là giảm trừ (ví dụ khuyến mãi). Cộng vào tiền hàng tháng của phòng.') }));
+    const roomId = Number(sel.value());
+    add.disabled = !roomId;
+    holder.replaceChildren();
+    if (!roomId) { holder.append(emptyState('Chọn phòng', 'Tìm phòng để xem các khoản đã thiết lập.')); return; }
+    try {
+      const list = await api.get<Custom[]>(`/api/room-custom-rates?roomId=${roomId}`);
+      if (Number(sel.value()) !== roomId) return;
+      holder.replaceChildren(table<Custom>([
+        { key: 'n', label: 'Khoản', render: (c) => h('b', null, c.rateName) },
+        { key: 'k', label: 'Loại', render: (c) => (c.customPrice < 0 ? h('span', { class: 'st ok' }, 'Giảm trừ') : h('span', { class: 'st warn' }, 'Phụ thu')) },
+        { key: 'p', label: 'Số tiền (₫)', num: true, render: (c) => money(c.customPrice) },
+        { key: 'o', label: 'Ghi chú', render: (c) => c.notes ?? '–' },
+        { key: 'a', label: '', render: (c) => h('div', { class: 'row-actions' },
+          h('button', { class: 'btn secondary sm', onclick: () => customDialog(roomId, c, load) }, icon('edit', 14), 'Sửa'),
+          h('button', { class: 'btn secondary sm', onclick: async () => { try { await api.del(`/api/room-custom-rates/${c.customRateId}`); toast('Đã xóa'); void load(); } catch (x) { toast(errText(x), 'err'); } } }, 'Xóa')) },
+      ], list, { empty: emptyState('Phòng này không có phụ thu hay giảm trừ', 'Khoản dương là phụ thu (ví dụ máy lạnh), khoản âm là giảm trừ (ví dụ khuyến mãi). Cộng vào tiền hàng tháng của phòng.') }));
+    } catch {
+      if (Number(sel.value()) === roomId) holder.replaceChildren(formError('Không tải được phụ thu, giảm trừ.'),
+        h('button', { class: 'btn secondary sm', onclick: load }, 'Thử lại'));
+    }
   };
-  sel.addEventListener('change', () => void load());
+  sel.onChange(() => void load());
   void load();
   return h('div', null,
-    h('div', { class: 'toolbar' }, h('div', { style: 'min-width:240px' }, sel), h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: () => customDialog(Number(sel.value), null, load) }, icon('plus', 16), 'Thêm khoản')),
+    h('div', { class: 'toolbar' }, h('div', { style: 'min-width:240px' }, sel.root), h('span', { class: 'grow' }), add),
     holder);
 }
 
@@ -247,12 +265,13 @@ function customDialog(roomId: number, c: Custom | null, done: () => void): void 
   const d = openDialog(c ? 'Sửa khoản' : 'Thêm khoản cho phòng');
   const err = h('div');
   const name = input({ value: c?.rateName ?? '', placeholder: 'Ví dụ: Máy lạnh riêng, Khuyến mãi tháng 12' });
-  const price = input({ type: 'number', step: '1000', value: String(c?.customPrice ?? ''), class: 'input num-in' });
+  const price = input({ type: 'number', step: '0.01', value: String(c?.customPrice ?? ''), class: 'input num-in' });
   const notes = input({ value: c?.notes ?? '' });
   d.body.append(err, field('Tên khoản', name), field('Số tiền (₫)', price, 'Số dương là phụ thu, số âm là giảm trừ'), field('Ghi chú', notes));
   const ok = h('button', { class: 'btn' }, 'Lưu');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (!price.valueAsNumber || !price.checkValidity()) { err.replaceChildren(formError('Nhập số tiền phụ thu hoặc giảm trừ khác 0.')); return; }
     const body = { roomId, rateName: name.value.trim(), customPrice: Number(price.value), notes: notes.value.trim() || null };
     try { await (c ? api.put(`/api/room-custom-rates/${c.customRateId}`, body) : api.post('/api/room-custom-rates', body)); d.close(); toast('Đã lưu'); done(); }
     catch (x) { err.replaceChildren(formError(errText(x))); }
@@ -363,13 +382,15 @@ function roomTypeDialog(x: RoomType | null, done: () => void): void {
   const d = openDialog(x ? 'Sửa loại phòng' : 'Thêm loại phòng');
   const err = h('div');
   const name = input({ value: x?.typeName ?? '', placeholder: 'Ví dụ: Phòng đơn' });
-  const rent = input({ type: 'number', min: '0', step: '10000', value: String(x?.defaultRentPrice ?? ''), class: 'input num-in' });
-  const dep = input({ type: 'number', min: '0', step: '10000', value: String(x?.defaultDepositAmount ?? ''), class: 'input num-in' });
+  const rent = input({ type: 'number', min: '0', step: '0.01', value: String(x?.defaultRentPrice ?? ''), class: 'input num-in' });
+  const dep = input({ type: 'number', min: '0', step: '0.01', value: String(x?.defaultDepositAmount ?? ''), class: 'input num-in' });
   const desc = input({ value: x?.description ?? '', placeholder: 'Mô tả ngắn' });
   d.body.append(err, h('div', { class: 'form-grid' }, field('Tên loại phòng', name), field('Giá thuê mặc định (₫)', rent), field('Tiền cọc mặc định (₫)', dep)), field('Mô tả', desc));
   const ok = h('button', { class: 'btn' }, 'Lưu');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (![rent, dep].every((control) => control.checkValidity())) { err.replaceChildren(formError('Kiểm tra giá thuê và tiền cọc mặc định.')); return; }
+    if (rent.valueAsNumber > 0 && rent.valueAsNumber < 100000) { err.replaceChildren(formError('Giá thuê bằng 0 hoặc từ 100.000 ₫/tháng.')); return; }
     try {
       const body = { propertyId: PROPERTY_ID, typeName: name.value.trim(), description: desc.value.trim() || null, defaultRentPrice: Number(rent.value), defaultDepositAmount: Number(dep.value) };
       await (x ? api.put(`/api/chi/room-types/${x.roomTypeId}`, body) : api.post('/api/chi/room-types', body));

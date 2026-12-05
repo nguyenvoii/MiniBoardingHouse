@@ -21,7 +21,7 @@
 --   Bình Minh tháng 11: đã phát hành hóa đơn (3 đã trả, 1 trả một phần, 5 chưa trả).
 --   H304: nợ kéo dài (tháng 9 + 10), có phạt trễ hạn và đủ 3 mức nhắc nợ.   H105: giao dịch bị hoàn tác rồi thu lại.
 --   H301: hóa đơn có giao dịch QR chờ xác nhận.   H102: cấn trừ tiền trả trước.   H206: hóa đơn tháng 9 đã hủy.
---   H303: vừa trả phòng xong (hoàn cọc đã chi, phòng chờ dọn).   H306: đang kiểm tra trả phòng.   H203: chờ xác nhận trả phòng.
+--   H303: vừa trả phòng xong (hoàn cọc đã chi, phòng trống).   H306: đang kiểm tra trả phòng.   H203: chờ xác nhận trả phòng.
 --   H101, B101: hợp đồng hết hạn khách vẫn ở.   H102, H201, H208, H305, B202: sắp hết hạn.   người ở cùng quá hạn khai tạm trú: H108, H201, H204, H306; sắp tới hạn: H304.
 --   H107, H302, B205: hợp đồng chưa ký.   H107: mới thu một nửa tiền cọc.   H308, H207: đang giữ chỗ.   H206 đang sửa chữa, B203 tạm ngưng.
 -- ============================================================================
@@ -108,7 +108,7 @@ BEGIN
     (16, 1, 2, N'H208', 34, 3, 4400000, 4400000, 1555, 175, N'RENTED', '2025-05-10 09:00:00', 3),
     (17, 1, 3, N'H301', 21, 2, 3000000, 3000000, 1592, 186, N'RENTED', '2025-05-10 09:00:00', 1),
     (18, 1, 3, N'H302', 22, 2, 3000000, 3000000, 1029, 107, N'RENTED', '2025-05-10 09:00:00', 1),
-    (19, 1, 3, N'H303', 20, 2, 3000000, 3000000, 1066, 118, N'CLEANING', '2025-05-10 09:00:00', 1),
+    (19, 1, 3, N'H303', 20, 2, 3000000, 3000000, 1066, 118, N'VACANT', '2025-05-10 09:00:00', 1),
     (20, 1, 3, N'H304', 21, 2, 3000000, 3000000, 1103, 129, N'RENTED', '2025-05-10 09:00:00', 1),
     (21, 1, 3, N'H305', 30, 4, 3800000, 3800000, 1140, 140, N'RENTED', '2025-05-10 09:00:00', 2),
     (22, 1, 3, N'H306', 28, 4, 3800000, 3800000, 1177, 151, N'RENTED', '2025-05-10 09:00:00', 2),

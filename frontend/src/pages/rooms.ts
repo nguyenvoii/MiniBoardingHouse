@@ -5,7 +5,7 @@ import { h, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { date, dateTime, money } from '../lib/format';
 import { loadLive, LiveRoom } from '../data/live';
-import { residentsBox } from '../ui/occupancy';
+import { primaryResidenceBox, residentsBox } from '../ui/occupancy';
 import { busy } from '../lib/dom';
 import { api, errText, PROPERTY_ID } from '../lib/api';
 import { loadProperties, loadRoomTypes, type RoomType } from '../data/live';
@@ -16,10 +16,12 @@ export async function roomsPage(view: HTMLElement): Promise<void> {
   let filter = '';
   const codeQuery = input({ type: 'search', placeholder: 'Nhập mã phòng' });
   const floorFilter = select([['', 'Tất cả tầng'], ...[...new Set(rooms.map((r) => String(r.floor)))].map((floor): [string, string] => [floor, `Tầng ${floor}`])]);
-  const areaMin = input({ type: 'number', min: '0' });
-  const areaMax = input({ type: 'number', min: '0' });
-  const rentMin = input({ type: 'number', min: '0' });
-  const rentMax = input({ type: 'number', min: '0' });
+  const peopleFilter = input({ type: 'number', min: '1', step: '1', placeholder: 'Ví dụ 3' });
+  const typeFilter = select([['', 'Tất cả loại phòng'], ['unassigned', 'Chưa phân loại'], ...roomTypeOptions(types)]);
+  const areaMin = input({ type: 'number', min: '0', step: '0.01' });
+  const areaMax = input({ type: 'number', min: '0', step: '0.01' });
+  const rentMin = input({ type: 'number', min: '0', step: '0.01' });
+  const rentMax = input({ type: 'number', min: '0', step: '0.01' });
   const board = h('div', { class: 'stack' });
   const counts = (s: string) => rooms.filter((r) => r.status === s).length;
 
@@ -30,6 +32,8 @@ export async function roomsPage(view: HTMLElement): Promise<void> {
       const query = codeQuery.value.trim().toLocaleLowerCase('vi');
       const list = rooms.filter((r) => r.floor === floor
         && (!filter || r.status === filter)
+        && (!peopleFilter.value || r.maxPeople >= peopleFilter.valueAsNumber)
+        && (!typeFilter.value || (r.roomTypeId == null ? 'unassigned' : String(r.roomTypeId)) === typeFilter.value)
         && r.code.toLocaleLowerCase('vi').includes(query)
         && (!areaMin.value || r.area >= Number(areaMin.value))
         && (!areaMax.value || r.area <= Number(areaMax.value))
@@ -42,8 +46,11 @@ export async function roomsPage(view: HTMLElement): Promise<void> {
   };
   const tile = (r: LiveRoom) =>
     h('button', { class: `room-tile ${r.status === 'VACANT' ? 'vacant' : r.status === 'RENTED' ? '' : 'repair'}`, onclick: () => openRoom(r, types, () => void roomsPage(view)) },
-      h('div', { class: 'top' }, plate(r.code, r.status === 'VACANT' ? 'ghost' : r.status === 'RENTED' ? '' : 'off'), r.holdUntil ? h('span', { class: 'st wait' }, 'Đang giữ chỗ') : statusBadge(r.status)),
-      h('div', { class: 'who' }, r.tenantName ?? (r.status === 'VACANT' ? 'Đang trống' : r.status === 'REPAIRING' ? 'Đang sửa chữa' : r.status === 'CLEANING' ? 'Chờ dọn dẹp, chưa cho thuê' : 'Tạm ngưng cho thuê')),
+      h('div', { class: 'top', style: 'gap:6px;flex-wrap:wrap' }, plate(r.code, r.status === 'VACANT' ? 'ghost' : r.status === 'RENTED' ? '' : 'off'), r.holdUntil ? h('span', { class: 'st wait' }, 'Đang giữ chỗ') : statusBadge(r.status)),
+      r.tenantName ? h('div', { class: 'who' }, r.tenantName) : null,
+      h('div', { class: 'meta', style: 'gap:4px 8px;flex-wrap:wrap' },
+        h('span', { style: 'overflow-wrap:anywhere' }, r.roomTypeName ?? 'Chưa phân loại'),
+        h('span', { style: 'display:inline-flex;align-items:center;gap:4px' }, icon('users', 14), `Tối đa ${r.maxPeople} người`)),
       h('div', { class: 'meta' }, h('span', null, `${r.area} m²`), h('span', { class: 'money' }, `${money(r.price)} ₫`)));
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Lọc theo trạng thái' });
   for (const [v, l] of [['', `Tất cả ${rooms.length}`], ['RENTED', `Đang thuê ${counts('RENTED')}`], ['VACANT', `Trống ${counts('VACANT')}`], ['REPAIRING', `Đang sửa ${counts('REPAIRING')}`], ['SUSPENDED', `Tạm ngưng ${counts('SUSPENDED')}`], ['CLEANING', `Chờ dọn ${counts('CLEANING')}`]]) {
@@ -54,7 +61,7 @@ export async function roomsPage(view: HTMLElement): Promise<void> {
       paint();
     } }, l));
   }
-  for (const control of [codeQuery, floorFilter, areaMin, areaMax, rentMin, rentMax]) {
+  for (const control of [codeQuery, floorFilter, peopleFilter, typeFilter, areaMin, areaMax, rentMin, rentMax]) {
     control.addEventListener('input', paint);
   }
   paint();
@@ -66,6 +73,7 @@ export async function roomsPage(view: HTMLElement): Promise<void> {
     ]),
     h('div', { class: 'stack' },
       h('div', { class: 'form-grid' }, field('Mã phòng', codeQuery), field('Tầng', floorFilter),
+        field('Số người ở', peopleFilter), field('Loại phòng', typeFilter),
         field('Diện tích từ (m²)', areaMin), field('Diện tích đến (m²)', areaMax),
         field('Giá thuê từ (₫)', rentMin), field('Giá thuê đến (₫)', rentMax)),
       h('div', null, seg), board),
@@ -77,10 +85,12 @@ function openRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
   const d = openDialog(`Phòng ${r.code}`, { drawer: true });
   d.body.append(
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(r.code, 'lg'), r.holdUntil ? h('span', { class: 'st wait' }, 'Đang giữ chỗ') : statusBadge(r.status)),
-    dl([['Tầng', r.floor], ['Giữ đến', r.holdUntil ? dateTime(r.holdUntil) : '–'], ['Loại phòng', r.roomTypeName ?? 'Chưa gán'], ['Diện tích', `${r.area} m²`], ['Giá thuê niêm yết', `${money(r.price)} ₫/tháng`], ['Tiền cọc', `${money(r.deposit)} ₫`], ['Số người tối đa', r.maxPeople],
+    dl([['Tầng', r.floor], ['Giữ đến', r.holdUntil ? dateTime(r.holdUntil) : '–'], ['Loại phòng', r.roomTypeName ?? 'Chưa phân loại'], ['Diện tích', `${r.area} m²`], ['Giá thuê niêm yết', `${money(r.price)} ₫/tháng`], ['Tiền cọc', `${money(r.deposit)} ₫`], ['Số người tối đa', r.maxPeople],
       ['Người thuê', c ? c.tenantName : 'Chưa có'], ['Hợp đồng', c ? `${c.contractCode} (${date(c.startDate)} – ${date(c.endDate)})` : '–']]),
+    ...(r.roomTypeId == null && types.length ? [quickAssignRoomType(r, types, () => { d.close(); done(); })] : []),
     roomPhotos(r),
     roomFurnishings(r.roomId),
+    ...(c ? [h('section', null, h('h3', null, 'Tạm trú người đứng tên'), primaryResidenceBox(c.tenantId, c.contractId, undefined, done))] : []),
     h('button', { class: 'btn secondary', onclick: () => meterChanges(r.roomId) }, 'Lịch sử công tơ'),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Người ở cùng (tính tiền dịch vụ theo đầu người)'), residentsBox(r.roomId, r.maxPeople)),
   );
@@ -92,7 +102,7 @@ function openRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
       try { await api.patch(`/api/chi/rooms/${r.roomId}/confirm-cleaned`); d.close(); toast(`Phòng ${r.code} đã sẵn sàng cho thuê`); done(); } catch (e) { toast(errText(e), 'err'); }
     } }, icon('check', 16), 'Đã dọn xong, cho thuê lại') : null,
     c ? h('a', { class: 'btn', href: `#/contracts?open=${c.contractId}`, onclick: d.close }, icon('file', 16), 'Mở hợp đồng') : null,
-    r.status === 'VACANT' ? h('a', { class: 'btn', href: `#/contracts?new=${r.roomId}`, onclick: d.close }, icon('file', 16), 'Lập hợp đồng') : null);
+    r.status === 'VACANT' && !r.holdUntil ? h('a', { class: 'btn', href: `#/contracts?new=${r.roomId}`, onclick: d.close }, icon('file', 16), 'Lập hợp đồng') : null);
 }
 
 interface RoomPhoto { mediaId: number; mediaUrl: string; isCover: boolean }
@@ -159,7 +169,7 @@ function roomPhotos(room: LiveRoom): HTMLElement {
 
 function changeRoomStatus(room: LiveRoom, done: () => void): void {
   const d = openDialog(`Đổi trạng thái phòng ${room.code}`, { width: 440 });
-  const status = select([['VACANT', 'Trống'], ['REPAIRING', 'Đang sửa chữa'], ['SUSPENDED', 'Tạm ngưng']], room.status);
+  const status = select([['VACANT', 'Trống'], ['CLEANING', 'Chờ dọn dẹp'], ['REPAIRING', 'Đang sửa chữa'], ['SUSPENDED', 'Tạm ngưng']], room.status);
   const error = h('div', { role: 'alert' });
   const save = h('button', { class: 'btn' }, 'Lưu trạng thái');
   save.addEventListener('click', () => busy(save, async () => {
@@ -174,19 +184,47 @@ function changeRoomStatus(room: LiveRoom, done: () => void): void {
   mount(d.foot, h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), save);
 }
 
-function roomTypeSelect(types: RoomType[], current?: number | null): HTMLSelectElement {
-  return select([['', 'Chưa gán'], ...types.map((type): [string, string] => [String(type.roomTypeId), type.typeName])], String(current ?? ''));
+function roomTypeOptions(types: RoomType[]): Array<[string, string]> {
+  return types.map((type) => [String(type.roomTypeId), type.typeName]);
+}
+
+function quickAssignRoomType(room: LiveRoom, types: RoomType[], done: () => void): HTMLElement {
+  const type = select([['', 'Chọn loại phòng'], ...roomTypeOptions(types)]);
+  const error = h('div', { role: 'alert' });
+  const save = h('button', { class: 'btn secondary', disabled: true }, 'Gán loại phòng');
+  type.addEventListener('change', () => { save.disabled = !type.value; });
+  save.addEventListener('click', () => busy(save, async () => {
+    error.replaceChildren();
+    type.disabled = true;
+    try {
+      await api.put(`/api/chi/rooms/${room.roomId}`, { roomTypeId: Number(type.value) });
+      toast('Đã gán loại phòng');
+      done();
+    } catch (e) { error.replaceChildren(formError(errText(e))); }
+    finally { type.disabled = false; }
+  }));
+  return h('div', { class: 'stack' }, field('Gán nhanh loại phòng', type), error, h('div', null, save));
+}
+
+function roomNumberError(area: HTMLInputElement, people: HTMLInputElement, rent: HTMLInputElement, deposit: HTMLInputElement): string {
+  if (!area.checkValidity()) return 'Nhập diện tích từ 0,01 đến 999,99 m², tối đa 2 chữ số thập phân.';
+  if (!people.checkValidity()) return 'Nhập số người tối đa là số nguyên từ 1 trở lên.';
+  if (!rent.checkValidity() || (rent.valueAsNumber > 0 && rent.valueAsNumber < 100000)) {
+    return 'Giá thuê phải bằng 0 hoặc từ 100.000 ₫/tháng, tối đa 2 chữ số thập phân.';
+  }
+  if (!deposit.checkValidity()) return 'Nhập tiền cọc không âm, tối đa 2 chữ số thập phân.';
+  return '';
 }
 
 function editRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
   const d = openDialog(`Sửa phòng ${r.code}`, { width: 520 });
   const err = h('div');
   const code = input({ value: r.code, maxlength: '50' });
-  const area = input({ type: 'number', min: '1', step: '0.5', value: String(r.area), class: 'input num-in' });
-  const people = input({ type: 'number', min: '1', value: String(r.maxPeople), class: 'input num-in' });
-  const rent = input({ type: 'number', min: '0', step: '10000', value: String(r.price), class: 'input num-in' });
-  const dep = input({ type: 'number', min: '0', step: '10000', value: String(r.deposit), class: 'input num-in' });
-  const type = roomTypeSelect(types, r.roomTypeId);
+  const area = input({ type: 'number', min: '0.01', max: '999.99', step: '0.01', required: true, value: String(r.area), class: 'input num-in' });
+  const people = input({ type: 'number', min: '1', max: '2147483647', step: '1', required: true, value: String(r.maxPeople), class: 'input num-in' });
+  const rent = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(r.price), class: 'input num-in' });
+  const dep = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(r.deposit), class: 'input num-in' });
+  const type = select([['', 'Chưa phân loại'], ...roomTypeOptions(types)], String(r.roomTypeId ?? ''));
   const electric = input({ type: 'number', min: '0', step: '1', value: String(r.initialElectricMeter ?? 0) });
   const water = input({ type: 'number', min: '0', step: '1', value: String(r.initialWaterMeter ?? 0) });
   d.body.append(err, ...(r.contract ? [h('p', { class: 'muted' }, 'Phòng đang có hợp đồng: giá và cọc sửa ở đây chỉ áp cho hợp đồng mới, hợp đồng hiện tại giữ nguyên giá đã ký.')] : []),
@@ -197,6 +235,8 @@ function editRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
     if (!code.value.trim()) { err.replaceChildren(formError('Nhập mã phòng.')); return; }
+    const invalid = roomNumberError(area, people, rent, dep);
+    if (invalid) { err.replaceChildren(formError(invalid)); return; }
     try {
       if (![electric, water].every((meter) => meter.value !== '' && meter.checkValidity())) {
         err.replaceChildren(formError('Nhập chỉ số điện nước là số nguyên không âm.'));
@@ -209,7 +249,8 @@ function editRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
 }
 
 async function addRoom(types: RoomType[], done: () => void): Promise<void> {
-  const props = await loadProperties().catch(() => []);
+  const props = await loadProperties().catch(() => null);
+  if (!props) { toast('Không tải được khu trọ, thử lại.', 'err'); return; }
   const prop = props.find((p) => p.propertyId === PROPERTY_ID);
   const d = openDialog('Thêm phòng', { width: 560 });
   if (!prop || !prop.floors.length) {
@@ -220,29 +261,36 @@ async function addRoom(types: RoomType[], done: () => void): Promise<void> {
   const err = h('div');
   const floor = select(prop.floors.map((f) => [String(f.floorId), f.floorName] as [string, string]));
   const code = input({ placeholder: 'Ví dụ P105', maxlength: '50' });
-  const area = input({ type: 'number', min: '1', step: '0.5', value: '20', class: 'input num-in' });
-  const people = input({ type: 'number', min: '1', value: '2', class: 'input num-in' });
-  const rent = input({ type: 'number', min: '0', step: '10000', value: '3000000', class: 'input num-in' });
-  const dep = input({ type: 'number', min: '0', step: '10000', value: '3000000', class: 'input num-in' });
-  const type = roomTypeSelect(types);
+  const area = input({ type: 'number', min: '0.01', max: '999.99', step: '0.01', required: true, value: '20', class: 'input num-in' });
+  const people = input({ type: 'number', min: '1', max: '2147483647', step: '1', required: true, value: '2', class: 'input num-in' });
+  const rent = input({ type: 'number', min: '0', step: '0.01', required: true, value: '3000000', class: 'input num-in' });
+  const dep = input({ type: 'number', min: '0', step: '0.01', required: true, value: '3000000', class: 'input num-in' });
+  const type = select([['', types.length ? 'Chọn loại phòng' : 'Chưa phân loại'], ...roomTypeOptions(types)], '', { required: types.length > 0 });
+  const standard = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
   type.addEventListener('change', () => {
     const selected = types.find((t) => t.roomTypeId === Number(type.value));
     if (!selected) return;
     rent.value = String(selected.defaultRentPrice);
     dep.value = String(selected.defaultDepositAmount);
   });
-  d.body.append(err, h('div', { class: 'form-grid' }, field('Tầng', floor), field('Loại phòng', type), field('Mã phòng', code),
+  d.body.append(err, h('div', { class: 'form-grid' }, field('Tầng', floor), field('Loại phòng', type, types.length ? undefined : 'Thêm loại phòng trong Cài đặt.'), field('Mã phòng', code),
     field('Diện tích (m²)', area), field('Số người tối đa', people),
-    field('Giá thuê niêm yết (₫/tháng)', rent), field('Tiền cọc (₫)', dep)));
+    field('Giá thuê niêm yết (₫/tháng)', rent), field('Tiền cọc (₫)', dep)),
+    h('section', { class: 'stack' }, h('h3', null, 'Thêm nhanh nội thất'),
+      h('label', { style: 'display:flex;align-items:center;gap:8px' }, standard, 'Áp dụng bộ nội thất chuẩn')));
   const ok = h('button', { class: 'btn' }, 'Thêm phòng');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
     if (!code.value.trim()) { err.replaceChildren(formError('Nhập mã phòng.')); return; }
+    if (!type.checkValidity()) { err.replaceChildren(formError('Chọn loại phòng.')); return; }
+    const invalid = roomNumberError(area, people, rent, dep);
+    if (invalid) { err.replaceChildren(formError(invalid)); return; }
     try {
       await api.post('/api/chi/rooms', {
-        floorId: Number(floor.value), roomCode: code.value.trim(), areaSqm: Number(area.value), maxOccupants: Number(people.value),
+        propertyId: PROPERTY_ID, floorId: Number(floor.value), roomCode: code.value.trim(), areaSqm: Number(area.value), maxOccupants: Number(people.value),
         baseRentPrice: Number(rent.value), depositAmount: Number(dep.value), roomTypeId: type.value ? Number(type.value) : null, status: 'VACANT',
+        applyStandardFurnishings: standard.checked,
       });
       d.close();
       toast(`Đã thêm phòng ${code.value.trim()}`);

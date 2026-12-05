@@ -12,6 +12,23 @@ public class RoomResident {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "temp_residence_move_in_on")
+    private LocalDate tempResidenceMoveInOn;
+
+    public LocalDate getTempResidenceMoveInOn() { return tempResidenceMoveInOn; }
+    public void setTempResidenceMoveInOn(LocalDate value) { this.tempResidenceMoveInOn = value; }
+
+    @Column(name = "temp_residence_exempt")
+    private Boolean tempResidenceExempt;
+
+    @Column(name = "temp_residence_note", length = 255)
+    private String tempResidenceNote;
+
+    public Boolean getTempResidenceExempt() { return tempResidenceExempt; }
+    public void setTempResidenceExempt(Boolean value) { this.tempResidenceExempt = value; }
+    public String getTempResidenceNote() { return tempResidenceNote; }
+    public void setTempResidenceNote(String value) { this.tempResidenceNote = value; }
+
     @Column(name = "resident_id")
     private Integer residentId;
 

@@ -9,6 +9,7 @@ import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.Tenant;
 import com.group7.minihouse.shared.exception.BusinessException;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,21 +17,34 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
 public class CheckinInspectionService {
 
+    private static final Set<String> OCCUPYING = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED");
+
     private final CheckinInspectionRepository repository;
     private final RoomRepository roomRepository;
     private final EntityManager entityManager;
+    private final RoomMeterReferenceService meterReferences;
 
     public CheckinInspectionService(CheckinInspectionRepository repository,
                                     RoomRepository roomRepository,
-                                    EntityManager entityManager) {
+                                    EntityManager entityManager,
+                                    RoomMeterReferenceService meterReferences) {
         this.repository = repository;
         this.roomRepository = roomRepository;
         this.entityManager = entityManager;
+        this.meterReferences = meterReferences;
+    }
+
+    @Transactional(readOnly = true)
+    public RoomMeterReferenceService.RoomMeters roomMeters(Integer roomId) {
+        Room room = roomRepository.findById(roomId)
+                .orElseThrow(() -> BusinessException.notFound("Phòng ID " + roomId));
+        return meterReferences.forRoom(room, LocalDate.now());
     }
 
     @Transactional(readOnly = true)
@@ -69,9 +83,13 @@ public class CheckinInspectionService {
         if (req.getKeyHandedCount() != null && req.getKeyHandedCount() < 0) {
             throw new BusinessException("Số chìa khóa bàn giao không được âm");
         }
+        if (req.getFurnishingsCondition() == null || req.getFurnishingsCondition().isBlank()) {
+            throw new BusinessException("Ghi tình trạng phòng và đồ đạc lúc bàn giao");
+        }
 
         Room room = roomRepository.findById(req.getRoomId())
                 .orElseThrow(() -> BusinessException.notFound("Phòng ID " + req.getRoomId()));
+        entityManager.lock(room, LockModeType.PESSIMISTIC_WRITE);
 
         Tenant tenant = entityManager.find(Tenant.class, req.getTenantId());
         if (tenant == null) {
@@ -89,17 +107,25 @@ public class CheckinInspectionService {
                 throw new BusinessException("Hợp đồng " + contract.getContractCode()
                         + " không thuộc phòng và khách thuê đã chọn");
             }
-            if (repository.existsByContract_ContractId(contract.getContractId())) {
+            if (!OCCUPYING.contains(contract.getStatus())) {
+                throw new BusinessException(HttpStatus.CONFLICT, "Hợp đồng đã kết thúc, không thể bàn giao phòng");
+            }
+            if (repository.existsByContract_ContractIdAndRoom_RoomId(contract.getContractId(), room.getRoomId())) {
                 throw new BusinessException(HttpStatus.CONFLICT,
                         "Hợp đồng " + contract.getContractCode() + " đã có biên bản nhận phòng");
             }
         }
 
+        LocalDate day = req.getCheckinDate() != null ? req.getCheckinDate() : LocalDate.now();
+        var meters = meterReferences.forRoom(room, day);
+        validateMeter("điện", req.getInitialElectricMeter(), meters.electric());
+        validateMeter("nước", req.getInitialWaterMeter(), meters.water());
+
         CheckinInspection inspection = new CheckinInspection();
         inspection.setRoom(room);
         inspection.setTenant(tenant);
         inspection.setContract(contract);
-        inspection.setCheckinDate(req.getCheckinDate() != null ? req.getCheckinDate() : LocalDate.now());
+        inspection.setCheckinDate(day);
         inspection.setInitialElectricMeter(req.getInitialElectricMeter());
         inspection.setInitialWaterMeter(req.getInitialWaterMeter());
         inspection.setKeyHandedCount(req.getKeyHandedCount() != null ? req.getKeyHandedCount() : 1);
@@ -124,6 +150,13 @@ public class CheckinInspectionService {
 
         CheckinInspection saved = repository.save(inspection);
         return toDTO(saved);
+    }
+
+    private static void validateMeter(String kind, int value, RoomMeterReferenceService.Meter reference) {
+        if (reference.recordedOn() != null && value < reference.value()) {
+            throw new BusinessException("Chỉ số " + kind + " thấp hơn số gần nhất (" + reference.value()
+                    + "). Kiểm tra lại hoặc ghi lịch sử thay công tơ nếu đã thay.");
+        }
     }
 
     @Transactional

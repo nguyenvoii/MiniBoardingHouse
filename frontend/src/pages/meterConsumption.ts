@@ -1,7 +1,8 @@
+import { optionPicker, roomOption } from '../ui/roomPicker';
 import { busy, h } from '../lib/dom';
 import { api, errText, PROPERTY_ID } from '../lib/api';
 import { date } from '../lib/format';
-import { field, formError, input, openDialog, select, table } from '../ui/kit';
+import { field, formError, input, openDialog, table } from '../ui/kit';
 
 interface Point {
   periodId: number;
@@ -13,14 +14,17 @@ interface Point {
 
 export function meterConsumption(): void {
   const dialog = openDialog('Lịch sử tiêu thụ điện nước', { width: 880 });
-  const room = select([['', 'Tổng toàn khu']]);
+  const all: [string, string] = ['all', 'Tổng toàn khu'];
+  let options = [all];
+  const room = optionPicker(() => options, 'Tìm phòng', all);
+  const roomStatus = h('div');
   const from = input({ type: 'date' });
   const to = input({ type: 'date' });
   const result = h('div', { role: 'region', 'aria-label': 'Kết quả tiêu thụ' });
   const error = h('div', { role: 'alert' });
   const apply = h('button', { class: 'btn secondary' }, 'Xem tiêu thụ');
-  dialog.body.append(error, h('div', { class: 'form-grid' },
-    field('Phạm vi', room), field('Từ ngày', from), field('Đến ngày', to)), apply, result);
+  dialog.body.append(error, roomStatus, h('div', { class: 'form-grid' },
+    field('Phạm vi', room.root), field('Từ ngày', from), field('Đến ngày', to)), apply, result);
   dialog.foot.append(h('button', { class: 'btn secondary', onclick: dialog.close }, 'Đóng'));
   const load = async () => {
     error.replaceChildren();
@@ -32,19 +36,27 @@ export function meterConsumption(): void {
     if (from.value) query.set('from', from.value);
     if (to.value) query.set('to', to.value);
     const suffix = query.size ? '?' + query.toString() : '';
-    const roomId = room.value;
+    const roomId = room.value();
+    if (!roomId) { error.replaceChildren(formError('Chọn phòng hoặc Tổng toàn khu.')); return; }
     result.textContent = 'Đang tải tiêu thụ…';
     try {
-      const points = roomId
+      const points = roomId !== 'all'
         ? (await api.get<{ points: Point[] }>('/api/rooms/' + roomId + '/consumption' + suffix)).points
         : await api.get<Point[]>('/api/properties/' + PROPERTY_ID + '/consumption-comparison' + suffix);
       result.replaceChildren(points.length ? consumptionTable(points) : h('p', null, 'Chưa có chỉ số trong khoảng ngày này.'));
     } catch (e) { result.replaceChildren(formError(errText(e))); }
   };
   apply.addEventListener('click', () => busy(apply, load));
-  void api.get<Array<{ roomId: number; roomCode: string }>>('/api/chi/rooms?propertyId=' + PROPERTY_ID)
-    .then((rooms) => room.append(...rooms.map((r) => h('option', { value: String(r.roomId) }, r.roomCode))))
-    .catch((e) => error.replaceChildren(formError(errText(e))));
+  const loadRooms = async () => {
+    try {
+      const rooms = await api.get<Array<{ roomId: number; roomCode: string; roomTypeName?: string | null; maxOccupants: number }>>(
+        '/api/chi/rooms?propertyId=' + PROPERTY_ID);
+      options = [all, ...rooms.map((r) => roomOption({ ...r, code: r.roomCode, maxPeople: r.maxOccupants }))];
+      roomStatus.replaceChildren();
+    }
+    catch { roomStatus.replaceChildren(formError('Không tải được danh sách phòng.'), h('button', { class: 'btn secondary sm', onclick: loadRooms }, 'Thử lại')); }
+  };
+  void loadRooms();
   void busy(apply, load);
 }
 

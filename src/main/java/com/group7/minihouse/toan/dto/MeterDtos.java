@@ -16,8 +16,7 @@ public final class MeterDtos {
                                  LocalDate startDate, LocalDate endDate, boolean closed) {}
 
     /**
-     * Nhap chi so cuoi ky cua mot phong. oldElectric / oldWater de trong thi he thong tu lay tu ky truoc
-     * (hoac chi so ban dau cua phong). photoUrls la anh cong to dien / dong ho nuoc (UC 55).
+     * Để trống chỉ số cũ để lấy mốc kỳ trước, mốc chốt chuyển phòng, mốc lắp công tơ hoặc chỉ số ban đầu của phòng.
      */
     public record ReadingRequest(Integer periodId, Integer roomId, Integer oldElectric, Integer newElectric,
                                  Integer oldWater, Integer newWater, Integer recordedByUserId,

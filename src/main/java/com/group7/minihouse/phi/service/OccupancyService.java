@@ -2,6 +2,10 @@ package com.group7.minihouse.phi.service;
 
 import com.group7.minihouse.phi.dto.OccupancyDtos.ResidentRequest;
 import com.group7.minihouse.phi.dto.OccupancyDtos.ResidentResponse;
+import com.group7.minihouse.phi.dto.OccupancyDtos.TempResidence;
+import com.group7.minihouse.phi.dto.OccupancyDtos.TempResidencePerson;
+import com.group7.minihouse.phi.dto.OccupancyDtos.TempResidenceRequest;
+import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.phi.dto.OccupancyDtos.VehicleRequest;
 import com.group7.minihouse.phi.dto.OccupancyDtos.VehicleResponse;
 import com.group7.minihouse.shared.entity.Room;
@@ -12,9 +16,12 @@ import com.group7.minihouse.shared.exception.BusinessException;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,7 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OccupancyService {
 
-    /** Han khai bao tam tru ke tu ngay vao o (Luat Cu tru 2020: 30 ngay). Doi mot cho nay neu quy dinh doi. */
+    /** Mốc nhắc quản lý, tính từ ngày vào ở. */
     public static final int TEMP_RESIDENCE_DAYS = 30;
 
     static final Set<String> VEHICLE_TYPES = Set.of("MOTORBIKE", "BICYCLE", "ELECTRIC_BIKE", "CAR", "OTHER");
@@ -117,7 +124,7 @@ public class OccupancyService {
         room(roomId);
         return em.createQuery("select r from RoomResident r where r.room.roomId = :x and r.isActive = true "
                 + "order by r.residentId", RoomResident.class).setParameter("x", roomId).getResultList().stream()
-                .map(OccupancyService::toResponse).toList();
+                .map(this::residentResponse).toList();
     }
 
     @Transactional
@@ -138,7 +145,7 @@ public class OccupancyService {
         r.setIsActive(true);
         em.persist(r);
         audit(actorId, "ADD_RESIDENT", "Them nguoi o cung " + name + " vao phong " + room.getRoomCode(), ip);
-        return toResponse(r);
+        return residentResponse(r);
     }
 
     @Transactional
@@ -149,7 +156,7 @@ public class OccupancyService {
             r.setStartDate(req.startDate());
         }
         audit(actorId, "UPDATE_RESIDENT", "Sua nguoi o cung " + residentId, ip);
-        return toResponse(r);
+        return residentResponse(r);
     }
 
     @Transactional
@@ -158,6 +165,119 @@ public class OccupancyService {
         r.setIsActive(false);
         r.setEndDate(LocalDate.now(clock));
         audit(actorId, "REMOVE_RESIDENT", "Nguoi o cung " + r.getFullName() + " roi phong " + r.getRoom().getRoomCode(), ip);
+    }
+
+    // ------------------------------------------------------------------ tạm trú
+
+    private static final String PRIMARY_QUERY = """
+            select c, (select min(i.checkinDate) from CheckinInspection i where i.contract = c)
+            from RentalContract c join fetch c.tenant join fetch c.room
+            where c.status in ('ACTIVE','EXPIRING_SOON','EXPIRED')
+            """;
+
+    @Transactional(readOnly = true)
+    public List<TempResidencePerson> primaryResidences(Integer tenantId) {
+        var query = em.createQuery(PRIMARY_QUERY
+                + (tenantId == null ? "" : " and c.tenant.tenantId = :tenantId"), Object[].class);
+        if (tenantId != null) {
+            query.setParameter("tenantId", tenantId);
+        }
+        LocalDate today = LocalDate.now(clock);
+        return query.getResultList().stream().map(row -> primaryResidence(row, today)).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<TempResidencePerson> tempResidenceDue(Integer propertyId) {
+        LocalDate today = LocalDate.now(clock);
+        String primaryFilter = propertyId == null ? "" : " and c.room.property.propertyId = :pid";
+        String residentFilter = propertyId == null ? "" : " and r.room.property.propertyId = :pid";
+        var primary = em.createQuery(PRIMARY_QUERY + primaryFilter, Object[].class);
+        var residents = em.createQuery("select r from RoomResident r join fetch r.room where r.isActive = true"
+                + residentFilter, RoomResident.class);
+        if (propertyId != null) {
+            primary.setParameter("pid", propertyId);
+            residents.setParameter("pid", propertyId);
+        }
+        return Stream.concat(primary.getResultList().stream().map(row -> primaryResidence(row, today)),
+                        residents.getResultList().stream().map(r -> roommateResidence(r, today)))
+                .filter(person -> person.residence().dueSoon())
+                .sorted(Comparator.comparing(person -> person.residence().dueDate()))
+                .toList();
+    }
+
+    @Transactional
+    public TempResidencePerson updatePrimaryResidence(Integer contractId, TempResidenceRequest req, Integer actorId, String ip) {
+        Object[] row = em.createQuery(PRIMARY_QUERY + " and c.contractId = :id", Object[].class)
+                .setParameter("id", contractId).getResultList().stream().findFirst()
+                .orElseThrow(() -> BusinessException.notFound("Hợp đồng đang thuê"));
+        var registration = validateRegistration(req);
+        var contract = (RentalContract) row[0];
+        contract.setTempResidenceRegisteredOn(registration.registeredOn());
+        contract.setTempResidenceExempt("EXEMPT".equals(registration.status()));
+        contract.setTempResidenceNote(registration.note());
+        audit(actorId, "UPDATE_TENANT_TEMP_RESIDENCE", "Cập nhật tạm trú hợp đồng " + contractId, ip);
+        return primaryResidence(row, LocalDate.now(clock));
+    }
+
+    @Transactional
+    public TempResidencePerson updateRoommateResidence(Integer id, TempResidenceRequest req, Integer actorId, String ip) {
+        RoomResident r = resident(id);
+        applyRegistration(r, validateRegistration(req));
+        audit(actorId, "UPDATE_RESIDENT_TEMP_RESIDENCE", "Cập nhật tạm trú người ở cùng " + id, ip);
+        return roommateResidence(r, LocalDate.now(clock));
+    }
+
+    private TempResidenceRequest validateRegistration(TempResidenceRequest req) {
+        if (req == null || req.status() == null || !Set.of("PENDING", "REGISTERED", "EXEMPT").contains(req.status())) {
+            throw bad("Chọn tình trạng tạm trú");
+        }
+        String note = blank(req.note());
+        if (note != null && note.length() > 255) {
+            throw bad("Ghi chú tạm trú tối đa 255 ký tự");
+        }
+        LocalDate registeredOn = req.registeredOn();
+        if ("REGISTERED".equals(req.status())) {
+            if (registeredOn == null || registeredOn.isAfter(LocalDate.now(clock))) {
+                throw bad("Nhập ngày đăng ký tạm trú, không được ở tương lai");
+            }
+        } else {
+            registeredOn = null;
+        }
+        return new TempResidenceRequest(req.status(), registeredOn, "PENDING".equals(req.status()) ? null : note);
+    }
+
+    private static void applyRegistration(RoomResident r, TempResidenceRequest req) {
+        r.setTempResidenceRegisteredOn(req.registeredOn());
+        r.setTempResidenceExempt("EXEMPT".equals(req.status()));
+        r.setTempResidenceNote(req.note());
+    }
+
+    private static TempResidencePerson primaryResidence(Object[] row, LocalDate today) {
+        var c = (RentalContract) row[0];
+        var t = c.getTenant();
+        LocalDate start = c.getTempResidenceMoveInOn();
+        if (start == null) {
+            start = row[1] == null ? c.getStartDate() : (LocalDate) row[1];
+        }
+        return new TempResidencePerson("PRIMARY", t.getTenantId(), null, c.getContractId(), c.getRoom().getRoomId(),
+                c.getRoom().getRoomCode(), t.getFullName(),
+                residence(start, c.getTempResidenceRegisteredOn(), c.getTempResidenceExempt(), c.getTempResidenceNote(), today));
+    }
+
+    static TempResidencePerson roommateResidence(RoomResident r, LocalDate today) {
+        return new TempResidencePerson("ROOMMATE", null, r.getResidentId(), null, r.getRoom().getRoomId(),
+                r.getRoom().getRoomCode(), r.getFullName(), residenceOf(r, today));
+    }
+
+    private static TempResidence residenceOf(RoomResident r, LocalDate today) {
+        LocalDate start = r.getTempResidenceMoveInOn() == null ? r.getStartDate() : r.getTempResidenceMoveInOn();
+        return residence(start, r.getTempResidenceRegisteredOn(), r.getTempResidenceExempt(), r.getTempResidenceNote(), today);
+    }
+
+    private static TempResidence residence(LocalDate start, LocalDate registeredOn, Boolean exempt, String note, LocalDate today) {
+        LocalDate due = start == null ? null : start.plusDays(TEMP_RESIDENCE_DAYS);
+        String status = registeredOn != null ? "REGISTERED" : Boolean.TRUE.equals(exempt) ? "EXEMPT" : "PENDING";
+        return new TempResidence(status, due, due == null ? null : ChronoUnit.DAYS.between(today, due), registeredOn, note);
     }
 
     // ------------------------------------------------------------------ noi bo
@@ -224,17 +344,21 @@ public class OccupancyService {
         return n;
     }
 
-    private static void fill(RoomResident r, ResidentRequest req, String name) {
+    private void fill(RoomResident r, ResidentRequest req, String name) {
         r.setFullName(name);
         r.setPhoneNumber(blank(req.phoneNumber()));
         r.setIdentityNumber(blank(req.identityNumber()));
         r.setRelationshipWithPrimary(blank(req.relationship()));
-        if (req.dateOfBirth() != null && req.dateOfBirth().isAfter(LocalDate.now())) {
+        if (req.dateOfBirth() != null && req.dateOfBirth().isAfter(LocalDate.now(clock))) {
             throw bad("Ngày sinh không được ở tương lai");
         }
         r.setDateOfBirth(req.dateOfBirth());
         r.setPermanentAddress(blank(req.permanentAddress()));
-        r.setTempResidenceRegisteredOn(req.tempResidenceRegisteredOn());
+        if (!java.util.Objects.equals(req.tempResidenceRegisteredOn(), r.getTempResidenceRegisteredOn())) {
+            applyRegistration(r, validateRegistration(new TempResidenceRequest(
+                    req.tempResidenceRegisteredOn() == null ? "PENDING" : "REGISTERED",
+                    req.tempResidenceRegisteredOn(), r.getTempResidenceNote())));
+        }
     }
 
     private static String blank(String s) {
@@ -256,10 +380,11 @@ public class OccupancyService {
                 v.getBrand(), v.getColor());
     }
 
-    private static ResidentResponse toResponse(RoomResident r) {
+    public ResidentResponse residentResponse(RoomResident r) {
+        var temp = residenceOf(r, LocalDate.now(clock));
         return new ResidentResponse(r.getResidentId(), r.getRoom().getRoomId(), r.getFullName(), r.getPhoneNumber(),
                 r.getIdentityNumber(), r.getRelationshipWithPrimary(), r.getStartDate(), r.getDateOfBirth(),
                 r.getPermanentAddress(), r.getTempResidenceRegisteredOn(), r.getIdFrontImageUrl(), r.getIdBackImageUrl(),
-                r.getStartDate() == null ? null : r.getStartDate().plusDays(TEMP_RESIDENCE_DAYS));
+                temp.dueDate(), temp);
     }
 }

@@ -1,6 +1,9 @@
 package com.group7.minihouse.phi.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -8,6 +11,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.group7.minihouse.phi.dto.OccupancyDtos.ResidentRequest;
+import com.group7.minihouse.phi.dto.OccupancyDtos.TempResidenceRequest;
+import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.phi.dto.OccupancyDtos.VehicleRequest;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.RoomResident;
@@ -39,8 +44,11 @@ class OccupancyServiceTest {
     @Mock ActivityLogService activityLogService;
     @Mock TypedQuery<TenantVehicle> vehicleQuery;
     @Mock TypedQuery<Long> countQuery;
+    @Mock TypedQuery<Object[]> primaryQuery;
+    @Mock TypedQuery<RoomResident> residentsQuery;
 
     OccupancyService service;
+    final LocalDate today = LocalDate.of(2026, 11, 16);
     Tenant tenant;
     Room room;
 
@@ -139,6 +147,87 @@ class OccupancyServiceTest {
         assertEquals("Tran B", r.fullName());
         assertEquals(LocalDate.of(2026, 11, 16), r.startDate());
         verify(em).persist(any(RoomResident.class));
+    }
+
+    @Test
+    void futureRegistrationIsRejectedForRoommate() {
+        when(countQuery.getSingleResult()).thenReturn(0L);
+        var req = new ResidentRequest("Nguyễn An", null, null, null, null,
+                null, null, LocalDate.of(2026, 11, 17));
+        assertThrows(BusinessException.class, () -> service.addResident(1, req, 5, "ip"));
+        verify(em, never()).persist(any(RoomResident.class));
+    }
+
+    @Test
+    void dueListCombinesBothRolesAndFiltersByPropertyAndDeadline() {
+        var contract = primaryContract();
+        var roommate = new RoomResident();
+        roommate.setResidentId(3);
+        roommate.setRoom(room);
+        roommate.setStartDate(today.minusDays(31));
+        var exempt = new RoomResident();
+        exempt.setRoom(room);
+        exempt.setStartDate(today.minusDays(31));
+        exempt.setTempResidenceExempt(true);
+        var later = new RoomResident();
+        later.setRoom(room);
+        later.setStartDate(today.minusDays(22));
+        when(em.createQuery(any(String.class), eq(RoomResident.class))).thenReturn(residentsQuery);
+        when(residentsQuery.getResultList()).thenReturn(List.of(roommate, exempt, later));
+        when(primaryQuery.getResultList()).thenReturn(List.<Object[]>of(new Object[]{contract, today.minusDays(23)}));
+
+        var due = service.tempResidenceDue(1);
+
+        assertEquals(List.of("ROOMMATE", "PRIMARY"), due.stream().map(p -> p.role()).toList());
+        assertTrue(due.get(0).overdue());
+        assertEquals(today.plusDays(7), due.get(1).dueDate());
+        assertFalse(due.get(1).overdue());
+        verify(primaryQuery).setParameter("pid", 1);
+        verify(residentsQuery).setParameter("pid", 1);
+    }
+
+    @Test
+    void primaryRegistrationUsesContractAndStoresDateAndReceptionNote() {
+        var contract = primaryContract();
+        var result = service.updatePrimaryResidence(11, new TempResidenceRequest("REGISTERED", today, "  Hồ sơ 13  "), 5, "ip");
+
+        assertEquals(today, contract.getTempResidenceRegisteredOn());
+        assertEquals("Hồ sơ 13", contract.getTempResidenceNote());
+        assertEquals("REGISTERED", result.residence().status());
+        assertEquals(today.plusDays(10), result.dueDate());
+        verify(primaryQuery).setParameter("id", 11);
+        verify(activityLogService).log(eq(5), eq("UPDATE_TENANT_TEMP_RESIDENCE"), any(String.class), eq("ip"));
+    }
+
+    @Test
+    void roommateCanMarkExemptAndReopenReminder() {
+        var roommate = new RoomResident();
+        roommate.setResidentId(3);
+        roommate.setRoom(room);
+        roommate.setStartDate(today.minusDays(31));
+        roommate.setTempResidenceRegisteredOn(today);
+        roommate.setIsActive(true);
+        when(em.find(RoomResident.class, 3)).thenReturn(roommate);
+
+        var exempt = service.updateRoommateResidence(3, new TempResidenceRequest("EXEMPT", null, "Đã thường trú"), 5, "ip");
+        assertEquals("EXEMPT", exempt.residence().status());
+        assertFalse(exempt.residence().dueSoon());
+
+        var pending = service.updateRoommateResidence(3, new TempResidenceRequest("PENDING", null, null), 5, "ip");
+        assertEquals("PENDING", pending.residence().status());
+        assertTrue(pending.overdue());
+    }
+
+    private RentalContract primaryContract() {
+        var contract = new RentalContract();
+        contract.setContractId(11);
+        contract.setTenant(tenant);
+        contract.setRoom(room);
+        contract.setStartDate(today.minusDays(20));
+        when(em.createQuery(any(String.class), eq(Object[].class))).thenReturn(primaryQuery);
+        when(primaryQuery.setParameter(any(String.class), any())).thenReturn(primaryQuery);
+        when(primaryQuery.getResultList()).thenReturn(List.<Object[]>of(new Object[]{contract, null}));
+        return contract;
     }
 
     @Test

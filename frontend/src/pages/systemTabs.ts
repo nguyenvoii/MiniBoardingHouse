@@ -1,3 +1,4 @@
+import { optionPicker, roomOption } from '../ui/roomPicker';
 // Các tab cấu hình hệ thống: thiết bị & phụ phí (UC108-109), danh mục sự cố/thiết bị (UC113),
 // mẫu thông báo (UC121), lịch tự động (UC120), sao lưu & phục hồi (UC122).
 import { h, busy } from '../lib/dom';
@@ -88,13 +89,14 @@ function installDialog(r: EquipReq, done: () => void): void {
   const d = openDialog(`Đã lắp ${r.equipmentName} · phòng ${r.roomCode}`);
   const err = h('div');
   const name = input({ value: r.equipmentName, 'aria-label': 'Tên khoản phí' });
-  const amount = input({ type: 'number', min: '0', step: '1000', value: String(r.estimatedMonthlyFee ?? ''), class: 'input num-in', 'aria-label': 'Số tiền mỗi kỳ' });
-  const cycle = input({ type: 'number', min: '1', max: '12', value: '1', class: 'input num-in', 'aria-label': 'Chu kỳ (tháng)' });
+  const amount = input({ type: 'number', min: '0.01', step: '0.01', required: true, value: String(r.estimatedMonthlyFee ?? ''), class: 'input num-in', 'aria-label': 'Số tiền mỗi kỳ' });
+  const cycle = input({ type: 'number', min: '1', max: '12', step: '1', required: true, value: '1', class: 'input num-in', 'aria-label': 'Chu kỳ (tháng)' });
   d.body.append(err, h('p', { class: 'muted' }, 'Hệ thống tạo phụ phí và cộng vào hóa đơn các kỳ sau.'), field('Tên khoản phí', name), h('div', { class: 'form-grid' }, field('Số tiền mỗi kỳ (₫)', amount), field('Chu kỳ (tháng)', cycle)));
   const ok = h('button', { class: 'btn' }, 'Xác nhận đã lắp');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
-    if (!(Number(amount.value) > 0)) { err.replaceChildren(formError('Số tiền phụ phí phải lớn hơn 0.')); return; }
+    if (!amount.checkValidity()) { err.replaceChildren(formError('Số tiền phụ phí phải lớn hơn 0.')); return; }
+    if (![cycle].every((control) => control.checkValidity())) { err.replaceChildren(formError('Chu kỳ tính phí phải từ 1 đến 12 tháng.')); return; }
     try { await api.post(`/api/equipment-requests/${r.equipmentRequestId}/install`, { feeName: name.value.trim(), amount: Number(amount.value), billingCycleMonths: Number(cycle.value) }); d.close(); toast('Đã ghi nhận lắp đặt và tạo phụ phí'); done(); }
     catch (e) { err.replaceChildren(formError(errText(e))); }
   }));
@@ -104,17 +106,18 @@ async function addonDialog(done: () => void): Promise<void> {
   const { rooms } = await loadLive();
   const d = openDialog('Thêm phụ phí cho phòng');
   const err = h('div');
-  const room = select(rooms.filter((r) => r.status === 'RENTED').map((r) => [String(r.roomId), r.code] as [string, string]));
+  const room = optionPicker(() => rooms.filter((r) => r.status === 'RENTED').map((r) => roomOption(r)), 'Tìm phòng đang thuê');
   const name = input({ placeholder: 'Ví dụ: Tủ lạnh riêng', 'aria-label': 'Tên khoản phí' });
-  const amount = input({ type: 'number', min: '0', step: '1000', class: 'input num-in', 'aria-label': 'Số tiền mỗi kỳ' });
-  const cycle = input({ type: 'number', min: '1', max: '12', value: '1', class: 'input num-in', 'aria-label': 'Chu kỳ (tháng)' });
+  const amount = input({ type: 'number', min: '0.01', step: '0.01', required: true, class: 'input num-in', 'aria-label': 'Số tiền mỗi kỳ' });
+  const cycle = input({ type: 'number', min: '1', max: '12', step: '1', required: true, value: '1', class: 'input num-in', 'aria-label': 'Chu kỳ (tháng)' });
   const start = input({ type: 'date', 'aria-label': 'Bắt đầu' });
-  d.body.append(err, field('Phòng đang thuê', room), field('Tên khoản phí', name), h('div', { class: 'form-grid' }, field('Số tiền (₫)', amount), field('Chu kỳ (tháng)', cycle)), field('Bắt đầu tính từ', start));
+  d.body.append(err, field('Phòng đang thuê', room.root), field('Tên khoản phí', name), h('div', { class: 'form-grid' }, field('Số tiền (₫)', amount), field('Chu kỳ (tháng)', cycle)), field('Bắt đầu tính từ', start));
   const ok = h('button', { class: 'btn' }, 'Thêm phụ phí');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
-    if (!room.value || !name.value.trim() || !(Number(amount.value) > 0)) { err.replaceChildren(formError('Chọn phòng, nhập tên và số tiền lớn hơn 0.')); return; }
-    try { await api.post('/api/chi/addon-fees', { roomId: Number(room.value), feeName: name.value.trim(), amount: Number(amount.value), billingCycleMonths: Number(cycle.value), startDate: start.value || null, isActive: true }); d.close(); toast('Đã thêm phụ phí'); done(); }
+    if (!room.value() || !name.value.trim() || !amount.checkValidity()) { err.replaceChildren(formError('Chọn phòng, nhập tên và số tiền lớn hơn 0.')); return; }
+    if (![cycle].every((control) => control.checkValidity())) { err.replaceChildren(formError('Chu kỳ tính phí phải từ 1 đến 12 tháng.')); return; }
+    try { await api.post('/api/chi/addon-fees', { roomId: Number(room.value()), feeName: name.value.trim(), amount: Number(amount.value), billingCycleMonths: Number(cycle.value), startDate: start.value || null, isActive: true }); d.close(); toast('Đã thêm phụ phí'); done(); }
     catch (e) { err.replaceChildren(formError(errText(e))); }
   }));
 }

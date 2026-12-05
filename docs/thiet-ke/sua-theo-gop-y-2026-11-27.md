@@ -11,14 +11,17 @@ Từ khóa khớp tên, SĐT, CCCD hoặc mã phòng đang thuê. Giao diện d�
 `loadLive()` không còn tải khách. Trang Khách hàng tải 50 khách đầu và lọc/tìm ở server.
 Đổi người đứng tên chỉ gợi ý khách chưa có hợp đồng (`available=true`).
 
-## 2. Người ở ghép
+## 2. Người ở cùng và đăng ký tạm trú
 
-Một người đứng tên hợp đồng, người còn lại khai ở "Người ở cùng". Thêm 3 cột vào `room_residents` (db/patch_17): ngày sinh, địa chỉ thường trú, ngày đăng ký tạm trú.
-Hộp thoại khai thêm ngày vào ở. Chi tiết hợp đồng có mục "Người ở cùng"; màn Nhận khách bước 4 vẫn khai được như cũ.
-Ảnh CCCD hai mặt (db/patch_18, `POST /api/residents/{id}/id-card`, chỉ chủ trọ/quản lý xem được): chọn mặt nào thì thay mặt đó, ảnh cũ bị xóa khỏi ổ đĩa.
-Nhắc khai báo tạm trú: hạn 30 ngày kể từ ngày vào ở (hằng số `OccupancyService.TEMP_RESIDENCE_DAYS`, theo Luật Cư trú 2020, cần Phi kiểm lại nếu quy định đổi).
-Trong danh sách người ở cùng hiện nhãn vàng khi còn tối đa 7 ngày, đỏ khi quá hạn; Tổng quan có dòng "Người ở cùng cần khai tạm trú" (`GET /api/residents/temp-residence-due`).
-Chưa làm: gửi nhắc qua chuông thông báo hay email, nhắc cho chính người đứng tên.
+Hợp đồng có một người đứng tên và có thể khai thêm người ở cùng. Hồ sơ người ở cùng lưu ngày vào ở, ngày sinh và địa chỉ thường trú. Chủ trọ và quản lý cập nhật ảnh căn cước hai mặt qua `POST /api/residents/{id}/id-card` (patch 18). Chọn mặt nào thì thay mặt đó, ảnh cũ của mặt đã thay được xóa khỏi ổ đĩa.
+
+Cả hai vai trò có ba tình trạng: Chưa khai, Đã khai (ngày đăng ký và ghi chú tùy chọn về nơi tiếp nhận hoặc mã hồ sơ), Không cần khai (có thể ghi lý do, ví dụ đã thường trú tại địa chỉ trọ hoặc ở dưới 30 ngày). Chủ trọ và quản lý cập nhật và hệ thống ghi nhật ký. Dữ liệu của người đứng tên lưu trên hợp đồng để mỗi phòng thuê có tình trạng riêng.
+
+Bước 4 Nhận khách cho phép cập nhật từng người và hiện số người chưa khai trong hồ sơ bên phải. Hoàn tất nhận phòng vẫn được khi còn việc tạm trú. Màn hoàn tất liệt kê từng người còn phải khai cùng hạn. Tổng quan đếm người sắp đến hạn hoặc đã quá hạn thuộc cả hai vai trò. Khách hàng, Hợp đồng và danh sách người ở cùng dùng nhãn chung. Người thuê đăng nhập chỉ thấy nhắc của chính mình.
+
+Stayly dùng ngày vào ở cộng 30 ngày làm hạn nhắc nội bộ. Điều 27 Luật Cư trú 2020 quy định nghĩa vụ đăng ký khi sinh sống từ 30 ngày trở lên tại chỗ ở hợp pháp ngoài địa bàn cấp xã nơi đã đăng ký thường trú. Thông tin trong Stayly phục vụ quản lý và không thay thế giấy tờ pháp lý. [Luật số 68/2020/QH14](https://vanban.chinhphu.vn/default.aspx?docid=202609&pageid=27160)
+
+DB cũ chạy `db/patch_19_temp_residence.sql` sau patch 17 hoặc chạy `db/patch_all.sql`. Ngày đăng ký đã lưu của người ở cùng được giữ lại.
 
 ## 3. Tình trạng phòng lúc bàn giao
 

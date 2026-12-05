@@ -1,3 +1,4 @@
+import { optionPicker } from '../ui/roomPicker';
 import { meterConsumption } from './meterConsumption';
 import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
@@ -43,12 +44,12 @@ export async function metersPage(view: HTMLElement): Promise<void> {
       missingError = e instanceof ApiError && e.status === 403 ? 'Tài khoản này không có quyền xem danh sách phòng cần ghi chỉ số.' : errText(e);
       return [] as MissingRoom[];
     }),
-    api.get<Alert[]>(`/api/meter-alerts?propertyId=${PROPERTY_ID}&resolved=false`).catch(() => [] as Alert[]),
+    api.get<Alert[]>(`/api/meter-alerts?propertyId=${PROPERTY_ID}&resolved=false`),
   ]);
   const reload = () => void metersPage(view);
   // số mới nhất của kỳ trước, để hiện số cũ và cảnh báo khi nhập thấp hơn
   const prevPeriod = sorted.find((p) => p.startDate < sel.startDate);
-  const prevReadings = prevPeriod ? await api.get<Reading[]>(`/api/meter-periods/${prevPeriod.periodId}/readings`).catch(() => [] as Reading[]) : [];
+  const prevReadings = prevPeriod ? await api.get<Reading[]>(`/api/meter-periods/${prevPeriod.periodId}/readings`) : [];
   const olds = new Map(prevReadings.map((r) => [r.roomId, { e: r.newElectric, w: r.newWater }]));
   // chỉ số chốt chuyển phòng trong kỳ này là mốc của khách mới (readings đã sắp theo readingId)
   readings.filter((r) => r.closingContractId != null).forEach((r) => olds.set(r.roomId, { e: r.newElectric, w: r.newWater }));
@@ -101,20 +102,21 @@ function rowActions(r: Reading, closed: boolean, reload: () => void, manager: bo
 function record(period: MeterPeriod, missing: MissingRoom[], pre: MissingRoom | null, done: () => void, olds: Map<number, { e: number; w: number }>): void {
   const d = openDialog('Ghi chỉ số điện nước');
   const err = h('div');
-  const room = select(missing.map((c) => [String(c.roomId), `${c.roomCode} · ${c.tenantName}`] as [string, string]), pre ? String(pre.roomId) : '');
+  const options = missing.map((c): [string, string] => [String(c.roomId), `${c.roomCode} · ${c.tenantName}`]);
+  const room = optionPicker(() => options, 'Tìm phòng cần ghi chỉ số', options.find(([id]) => Number(id) === pre?.roomId) ?? options[0]);
   const ne = input({ type: 'number', min: '0', class: 'input num-in', placeholder: 'Số điện hiện tại' });
   const nw = input({ type: 'number', min: '0', class: 'input num-in', placeholder: 'Số nước hiện tại' });
   const photoE = input({ type: 'file', accept: 'image/*', 'aria-label': 'Ảnh công tơ điện' });
   const photoW = input({ type: 'file', accept: 'image/*', 'aria-label': 'Ảnh đồng hồ nước' });
   const oldHint = h('p', { class: 'muted', 'aria-live': 'polite' });
   const showOld = () => {
-    const o = olds.get(Number(room.value));
+    const o = olds.get(Number(room.value()));
     oldHint.textContent = o ? `Số cũ của phòng: điện ${o.e}, nước ${o.w}. Số mới không được nhỏ hơn.` : 'Chưa có số kỳ trước: hệ thống lấy số ban đầu của phòng làm số cũ.';
   };
-  room.addEventListener('change', showOld); showOld();
+  room.onChange(showOld); showOld();
   d.body.append(err,
     h('p', { class: 'muted' }, `Kỳ ${period.periodName}. Nhập số công tơ hiện tại của phòng.`), oldHint,
-    field('Phòng', room), h('div', { class: 'form-grid' }, field('Số điện mới (kWh)', ne), field('Số nước mới (m³)', nw)),
+    field('Phòng', room.root), h('div', { class: 'form-grid' }, field('Số điện mới (kWh)', ne), field('Số nước mới (m³)', nw)),
     h('div', { class: 'form-grid' }, field('Ảnh công tơ điện (không bắt buộc)', photoE), field('Ảnh đồng hồ nước (không bắt buộc)', photoW)));
   const ok = h('button', { class: 'btn' }, 'Lưu chỉ số');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
@@ -122,12 +124,14 @@ function record(period: MeterPeriod, missing: MissingRoom[], pre: MissingRoom | 
     err.replaceChildren();
     const s = loadSession();
     if (!s) { err.replaceChildren(formError('Cần đăng nhập để ghi nhận người nhập chỉ số.')); return; }
+    if (!room.value()) { err.replaceChildren(formError('Chọn phòng cần ghi chỉ số.')); return; }
+    if (!ne.checkValidity() || !nw.checkValidity()) { err.replaceChildren(formError('Chỉ số phải là số nguyên không âm.')); return; }
     if (ne.value === '' || nw.value === '') { err.replaceChildren(formError('Nhập đủ số điện và số nước mới.')); return; }
-    const o = olds.get(Number(room.value));
+    const o = olds.get(Number(room.value()));
     if (o && Number(ne.value) < o.e) { err.replaceChildren(formError(`Số điện mới (${ne.value}) nhỏ hơn số cũ (${o.e}). Kiểm tra lại công tơ.`)); ne.focus(); return; }
     if (o && Number(nw.value) < o.w) { err.replaceChildren(formError(`Số nước mới (${nw.value}) nhỏ hơn số cũ (${o.w}). Kiểm tra lại công tơ.`)); nw.focus(); return; }
     try {
-      const saved = await api.post<{ readingId: number }>('/api/meter-readings', { periodId: period.periodId, roomId: Number(room.value), newElectric: Number(ne.value), newWater: Number(nw.value), recordedByUserId: s.userId });
+      const saved = await api.post<{ readingId: number }>('/api/meter-readings', { periodId: period.periodId, roomId: Number(room.value()), newElectric: Number(ne.value), newWater: Number(nw.value), recordedByUserId: s.userId });
       const failed: string[] = [];
       for (const [type, f] of [['ELECTRIC', photoE.files?.[0]], ['WATER', photoW.files?.[0]]] as const) {
         if (!f) continue;

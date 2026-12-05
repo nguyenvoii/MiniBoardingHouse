@@ -22,6 +22,12 @@ public class RoomDTO {
     private Integer initialElectricMeter;
     private Integer initialWaterMeter;
     private String status;
+    private boolean applyStandardFurnishings;
+
+    public boolean isApplyStandardFurnishings() { return applyStandardFurnishings; }
+    public void setApplyStandardFurnishings(boolean applyStandardFurnishings) {
+        this.applyStandardFurnishings = applyStandardFurnishings;
+    }
 
     public RoomDTO() {}
 

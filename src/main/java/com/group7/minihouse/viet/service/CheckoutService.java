@@ -221,6 +221,7 @@ public class CheckoutService {
                 if (item.cost() == null || item.cost().signum() < 0) {
                     throw new BusinessException("Chi phí bồi thường của \"" + name + "\" không hợp lệ");
                 }
+                VietSupport.validateMoneyPrecision(item.cost(), "Chi phí bồi thường");
                 damageTotal = damageTotal.add(item.cost());
                 if (description.length() > 0) {
                     description.append("\n");
@@ -228,6 +229,7 @@ public class CheckoutService {
                 description.append(name).append(": ").append(item.cost().toPlainString());
             }
         }
+        VietSupport.validateMoneyPrecision(damageTotal, "Tổng chi phí bồi thường");
         CheckoutInspection ins = inspectionRepository.findByCheckout_CheckoutId(id).orElseGet(CheckoutInspection::new);
         ins.setCheckout(c);
         ins.setFinalElectricMeter(req.finalElectricMeter());
@@ -461,7 +463,8 @@ public class CheckoutService {
     /** F5: bien ban nhan phong cua hop dong (null neu chua lap) de doi chieu hien trang luc tra phong. */
     @Transactional(readOnly = true)
     public CheckinRecord checkinRecord(Integer contractId) {
-        return em.createQuery("select k from CheckinInspection k where k.contract.contractId = :c order by k.inspectionId desc",
+        return em.createQuery("select k from CheckinInspection k where k.contract.contractId = :c "
+                        + "and k.room = k.contract.room order by k.inspectionId desc",
                         com.group7.minihouse.chi.entity.CheckinInspection.class)
                 .setParameter("c", contractId).setMaxResults(1).getResultList().stream().findFirst()
                 .map(k -> new CheckinRecord(k.getInspectionId(), k.getCheckinDate(), k.getInitialElectricMeter(),

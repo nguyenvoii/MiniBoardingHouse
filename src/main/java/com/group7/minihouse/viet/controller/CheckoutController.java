@@ -153,11 +153,12 @@ public class CheckoutController {
         return ApiResponse.ok(service.payRefund(refundId));
     }
 
-    /** UC107: thanh ly hop dong, tra phong ve CLEANING (can phieu hoan coc da REFUNDED). */
+    /** UC107: Thanh lý hợp đồng và chuyển phòng sang VACANT sau khi hoàn cọc. */
     @PostMapping("/checkout-requests/{id}/finalize")
     public ApiResponse<CheckoutResponse> finalizeCheckout(@PathVariable Integer id,
                                                           @AuthenticationPrincipal AuthUser actor) {
-        return ApiResponse.ok(service.finalizeCheckout(id, actor == null ? null : actor.userId()));
+        return ApiResponse.ok("Đã thanh lý hợp đồng, phòng đã trống",
+                service.finalizeCheckout(id, actor == null ? null : actor.userId()));
     }
 
     /** UC107: du lieu bien ban ban giao phong de in. */

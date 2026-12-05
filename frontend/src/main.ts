@@ -11,7 +11,7 @@ import type { Period } from './data/types';
 import { enterView, initMotionPref } from './lib/motion';
 import { monthRouteBar } from './ui/monthRoute';
 import { buildStaffShell, buildTenantShell, StaffShell, TenantShell } from './ui/shell';
-import { closeAppDialogs, errorState, skeletonRows } from './ui/kit';
+import { closeAppDialogs, errorState, skeletonRows, toast } from './ui/kit';
 import { renderLogin, forcePasswordChange } from './pages/login';
 
 import { dashboardPage } from './pages/dashboard';
@@ -208,7 +208,8 @@ async function render(): Promise<void> {
   if (kind === 'staff' && path.startsWith('/billing/')) {
     // đang mở một kỳ: đổi tháng thì chuyển tới kỳ của tháng đó, chưa có kỳ thì về danh sách
     offMonth = onMonth(async () => {
-      const ps = await api.get<Period[]>(`/api/billing/periods?propertyId=${PROPERTY_ID}`).catch(() => [] as Period[]);
+      const ps = await api.get<Period[]>(`/api/billing/periods?propertyId=${PROPERTY_ID}`).catch(() => null);
+      if (!ps) { toast('Không tải được kỳ tính tiền. Chọn tháng để thử lại.', 'err'); return; }
       const p = ps.find((x) => x.monthYear === getMonth());
       navigate(p ? `/billing/${p.billingPeriodId}` : '/billing');
     });

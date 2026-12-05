@@ -35,6 +35,28 @@ public class RentalContract {
     @Column(name = "start_date", nullable = false)
     private LocalDate startDate;
 
+    @Column(name = "temp_residence_registered_on")
+    private LocalDate tempResidenceRegisteredOn;
+
+    @Column(name = "temp_residence_move_in_on")
+    private LocalDate tempResidenceMoveInOn;
+
+    public LocalDate getTempResidenceRegisteredOn() { return tempResidenceRegisteredOn; }
+    public void setTempResidenceRegisteredOn(LocalDate value) { this.tempResidenceRegisteredOn = value; }
+    public LocalDate getTempResidenceMoveInOn() { return tempResidenceMoveInOn; }
+    public void setTempResidenceMoveInOn(LocalDate value) { this.tempResidenceMoveInOn = value; }
+
+    @Column(name = "temp_residence_exempt")
+    private Boolean tempResidenceExempt;
+
+    @Column(name = "temp_residence_note", length = 255)
+    private String tempResidenceNote;
+
+    public Boolean getTempResidenceExempt() { return tempResidenceExempt; }
+    public void setTempResidenceExempt(Boolean value) { this.tempResidenceExempt = value; }
+    public String getTempResidenceNote() { return tempResidenceNote; }
+    public void setTempResidenceNote(String value) { this.tempResidenceNote = value; }
+
     @Column(name = "end_date", nullable = false)
     private LocalDate endDate;
 

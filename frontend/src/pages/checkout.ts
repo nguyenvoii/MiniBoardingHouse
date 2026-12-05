@@ -1,3 +1,5 @@
+import { closingMeters } from '../ui/closingMeters';
+import { debtDetailsButton } from './debts';
 import { showPhotos } from '../ui/photo';
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
@@ -69,11 +71,11 @@ export async function checkoutPage(view: HTMLElement, _p: Record<string, string>
 }
 
 async function createCheckout(done: (id: number) => void, preContract: number | null = null): Promise<void> {
-  const contracts = await liveContracts().catch(() => []);
+  const contracts = await liveContracts().catch(() => null);
   const d = openDialog('Tạo yêu cầu trả phòng', { width: 520 });
   const err = h('div');
-  if (!contracts.length) {
-    d.body.append(h('p', { class: 'muted' }, 'Chưa có hợp đồng nào còn hiệu lực, hoặc đã hết hạn mà khách còn ở, để trả phòng.'));
+  if (!contracts?.length) {
+    d.body.append(h('p', { class: 'muted' }, contracts ? 'Chưa có hợp đồng còn người ở để trả phòng.' : 'Không tải được danh sách hợp đồng, thử lại.'));
     d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'));
     return;
   }
@@ -96,17 +98,16 @@ async function createCheckout(done: (id: number) => void, preContract: number | 
 async function openCheckout(id: number, reload: () => void): Promise<void> {
   const d = openDialog('Trả phòng', { drawer: true });
   const paint = async () => {
-    let c: Checkout;
+    let report: Handover;
+    d.foot.replaceChildren(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'));
+    d.body.replaceChildren(h('p', { class: 'muted' }, 'Đang tải hồ sơ trả phòng…'));
     try {
-      c = await api.get<Checkout>(`/api/checkout-requests/${id}`);
-    } catch (e) { d.body.replaceChildren(formError(errText(e))); return; }
-    const [ins, st, v, report] = await Promise.all([
-      api.get<Inspection>(`/api/checkout-requests/${id}/inspection`).catch(() => null),
-      api.get<Settlement>(`/api/checkout-requests/${id}/settlement`).catch(() => null),
-      api.get<Voucher>(`/api/checkout-requests/${id}/refund-voucher`).catch(() => null),
-      api.get<Handover>(`/api/checkout-requests/${id}/handover-report`).catch(() => null),
-    ]);
-    const checkin = report?.checkin ?? null;
+      report = await api.get<Handover>(`/api/checkout-requests/${id}/handover-report`);
+    } catch {
+      d.body.replaceChildren(formError('Không tải được hồ sơ trả phòng.'), h('button', { class: 'btn secondary sm', onclick: paint }, 'Thử lại'));
+      return;
+    }
+    const { checkout: c, inspection: ins, settlement: st, refundVoucher: v, checkin } = report;
     const open = c.status === 'PENDING' || c.status === 'INSPECTING';
     const step = stepOf(c, ins, v);
     const after = async (fn: () => Promise<unknown>, msg: string) => {
@@ -129,7 +130,7 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
         ['Ghi chú', checkin.notes ? h('span', { style: 'white-space:pre-line' }, checkin.notes) : '–'],
         ['Người lập', checkin.inspectedByName ?? '–'], ['Khách đã xác nhận', checkin.tenantConfirmed ? 'Có' : 'Chưa'],
       ])));
-    } else if (report) {
+    } else {
       body.push(h('p', { class: 'muted' }, 'Hợp đồng này chưa có biên bản nhận phòng, nên không có số đầu và nội thất để đối chiếu.'));
     }
     if (ins) {
@@ -159,8 +160,11 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
           ['Khách còn phải trả thêm', st.tenantMustPay > 0 ? h('b', { style: 'color:var(--danger)' }, `${money(st.tenantMustPay)} ₫`) : '0 ₫'],
         ]),
         st.tenantMustPay > 0 ? h('div', { class: 'route-next', style: 'background:var(--warn-bg);border-color:#e8c46a' }, icon('alert', 20), h('p', null, h('b', null, `Khoản vượt cọc: ${money(st.tenantMustPay)} ₫. `), 'Tiền cọc không đủ trừ hết công nợ và bồi thường nên không có tiền hoàn lại. Khoản vượt này khách phải trả thêm; hệ thống chỉ ghi nhận số tiền, hãy thu riêng và ghi nhận thanh toán ở hóa đơn.')) : null,
-        st.unpaidInvoices.length ? h('div', null, h('h3', { style: 'margin:10px 0 6px' }, 'Hóa đơn còn nợ'),
-          ...st.unpaidInvoices.map((i) => h('div', { class: 'muted' }, `${i.invoiceCode} · hạn ${date(i.dueDate)} · còn ${money(i.remainingAmount)} ₫`))) : null,
+        debtDetailsButton('Bảng kê quyết toán công nợ', st.unpaidInvoices, dl([
+          ['Công nợ khi quyết toán', `${money(st.debtTotal)} ₫`],
+          [v?.status === 'REFUNDED' ? 'Đã cấn trừ bằng cọc' : 'Cấn trừ bằng cọc', `${money(st.deductedDebt)} ₫`],
+          ['Còn phải trả sau cấn trừ', `${money(st.debtTotal - st.deductedDebt)} ₫`],
+        ])),
       ].filter(Boolean) as Node[]));
     }
     if (v) {
@@ -207,8 +211,8 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     }
     if (v && v.status === 'REFUNDED' && c.status === 'INSPECTING') {
       foot.push(act('Thanh lý hợp đồng', () => void (async () => {
-        if (await confirmDialog('Thanh lý hợp đồng', `Chấm dứt hợp đồng ${c.contractCode} và chuyển phòng ${c.roomCode} sang «Chờ dọn dẹp» (xác nhận dọn xong thì cho thuê lại)?`, 'Thanh lý', true)) {
-          await after(() => api.post(`/api/checkout-requests/${id}/finalize`), 'Đã thanh lý hợp đồng, phòng chờ dọn dẹp');
+        if (await confirmDialog('Thanh lý hợp đồng', `Chấm dứt hợp đồng ${c.contractCode} và chuyển phòng ${c.roomCode} sang «Trống» để cho thuê lại?`, 'Thanh lý', true)) {
+          await after(() => api.post(`/api/checkout-requests/${id}/finalize`), 'Đã thanh lý hợp đồng, phòng đã trống');
         }
       })()));
     }
@@ -236,6 +240,7 @@ function inspectDialog(c: Checkout, ins: Inspection | null, done: () => void): v
   const err = h('div');
   const elec = input({ type: 'number', min: '0', value: ins ? String(ins.finalElectricMeter) : '', class: 'input num-in', placeholder: 'Số điện cuối' });
   const water = input({ type: 'number', min: '0', value: ins ? String(ins.finalWaterMeter) : '', class: 'input num-in', placeholder: 'Số nước cuối' });
+  const meters = closingMeters(c.roomId, elec, water, !ins);
   const photo = input({ type: 'file', accept: 'image/*', 'aria-label': 'Ảnh hiện trạng phòng' });
   const rows: Array<{ name: HTMLInputElement; cost: HTMLInputElement; el: HTMLElement }> = [];
   const list = h('div', { class: 'stack', style: 'gap:8px' });
@@ -243,7 +248,7 @@ function inspectDialog(c: Checkout, ins: Inspection | null, done: () => void): v
   const sum = () => { total.textContent = `${money(rows.filter((r) => r.name.value.trim()).reduce((s, r) => s + (Number(r.cost.value) || 0), 0))} ₫`; };
   const addRow = (name = '', cost = '') => {
     const n = input({ placeholder: 'Thiết bị hư hỏng', value: name, maxlength: '100' });
-    const k = input({ type: 'number', min: '0', step: '10000', value: cost, class: 'input num-in', placeholder: 'Tiền bồi thường' });
+    const k = input({ type: 'number', min: '0', step: '0.01', value: cost, class: 'input num-in', placeholder: 'Tiền bồi thường' });
     const row = { name: n, cost: k, el: h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) minmax(88px,130px) auto;gap:8px;align-items:center' }, n, k,
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Xóa dòng', onclick: () => { rows.splice(rows.indexOf(row), 1); row.el.remove(); sum(); } }, icon('x', 16))) };
     k.addEventListener('input', sum);
@@ -257,8 +262,8 @@ function inspectDialog(c: Checkout, ins: Inspection | null, done: () => void): v
     const i = line.lastIndexOf(': ');
     if (i > 0) addRow(line.slice(0, i), line.slice(i + 2));
   }
-  d.body.append(err,
-    h('div', { class: 'form-grid' }, field('Chỉ số điện cuối', elec), field('Chỉ số nước cuối', water)),
+  d.body.append(err, meters.status,
+    h('div', { class: 'form-grid' }, meters.electric, meters.water),
     h('div', null, h('h3', { style: 'margin:6px 0' }, 'Thiết bị hư hỏng'), list,
       h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-top:8px' },
         h('button', { type: 'button', class: 'btn secondary', onclick: () => addRow() }, icon('plus', 16), 'Thêm thiết bị hư hỏng'),
@@ -271,6 +276,7 @@ function inspectDialog(c: Checkout, ins: Inspection | null, done: () => void): v
     clearFieldErr(elec);
     clearFieldErr(water);
     if (elec.value === '' || water.value === '') { err.replaceChildren(formError('Nhập chỉ số điện và nước cuối.')); return; }
+    if (![elec, water, ...rows.map((r) => r.cost)].every((i) => i.checkValidity())) { err.replaceChildren(formError('Kiểm tra chỉ số điện nước và tiền bồi thường.')); return; }
     if (rows.some((r) => !r.name.value.trim() && Number(r.cost.value) > 0)) { err.replaceChildren(formError('Có dòng bồi thường đã nhập số tiền nhưng chưa ghi tên thiết bị. Ghi tên hoặc xóa dòng đó.')); return; }
     const damages = rows.filter((r) => r.name.value.trim()).map((r) => ({ name: r.name.value.trim(), cost: Number(r.cost.value) || 0 }));
     try {
@@ -322,7 +328,8 @@ h2{font-size:15px;margin:20px 0 6px;border-bottom:1px solid #999;padding-bottom:
 <h1>BIÊN BẢN BÀN GIAO PHÒNG</h1><p class="sub">Phòng ${esc(c.roomCode)} · Hợp đồng ${esc(c.contractCode)}</p>
 <h2>Thông tin chung</h2><table>${row('Khách hàng', c.tenantName)}${row('Ngày trả dự kiến', date(c.expectedCheckoutDate))}${row('Ngày trả thực tế', c.actualCheckoutDate ? date(c.actualCheckoutDate) : 'Chưa thanh lý')}</table>
 <h2>Hiện trạng phòng</h2><table>${i ? row('Chỉ số điện cuối', String(i.finalElectricMeter)) + row('Chỉ số nước cuối', String(i.finalWaterMeter)) + row('Thiết bị hư hỏng', i.damagedEquipmentsDescription ?? 'Không có') + row('Tiền bồi thường', `${money(i.damageCompensationAmount)} đ`) : row('Hiện trạng', 'Chưa ghi nhận')}</table>
-<h2>Quyết toán tiền cọc</h2><table>${row('Tiền cọc', `${money(s.originalDeposit)} đ`)}${row('Công nợ trừ vào cọc', `${money(s.deductedDebt)} đ`)}${row('Bồi thường trừ vào cọc', `${money(s.deductedDamage)} đ`)}${row('Hoàn lại cho khách', `${money(s.refundable)} đ`)}${row('Khách còn phải trả thêm', `${money(s.tenantMustPay)} đ`)}${v ? row('Phiếu hoàn cọc', v.status === 'REFUNDED' ? `Đã hoàn ngày ${date(v.refundDate)}` : 'Chưa hoàn tiền') : ''}</table>
+<h2>Quyết toán tiền cọc</h2><table>${row('Tiền cọc', `${money(s.originalDeposit)} đ`)+row('Tổng công nợ', `${money(s.debtTotal)} đ`)}${row('Công nợ trừ vào cọc', `${money(s.deductedDebt)} đ`)}${row('Bồi thường trừ vào cọc', `${money(s.deductedDamage)} đ`)}${row('Hoàn lại cho khách', `${money(s.refundable)} đ`)}${row('Khách còn phải trả thêm', `${money(s.tenantMustPay)} đ`)}${v ? row('Phiếu hoàn cọc', v.status === 'REFUNDED' ? `Đã hoàn ngày ${date(v.refundDate)}` : 'Chưa hoàn tiền') : ''}</table>
+<h2>Bảng kê công nợ</h2><table>${s.unpaidInvoices.map((invoice) => row(invoice.invoiceCode + ' · hạn ' + date(invoice.dueDate), `${money(invoice.remainingAmount)} đ`)).join('')}${v?.status === 'REFUNDED' ? row('Đã cấn trừ bằng cọc', `${money(s.deductedDebt)} đ`) : ''}${row('Còn phải trả sau cấn trừ', `${money(s.debtTotal - s.deductedDebt)} đ`)}</table>
 <div class="sign"><div>Người thuê<br><br><br><br>${esc(c.tenantName)}</div><div>Chủ trọ / Quản lý<br><br><br><br></div></div>
 <script>window.onload=function(){window.print()}<\/script></body></html>`;
     const w = window.open('', '_blank');

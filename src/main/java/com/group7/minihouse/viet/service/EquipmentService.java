@@ -72,6 +72,7 @@ public class EquipmentService {
         if (fee.signum() < 0) {
             throw new BusinessException("Phí dự kiến không được âm");
         }
+        VietSupport.validateMoneyPrecision(fee, "Phí dự kiến");
         IncidentCategory category = null;
         if (req.categoryId() != null) {
             category = categoryRepository.findById(req.categoryId())
@@ -133,6 +134,7 @@ public class EquipmentService {
         if (amount.signum() < 0) {
             throw new BusinessException("Phụ phí không được âm");
         }
+        VietSupport.validateMoneyPrecision(amount, "Phụ phí");
         int cycle = req != null && req.billingCycleMonths() != null ? req.billingCycleMonths() : 1;
         if (cycle < 1) {
             throw new BusinessException("Chu kỳ tính phí tối thiểu 1 tháng");

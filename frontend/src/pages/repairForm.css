@@ -1,0 +1,36 @@
+.repair-form { display: grid; gap: 16px; }
+.repair-form h3 { margin: 0 0 8px; }
+.repair-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 8px;
+}
+.repair-form input[type="search"] + .repair-cards { margin-top: 8px; }
+.repair-form .repair-card {
+  width: 100%;
+  min-height: 80px;
+  height: 100%;
+  align-items: flex-start;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+}
+.repair-card > svg { flex: none; }
+.repair-card > span { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.repair-form .repair-card[aria-pressed="true"] {
+  background: var(--primary-faint);
+  color: var(--primary-hover);
+  border-color: currentColor;
+}
+.repair-form .repair-card[aria-pressed="true"] small { color: inherit; }
+.repair-cards > div:has(.field:not([hidden])) .repair-card { height: auto; }
+.repair-form [hidden] { display: none; }
+.repair-form details { margin-top: 8px; }
+.repair-form summary { cursor: pointer; padding: 8px 0; }
+.repair-total, .repair-room {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.repair-estimate ul { margin: 4px 0 0; padding-inline-start: 18px; }

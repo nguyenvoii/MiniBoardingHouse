@@ -3,6 +3,7 @@ package com.group7.minihouse.chi.controller;
 import org.springframework.security.access.prepost.PreAuthorize;
 import com.group7.minihouse.chi.dto.CheckinInspectionDTO;
 import com.group7.minihouse.chi.service.CheckinInspectionService;
+import com.group7.minihouse.chi.service.RoomMeterReferenceService.RoomMeters;
 import com.group7.minihouse.shared.dto.ApiResponse;
 import org.springframework.web.bind.annotation.*;
 
@@ -27,6 +28,11 @@ public class CheckinInspectionController {
     @GetMapping("/{id}")
     public ApiResponse<CheckinInspectionDTO> getById(@PathVariable Integer id) {
         return ApiResponse.ok(service.getById(id));
+    }
+
+    @GetMapping("/room-meters")
+    public ApiResponse<RoomMeters> roomMeters(@RequestParam Integer roomId) {
+        return ApiResponse.ok(service.roomMeters(roomId));
     }
 
     @PostMapping

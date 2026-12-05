@@ -28,7 +28,7 @@ class MeterPeriodOverlapTest {
 
     UtilityReadingPeriodRepository periodRepo = mock(UtilityReadingPeriodRepository.class);
     MeterReadingService service = new MeterReadingService(periodRepo, mock(MeterReadingRepository.class),
-            mock(MeterPhotoRepository.class), mock(MeterAdjustmentLogRepository.class), mock(MeterAnomalyAlertRepository.class));
+            mock(MeterPhotoRepository.class), mock(MeterAdjustmentLogRepository.class), mock(MeterAnomalyAlertRepository.class), mock(com.group7.minihouse.chi.service.RoomMeterReferenceService.class));
 
     MeterPeriodOverlapTest() {
         ReflectionTestUtils.setField(service, "em", mock(EntityManager.class));

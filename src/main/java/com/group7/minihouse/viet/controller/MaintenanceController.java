@@ -9,7 +9,11 @@ import com.group7.minihouse.viet.dto.MaintenanceDtos.InvoiceAdjustmentResponse;
 import com.group7.minihouse.viet.dto.MaintenanceDtos.MaintenanceResponse;
 import com.group7.minihouse.viet.dto.MaintenanceDtos.ResolveRequest;
 import com.group7.minihouse.viet.service.MaintenanceService;
+import java.io.IOException;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,9 +36,15 @@ public class MaintenanceController {
     }
 
     /** Nhan vien ghi nhan ho: bat buoc roomId, category (ma nhom su co), description. */
-    @PostMapping
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ApiResponse<MaintenanceResponse> create(@RequestBody CreateMaintenanceRequest req) {
         return ApiResponse.ok(service.create(req, null));
+    }
+
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<MaintenanceResponse> createWithPhoto(@RequestPart("request") CreateMaintenanceRequest req,
+                                                             @RequestPart("file") MultipartFile file) throws IOException {
+        return ApiResponse.ok(service.create(req, null, file.getBytes()));
     }
 
     @GetMapping

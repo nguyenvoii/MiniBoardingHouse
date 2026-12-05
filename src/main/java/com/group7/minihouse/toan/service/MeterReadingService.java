@@ -6,6 +6,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import com.group7.minihouse.chi.service.RoomMeterReferenceService;
+import com.group7.minihouse.chi.service.RoomMeterReferenceService.Kind;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,18 +47,20 @@ public class MeterReadingService {
     private final MeterPhotoRepository photoRepo;
     private final MeterAdjustmentLogRepository adjustmentRepo;
     private final MeterAnomalyAlertRepository alertRepo;
+    private final RoomMeterReferenceService meterReferences;
 
     @PersistenceContext
     private EntityManager em;
 
     public MeterReadingService(UtilityReadingPeriodRepository periodRepo, MeterReadingRepository readingRepo,
                                MeterPhotoRepository photoRepo, MeterAdjustmentLogRepository adjustmentRepo,
-                               MeterAnomalyAlertRepository alertRepo) {
+                               MeterAnomalyAlertRepository alertRepo, RoomMeterReferenceService meterReferences) {
         this.periodRepo = periodRepo;
         this.readingRepo = readingRepo;
         this.photoRepo = photoRepo;
         this.adjustmentRepo = adjustmentRepo;
         this.alertRepo = alertRepo;
+        this.meterReferences = meterReferences;
     }
 
     // ------------------------------------------------------------------ UC 53: ky ghi so
@@ -111,9 +116,18 @@ public class MeterReadingService {
 
     @Transactional
     public ReadingResponse recordReading(ReadingRequest req) {
+        return recordReading(req, LocalDate.now());
+    }
+
+    private ReadingResponse recordReading(ReadingRequest req, LocalDate day) {
         if (req.periodId() == null || req.roomId() == null || req.newElectric() == null
                 || req.newWater() == null || req.recordedByUserId() == null) {
             throw bad("Cần periodId, roomId, newElectric, newWater, recordedByUserId");
+        }
+        if (req.newElectric() < 0 || req.newWater() < 0
+                || (req.oldElectric() != null && req.oldElectric() < 0)
+                || (req.oldWater() != null && req.oldWater() < 0)) {
+            throw bad("Chỉ số điện và nước không được âm");
         }
         UtilityReadingPeriod period = findPeriod(req.periodId());
         if (Boolean.TRUE.equals(period.getIsClosed())) {
@@ -132,7 +146,7 @@ public class MeterReadingService {
             throw new BusinessException(HttpStatus.CONFLICT, "Phòng này đã có chỉ số trong kỳ");
         }
 
-        int[] base = resolveOldValues(room, period, req.oldElectric(), req.oldWater());
+        int[] base = resolveOldValues(room, period, day, req.oldElectric(), req.oldWater());
         if (req.newElectric() < base[0]) {
             throw bad("Chỉ số điện mới (" + req.newElectric() + ") nhỏ hơn chỉ số cũ (" + base[0] + ")");
         }
@@ -283,6 +297,9 @@ public class MeterReadingService {
         }
         if (req.newValue() == null || req.adjustedByUserId() == null) {
             throw bad("Cần newValue và adjustedByUserId");
+        }
+        if (req.newValue() < 0) {
+            throw bad("Chỉ số điện và nước không được âm");
         }
         String field = req.adjustedField() == null ? "" : req.adjustedField().toUpperCase();
         int oldVal;
@@ -469,7 +486,10 @@ public class MeterReadingService {
             throw notFound("Phòng " + roomId);
         }
         UtilityReadingPeriod period = openPeriodAt(room, date);
-        int[] base = period == null ? baseBefore(room, date) : resolveOldValues(room, period, null, null);
+        if (electric < 0 || water < 0) {
+            throw bad("Chỉ số điện và nước không được âm");
+        }
+        int[] base = period == null ? baseBefore(room, date, date) : resolveOldValues(room, period, date, null, null);
         if (electric < base[0]) {
             throw bad("Chỉ số điện cuối (" + electric + ") nhỏ hơn chỉ số kỳ trước (" + base[0] + "), kiểm tra lại số vừa nhập");
         }
@@ -486,20 +506,30 @@ public class MeterReadingService {
     @Transactional
     public boolean recordFinalReading(Integer roomId, LocalDate date, int electric, int water, Integer userId) {
         Room room = em.find(Room.class, roomId);
-        if (room == null || userId == null) {
+        if (room == null || userId == null || electric < 0 || water < 0) {
             return false;
         }
         UtilityReadingPeriod period = openPeriodAt(room, date);
         if (period == null) {
             return false;
         }
-        int[] base = resolveOldValues(room, period, null, null);
+        int[] base = resolveOldValues(room, period, date, null, null);
         if (electric < base[0] || water < base[1]) {
             return false;
         }
         var existing = readingRepo.findByPeriodPeriodIdAndRoomRoomId(period.getPeriodId(), roomId);
         if (existing.isPresent()) {
             MeterReading r = existing.get();
+            if (electric < r.getOldElectric() || water < r.getOldWater()) {
+                return false;
+            }
+            // Một dòng đã ghi không thể chứa chỉ số từ hai công tơ khác nhau.
+            if (r.getReadingDate() != null) {
+                var replacements = meterReferences.replacements(roomId, r.getReadingDate().toLocalDate(), date);
+                if (!replacements.isEmpty()) {
+                    return false;
+                }
+            }
             String reason = "Cập nhật theo chỉ số cuối của biên bản trả phòng";
             if (r.getNewElectric() != electric) {
                 adjustReading(r.getReadingId(), new AdjustRequest("NEW_ELECTRIC", electric, reason, userId));
@@ -513,7 +543,7 @@ public class MeterReadingService {
             return true;
         }
         ReadingResponse saved = recordReading(new ReadingRequest(period.getPeriodId(), roomId, null, electric, null,
-                water, userId, null, null));
+                water, userId, null, null), date);
         confirmReading(saved.readingId()); // so do nhan vien nhap khi kiem tra phong = da xac nhan
         return true;
     }
@@ -530,38 +560,52 @@ public class MeterReadingService {
         return l.isEmpty() ? null : l.get(0);
     }
 
-    /** [dien, nuoc] cua ky ket thuc truoc ngay before, hoac chi so ban dau cua phong. */
-    private int[] baseBefore(Room room, LocalDate before) {
-        var prev = readingRepo.findFirstByRoomRoomIdAndPeriodEndDateLessThanOrderByPeriodEndDateDescReadingIdDesc(
-                room.getRoomId(), before);
-        return new int[] {prev.map(MeterReading::getNewElectric).orElse(room.getInitialElectricMeter()),
-                prev.map(MeterReading::getNewWater).orElse(room.getInitialWaterMeter())};
+    private int[] baseBefore(Room room, LocalDate before, LocalDate day) {
+        return resolveBaseline(room, previousReading(room, before), day, null, null, false);
     }
 
     // ------------------------------------------------------------------ helpers
 
-    /** [oldElectric, oldWater]: tu request, neu khong co thi lay ky truoc, neu khong co thi chi so ban dau cua phong. */
-    private int[] resolveOldValues(Room room, UtilityReadingPeriod period, Integer reqElectric, Integer reqWater) {
+    private int[] resolveOldValues(Room room, UtilityReadingPeriod period, LocalDate day,
+                                   Integer reqElectric, Integer reqWater) {
         var closing = readingRepo.findFirstByPeriodPeriodIdAndRoomRoomIdAndClosingContractIsNotNullOrderByReadingIdDesc(
                 period.getPeriodId(), room.getRoomId());
-        if (closing.isPresent()) {
-            MeterReading last = closing.get();
-            if ((reqElectric != null && !reqElectric.equals(last.getNewElectric()))
-                    || (reqWater != null && !reqWater.equals(last.getNewWater()))) {
-                throw bad("Chỉ số cũ phải bằng chỉ số chốt chuyển phòng trong kỳ");
+        MeterReading last = closing.orElseGet(() -> previousReading(room, period.getStartDate()));
+        LocalDate through = day.isBefore(period.getEndDate()) ? day : period.getEndDate();
+        return resolveBaseline(room, last, through, reqElectric, reqWater, closing.isPresent());
+    }
+
+    private MeterReading previousReading(Room room, LocalDate before) {
+        return readingRepo.findFirstByRoomRoomIdAndPeriodEndDateLessThanOrderByPeriodEndDateDescReadingIdDesc(
+                room.getRoomId(), before).orElse(null);
+    }
+
+    private int[] resolveBaseline(Room room, MeterReading last, LocalDate through,
+                                  Integer reqElectric, Integer reqWater, boolean closing) {
+        // Ngày lắp trùng ngày ghi số vẫn ưu tiên mốc lắp công tơ.
+        LocalDate lastDate = last == null ? null
+                : last.getReadingDate() != null ? last.getReadingDate().toLocalDate() : last.getPeriod().getEndDate();
+        LocalDate from = orMin(lastDate);
+        var replacements = meterReferences.replacements(room.getRoomId(), from, through);
+        Integer electric = replacements.get(Kind.ELECTRIC);
+        Integer water = replacements.get(Kind.WATER);
+        return new int[] {
+                baseline(reqElectric, electric, last == null ? room.getInitialElectricMeter() : last.getNewElectric(), closing),
+                baseline(reqWater, water, last == null ? room.getInitialWaterMeter() : last.getNewWater(), closing)
+        };
+    }
+
+    private int baseline(Integer requested, Integer installed, Integer previous, boolean closing) {
+        if (installed != null) {
+            if (requested != null && !requested.equals(installed)) {
+                throw bad("Chỉ số cũ phải bằng chỉ số lúc lắp công tơ");
             }
-            return new int[] {last.getNewElectric(), last.getNewWater()};
+            return installed;
         }
-        int[] base = baseBefore(room, period.getStartDate());
-        int oldE = base[0];
-        int oldW = base[1];
-        if (reqElectric != null) {
-            oldE = reqElectric;
+        if (closing && requested != null && !requested.equals(previous)) {
+            throw bad("Chỉ số cũ phải bằng chỉ số chốt chuyển phòng trong kỳ");
         }
-        if (reqWater != null) {
-            oldW = reqWater;
-        }
-        return new int[] {oldE, oldW};
+        return requested != null ? requested : Objects.requireNonNullElse(previous, 0);
     }
 
     private void addPhotoIfPresent(MeterReading r, String type, String url) {

@@ -12,12 +12,15 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.group7.minihouse.chi.service.RoomMeterReferenceService;
+import com.group7.minihouse.chi.service.RoomMeterReferenceService.Kind;
 import com.group7.minihouse.shared.entity.MeterReading;
 import com.group7.minihouse.shared.entity.Property;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.entity.UtilityReadingPeriod;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.toan.dto.MeterDtos.ReadingRequest;
 import com.group7.minihouse.toan.repository.MeterAdjustmentLogRepository;
 import com.group7.minihouse.toan.repository.MeterAnomalyAlertRepository;
 import com.group7.minihouse.toan.repository.MeterPhotoRepository;
@@ -27,6 +30,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +44,7 @@ class MeterFinalReadingTest {
 
     UtilityReadingPeriodRepository periodRepo = mock(UtilityReadingPeriodRepository.class);
     MeterReadingRepository readingRepo = mock(MeterReadingRepository.class);
+    RoomMeterReferenceService meterReferences = mock(RoomMeterReferenceService.class);
     EntityManager em = mock(EntityManager.class);
     @SuppressWarnings("unchecked")
     TypedQuery<UtilityReadingPeriod> periodQuery = mock(TypedQuery.class);
@@ -51,7 +56,7 @@ class MeterFinalReadingTest {
     @BeforeEach
     void setUp() {
         service = new MeterReadingService(periodRepo, readingRepo, mock(MeterPhotoRepository.class),
-                mock(MeterAdjustmentLogRepository.class), mock(MeterAnomalyAlertRepository.class));
+                mock(MeterAdjustmentLogRepository.class), mock(MeterAnomalyAlertRepository.class), meterReferences);
         ReflectionTestUtils.setField(service, "em", em);
         Property p = new Property();
         p.setPropertyId(1);
@@ -73,6 +78,7 @@ class MeterFinalReadingTest {
         previous.setOldWater(20);
         previous.setNewElectric(100);
         previous.setNewWater(40);
+        previous.setReadingDate(period.getStartDate().minusDays(1).atTime(10, 0));
         when(em.find(Room.class, 7)).thenReturn(room);
         User who = new User();
         who.setUserId(5);
@@ -97,6 +103,43 @@ class MeterFinalReadingTest {
     @Test
     void finalWaterBelowPreviousPeriodIsRejected() {
         assertThrows(BusinessException.class, () -> service.validateFinalReading(7, TODAY, 150, 39));
+    }
+
+    @Test
+    void periodicReadingRejectsNegativeManualBaseline() {
+        when(periodRepo.findById(9)).thenReturn(Optional.of(period));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.recordReading(new ReadingRequest(9, 7, -100, 0, 40, 40, 5, null, null)));
+        assertTrue(ex.getMessage().contains("không được âm"));
+        verify(readingRepo, never()).save(any());
+    }
+
+    @Test
+    void periodicReadingUsesNewElectricMeterAndKeepsPreviousWaterReading() {
+        when(periodRepo.findById(9)).thenReturn(Optional.of(period));
+        when(meterReferences.replacements(7, previous.getReadingDate().toLocalDate(), period.getEndDate()))
+                .thenReturn(Map.of(Kind.ELECTRIC, 12));
+        when(readingRepo.save(any(MeterReading.class))).thenAnswer(i -> {
+            MeterReading r = i.getArgument(0);
+            r.setReadingId(77);
+            return r;
+        });
+
+        var result = service.recordReading(new ReadingRequest(9, 7, null, 19, null, 45, 5, null, null));
+        assertEquals(12, result.oldElectric());
+        assertEquals(7, result.usedElectric());
+        assertEquals(40, result.oldWater());
+        assertEquals(5, result.usedWater());
+        assertThrows(BusinessException.class,
+                () -> service.recordReading(new ReadingRequest(9, 7, 100, 110, null, 45, 5, null, null)));
+    }
+
+    @Test
+    void finalReadingChecksReplacementThroughHandoverDay() {
+        when(meterReferences.replacements(7, previous.getReadingDate().toLocalDate(), TODAY))
+                .thenReturn(Map.of(Kind.WATER, 2));
+        service.validateFinalReading(7, TODAY, 100, 3);
+        assertThrows(BusinessException.class, () -> service.validateFinalReading(7, TODAY, 100, 1));
     }
 
     @Test

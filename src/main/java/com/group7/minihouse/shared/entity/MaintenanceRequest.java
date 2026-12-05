@@ -41,7 +41,13 @@ public class MaintenanceRequest {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
+    @Column(name = "priced_items", columnDefinition = "NVARCHAR(MAX)")
+    private String pricedItems;
+
     public MaintenanceRequest() {}
+
+    public String getPricedItems() { return pricedItems; }
+    public void setPricedItems(String pricedItems) { this.pricedItems = pricedItems; }
 
     public Integer getRequestId() { return requestId; }
     public void setRequestId(Integer requestId) { this.requestId = requestId; }

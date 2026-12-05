@@ -176,6 +176,9 @@ CREATE TABLE [tenant_id_cards] (
 
 -- 14. Danh sách Người ở cùng trong phòng
 CREATE TABLE [room_residents] (
+    [temp_residence_move_in_on] DATE NULL,
+    [temp_residence_exempt] BIT NULL,
+    [temp_residence_note] NVARCHAR(255) NULL,
     [resident_id] INT IDENTITY(1,1) PRIMARY KEY,
     [room_id] INT NOT NULL FOREIGN KEY REFERENCES [rooms]([room_id]),
     [tenant_id] INT NULL FOREIGN KEY REFERENCES [tenants]([tenant_id]), -- Trống nếu là người ở cùng không làm hợp đồng
@@ -241,6 +244,10 @@ CREATE TABLE [contract_templates] (
 
 -- 18. Hợp đồng Thuê phòng chính
 CREATE TABLE [rental_contracts] (
+    [temp_residence_registered_on] DATE NULL,
+    [temp_residence_move_in_on] DATE NULL,
+    [temp_residence_exempt] BIT NULL,
+    [temp_residence_note] NVARCHAR(255) NULL,
     [contract_id] INT IDENTITY(1,1) PRIMARY KEY,
     [contract_code] VARCHAR(50) NOT NULL UNIQUE,
     [room_id] INT NOT NULL FOREIGN KEY REFERENCES [rooms]([room_id]),
@@ -608,6 +615,7 @@ CREATE TABLE [maintenance_requests] (
     [room_id] INT NOT NULL FOREIGN KEY REFERENCES [rooms]([room_id]),
     [tenant_id] INT NULL FOREIGN KEY REFERENCES [tenants]([tenant_id]),
     [category] NVARCHAR(50) NOT NULL, -- ELECTRIC_ISSUE, WATER_ISSUE, APPLIANCE_REPAIR...
+    [priced_items] NVARCHAR(MAX) NULL,
     [description] NVARCHAR(MAX) NOT NULL,
     [issue_photo_url] NVARCHAR(500) NULL,
     [priority] NVARCHAR(20) NOT NULL DEFAULT 'NORMAL' CHECK ([priority] IN ('LOW', 'NORMAL', 'URGENT')),
@@ -653,6 +661,46 @@ CREATE TABLE [incident_categories] (
     [description] NVARCHAR(255) NULL,
     [is_active] BIT NOT NULL DEFAULT 1
 );
+
+CREATE TABLE dbo.repair_prices (
+    price_id INT IDENTITY(1,1) PRIMARY KEY,
+    category_id INT NOT NULL REFERENCES dbo.incident_categories(category_id),
+    item_name NVARCHAR(120) NOT NULL,
+    unit_price DECIMAL(14,0) NOT NULL CHECK (unit_price >= 0),
+    unit NVARCHAR(20) NOT NULL CHECK (unit IN (N'lần', N'cái', N'm²')),
+    payer VARCHAR(10) NOT NULL CHECK (payer IN ('LANDLORD', 'TENANT')),
+    is_active BIT NOT NULL DEFAULT 1
+);
+
+INSERT INTO [incident_categories] ([category_code], [category_name], [category_type], [description], [is_active])
+SELECT v.code, v.name, v.type, v.descr, 1
+FROM (VALUES
+    ('ELECTRIC_ISSUE',  N'Điện: mất điện, chập, nhảy aptomat', 'INCIDENT',  N'Sự cố về điện trong phòng'),
+    ('WATER_ISSUE',     N'Nước: yếu, rò rỉ, tắc',              'INCIDENT',  N'Sự cố về nước trong phòng'),
+    ('AIR_CONDITIONER', N'Máy lạnh',                           'INCIDENT',  N'Máy lạnh không mát, chảy nước, kêu to'),
+    ('DOOR_LOCK',       N'Cửa, ổ khóa',                        'INCIDENT',  N'Hỏng cửa, kẹt khóa, mất chìa'),
+    ('INTERNET',        N'Mạng Internet',                      'INCIDENT',  N'Mất mạng, wifi yếu'),
+    ('METER_CHECK',     N'Nghi ngờ công tơ tính sai',          'INCIDENT',  N'Đề nghị kiểm tra đồng hồ điện, nước'),
+    ('OTHER_INCIDENT',  N'Sự cố khác',                         'INCIDENT',  N'Các sự cố không thuộc nhóm trên'),
+    ('EQ_AIR_CONDITIONER', N'Máy lạnh (thiết bị)',             'EQUIPMENT', N'Lắp thêm hoặc dùng thêm máy lạnh'),
+    ('EQ_FRIDGE',       N'Tủ lạnh',                            'EQUIPMENT', N'Lắp thêm hoặc dùng thêm tủ lạnh'),
+    ('EQ_WASHER',       N'Máy giặt',                           'EQUIPMENT', N'Lắp thêm hoặc dùng thêm máy giặt'),
+    ('EQ_WATER_HEATER', N'Bình nước nóng',                     'EQUIPMENT', N'Lắp thêm bình nước nóng'),
+    ('EQ_OTHER',        N'Thiết bị khác',                      'EQUIPMENT', N'Thiết bị khác cần tính phụ phí')
+) AS v(code, name, type, descr)
+WHERE NOT EXISTS (SELECT 1 FROM [incident_categories] c WHERE c.[category_code] = v.code);
+
+INSERT INTO dbo.repair_prices (category_id, item_name, unit_price, unit, payer)
+SELECT c.category_id, v.item_name, v.unit_price, v.unit, v.payer
+FROM (VALUES
+    ('ELECTRIC_ISSUE', N'Thay bóng đèn', 30000, N'cái', 'LANDLORD'),
+    ('WATER_ISSUE', N'Sửa vòi nước', 80000, N'lần', 'LANDLORD'),
+    ('WATER_ISSUE', N'Thông nghẹt cống', 150000, N'lần', 'TENANT'),
+    ('AIR_CONDITIONER', N'Vệ sinh máy lạnh', 150000, N'lần', 'LANDLORD'),
+    ('DOOR_LOCK', N'Sửa ổ khóa', 100000, N'lần', 'LANDLORD'),
+    ('OTHER_INCIDENT', N'Sơn lại tường', 45000, N'm²', 'LANDLORD')
+) v(category_code, item_name, unit_price, unit, payer)
+JOIN dbo.incident_categories c ON c.category_code = v.category_code AND c.category_type = 'INCIDENT';
 
 -- 51. Yêu cầu sử dụng thêm / lắp đặt thiết bị trong phòng (Usecase 108)
 CREATE TABLE [room_equipment_requests] (

@@ -238,6 +238,8 @@ public class ServiceRateService {
         if (r.electricUnitPrice().signum() < 0 || r.waterUnitPrice().signum() < 0) {
             throw bad("Đơn giá không được âm");
         }
+        validatePricePrecision(r.electricUnitPrice());
+        validatePricePrecision(r.waterUnitPrice());
         if (r.effectiveEndDate() != null && r.effectiveEndDate().isBefore(r.effectiveStartDate())) {
             throw bad("Ngày hết hiệu lực phải sau ngày áp dụng");
         }
@@ -254,11 +256,20 @@ public class ServiceRateService {
         if (r.unitPrice().signum() < 0) {
             throw bad("Đơn giá không được âm");
         }
+        validatePricePrecision(r.unitPrice());
     }
 
     private void validateCustomRate(CustomRateRequest r) {
         if (r.roomId() == null || r.rateName() == null || r.rateName().isBlank() || r.customPrice() == null) {
             throw bad("Cần roomId, rateName, customPrice");
+        }
+        validatePricePrecision(r.customPrice());
+    }
+
+    private void validatePricePrecision(BigDecimal price) {
+        if (price.abs().compareTo(new BigDecimal("10000000000000000")) >= 0
+                || price.stripTrailingZeros().scale() > 2) {
+            throw bad("Đơn giá chỉ được có tối đa 16 chữ số phần nguyên và 2 chữ số thập phân");
         }
     }
 

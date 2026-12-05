@@ -270,7 +270,7 @@ tB = [room_types.add(property_id=pB, type_name=n, description=d, default_rent_pr
       for n, d, r in (("Phòng thường", "18 m², 1 giường", 2500000), ("Phòng rộng", "26 m², ban công, bếp", 3200000))]
 
 ROOM = {}  # mã phòng -> dict
-VACANT, REPAIR, CLEAN, SUSP = {"H104", "H207", "H308", "B104", "B206"}, {"H206"}, {"H303"}, {"B203"}
+VACANT, REPAIR, SUSP = {"H104", "H207", "H303", "H308", "B104", "B206"}, {"H206"}, {"B203"}
 for p, nfl, per, prefix in ((pA, 3, 8, "H"), (pB, 2, 6, "B")):
     for f in range(1, nfl + 1):
         for n in range(1, per + 1):
@@ -285,7 +285,7 @@ for p, nfl, per, prefix in ((pA, 3, 8, "H"), (pB, 2, 6, "B")):
                 area, mx, rent = ((18, 2, 2500000), (26, 3, 3200000))[kind]
                 type_id = tB[kind]
             idx = len(ROOM)
-            status = ("VACANT" if code in VACANT else "REPAIRING" if code in REPAIR else "CLEANING" if code in CLEAN
+            status = ("VACANT" if code in VACANT else "REPAIRING" if code in REPAIR
                       else "SUSPENDED" if code in SUSP else "RENTED")
             rid = rooms.add(property_id=p, floor_id=floor_id[(p, f)], room_code=code, area_sqm=area + (n % 3), max_occupants=mx,
                             base_rent_price=rent, deposit_amount=rent, initial_electric_meter=1000 + (idx * 37) % 600,
@@ -1021,7 +1021,7 @@ header = f"""-- ================================================================
 --   Bình Minh tháng 11: đã phát hành hóa đơn (3 đã trả, 1 trả một phần, 5 chưa trả).
 --   H304: nợ kéo dài (tháng 9 + 10), có phạt trễ hạn và đủ 3 mức nhắc nợ.   H105: giao dịch bị hoàn tác rồi thu lại.
 --   H301: hóa đơn có giao dịch QR chờ xác nhận.   H102: cấn trừ tiền trả trước.   H206: hóa đơn tháng 9 đã hủy.
---   H303: vừa trả phòng xong (hoàn cọc đã chi, phòng chờ dọn).   H306: đang kiểm tra trả phòng.   H203: chờ xác nhận trả phòng.
+--   H303: vừa trả phòng xong (hoàn cọc đã chi, phòng trống).   H306: đang kiểm tra trả phòng.   H203: chờ xác nhận trả phòng.
 --   H101, B101: hợp đồng hết hạn khách vẫn ở.   H102, H201, H208, H305, B202: sắp hết hạn.   người ở cùng quá hạn khai tạm trú: H108, H201, H204, H306; sắp tới hạn: H304.
 --   H107, H302, B205: hợp đồng chưa ký.   H107: mới thu một nửa tiền cọc.   H308, H207: đang giữ chỗ.   H206 đang sửa chữa, B203 tạm ngưng.
 -- ============================================================================
@@ -1069,7 +1069,7 @@ SEP = "-- ======================================================================
 FULL_HEAD = (SEP + "-- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU\n"
              "-- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).\n"
              "--   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)\n"
-             "--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 18 (chạy lại an toàn; database mới thì không làm gì)\n"
+             "--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 20 (chạy lại an toàn)\n"
              "--   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)\n"
              "--   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống\n"
              "-- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.\n"

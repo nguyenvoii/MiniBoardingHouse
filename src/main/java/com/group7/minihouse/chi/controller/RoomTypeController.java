@@ -3,6 +3,7 @@ package com.group7.minihouse.chi.controller;
 import com.group7.minihouse.chi.dto.RoomTypeDTO;
 import com.group7.minihouse.chi.repository.PropertyRepository;
 import com.group7.minihouse.chi.repository.RoomTypeRepository;
+import com.group7.minihouse.chi.service.RoomPricing;
 import com.group7.minihouse.shared.dto.ApiResponse;
 import com.group7.minihouse.shared.entity.RoomType;
 import com.group7.minihouse.shared.exception.BusinessException;
@@ -66,11 +67,11 @@ public class RoomTypeController {
     private RoomTypeDTO save(RoomType type, RoomTypeDTO request) {
         String name = request.typeName() == null ? "" : request.typeName().trim();
         if (name.isEmpty() || name.length() > 100
-                || request.defaultRentPrice() == null || request.defaultRentPrice().signum() < 0
-                || request.defaultDepositAmount() == null || request.defaultDepositAmount().signum() < 0
                 || (request.description() != null && request.description().length() > 255)) {
-            throw new BusinessException("Kiểm tra tên loại phòng, mô tả, giá thuê và tiền cọc");
+            throw new BusinessException("Kiểm tra tên và mô tả loại phòng");
         }
+        RoomPricing.validateRent(request.defaultRentPrice());
+        RoomPricing.validateDeposit(request.defaultDepositAmount());
         type.setTypeName(name);
         type.setDescription(request.description());
         type.setDefaultRentPrice(request.defaultRentPrice());

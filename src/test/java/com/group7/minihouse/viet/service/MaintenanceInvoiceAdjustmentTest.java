@@ -24,7 +24,7 @@ class MaintenanceInvoiceAdjustmentTest {
     private final NotificationSender notifications = mock(NotificationSender.class);
     private final EntityManager em = mock(EntityManager.class);
     private final MaintenanceService service = new MaintenanceService(requests, logs,
-            mock(IncidentCategoryRepository.class), mock(TenantRoomResolver.class), notifications, mock(FileStorage.class));
+            mock(IncidentCategoryRepository.class), mock(TenantRoomResolver.class), notifications, mock(FileStorage.class), mock(RepairPriceService.class));
     private final MaintenanceRequest request = new MaintenanceRequest();
     private final Invoice invoice = new Invoice();
 

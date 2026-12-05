@@ -2,7 +2,8 @@ import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, can, errText, Page } from '../lib/api';
 import { date, dateTime, money } from '../lib/format';
-import { emptyState, field, formError, input, openDialog, pageHead, panel, plate, select, table, toast } from '../ui/kit';
+import { dl, emptyState, field, formError, input, openDialog, pageHead, panel, plate, select, table, toast } from '../ui/kit';
+import { invoiceAmount, invoiceBreakdown, invoiceMoney, invoicePeriod, type InvoiceBreakdown } from './invoices';
 
 interface Debt {
   debtId: number; tenantId: number; tenantName: string; roomId: number; roomCode: string; invoiceId: number | null;
@@ -10,6 +11,7 @@ interface Debt {
 }
 interface DebtDetail {
   debt: Debt; latestPenaltyAmount: number;
+  invoices: InvoiceBreakdown[];
   penalties: Array<{ penaltyId: number; overdueDays: number; dailyPenaltyRate: number; calculatedPenaltyAmount: number; createdAt: string }>;
   reminders: Array<{ reminderId: number; reminderLevel: string; messageContent: string; sentAt?: string; createdAt?: string }>;
   processingLogs: Array<{ procLogId: number; promisedPaymentDate: string | null; delayReason: string | null; staffNote: string | null; recordedByName: string | null; recordedAt: string }>;
@@ -28,7 +30,7 @@ export async function debtsPage(view: HTMLElement): Promise<void> {
   const status = select([['ACTIVE_ONLY', 'Còn nợ'], ['', 'Tất cả'], ['NORMAL', 'Đang theo dõi'], ['WARNING_OVERDUE', 'Quá hạn cảnh báo'], ['LONG_TERM_DEBT', 'Nợ kéo dài'], ['CLEARED', 'Đã thanh toán hết']], 'ACTIVE_ONLY', { 'aria-label': 'Lọc theo tình trạng công nợ' });
   // Bảng công nợ là bảng tổng hợp từ hóa đơn: cập nhật lại mỗi lần mở trang để khớp Tổng quan (tính lại an toàn, không ghi trùng).
   const canRefresh = can('LANDLORD', 'MANAGER');
-  if (canRefresh) await api.post('/api/debts/recalculate').catch(() => null);
+  if (canRefresh) await api.post('/api/debts/recalculate').catch(() => toast('Không cập nhật được công nợ. Bấm Tính lại công nợ để thử lại.', 'err'));
   const sum = await api.get<DebtSummary>('/api/debts/summary');
   const load = async () => {
     const q = state.status === 'ACTIVE_ONLY' ? '' : `status=${state.status}&`;
@@ -45,11 +47,15 @@ export async function debtsPage(view: HTMLElement): Promise<void> {
     holder.replaceChildren(table<Debt>([
       { key: 'r', label: 'Phòng', render: (d) => plate(d.roomCode), sort: (a, b) => a.roomCode.localeCompare(b.roomCode) },
       { key: 't', label: 'Người thuê', render: (d) => d.tenantName },
-      { key: 'o', label: 'Nợ kỳ trước (₫)', num: true, render: (d) => money(d.openingDebtBalance) },
-      { key: 'c', label: 'Kỳ này (₫)', num: true, render: (d) => money(d.currentPeriodDebt) },
-      { key: 'x', label: 'Tổng nợ (₫)', num: true, render: (d) => h('b', null, money(d.totalOutstandingDebt)), sort: (a, b) => a.totalOutstandingDebt - b.totalOutstandingDebt },
+      { key: 'o', label: 'Nợ kỳ trước (₫)', num: true, render: (d) => h('span', { title: 'Tổng dư nợ các hóa đơn trước kỳ này' }, invoiceAmount(d.openingDebtBalance)) },
+      { key: 'c', label: 'Kỳ này (₫)', num: true, render: (d) => h('span', { title: 'Dư nợ của hóa đơn mới nhất còn nợ' }, invoiceAmount(d.currentPeriodDebt)) },
+      { key: 'x', label: 'Tổng nợ (₫)', num: true, render: (d) => h('b', null, invoiceAmount(d.totalOutstandingDebt)), sort: (a, b) => a.totalOutstandingDebt - b.totalOutstandingDebt },
       { key: 'd', label: 'Quá hạn', num: true, render: (d) => (d.overdueDays ? `${d.overdueDays} ngày` : '–'), sort: (a, b) => a.overdueDays - b.overdueDays },
       { key: 's', label: 'Trạng thái', render: (d) => stBadge(d.debtStatus) },
+      { key: 'detail', label: 'Bảng kê', render: (d) => h('button', { class: 'btn ghost sm',
+        'aria-label': `Chi tiết công nợ phòng ${d.roomCode} · ${d.tenantName}`,
+        onclick: (e: Event) => { e.stopPropagation(); void openDebt(d.debtId, () => void load()); },
+      }, 'Chi tiết') },
     ], rows, { onRow: (d) => openDebt(d.debtId, () => void load()), empty: emptyState('Không có công nợ', 'Công nợ được tạo khi có hóa đơn chưa trả. Bấm «Tính lại công nợ» để cập nhật.') }));
   };
   status.addEventListener('change', () => { state.status = status.value; void load(); });
@@ -86,7 +92,21 @@ async function openDebt(id: number, reload: () => void): Promise<void> {
   const d = openDialog(`Công nợ ${r.debt.roomCode} · ${r.debt.tenantName}`, { drawer: true });
   mount(d.body,
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(r.debt.roomCode, 'lg'), stBadge(r.debt.debtStatus)),
-    h('dl', { class: 'dl' }, h('dt', null, 'Tổng nợ'), h('dd', null, `${money(r.debt.totalOutstandingDebt)} ₫`), h('dt', null, 'Quá hạn'), h('dd', null, `${r.debt.overdueDays} ngày`), h('dt', null, 'Phạt trễ hạn gần nhất'), h('dd', null, `${money(r.latestPenaltyAmount)} ₫`)),
+    dl([['Tổng nợ', invoiceMoney(r.debt.totalOutstandingDebt)], ['Quá hạn', `${r.debt.overdueDays} ngày`]]),
+    h('section', { class: 'stack' },
+      h('h3', null, 'Bảng kê công nợ'),
+      r.invoices.length ? r.invoices.map((i, index) =>
+        h('details', { class: 'panel', open: r.invoices.length <= 3 || index === 0 },
+          h('summary', { style: 'cursor:pointer;padding:12px 14px' },
+            h('b', null, i.invoiceCode), ' · ', h('span', { class: 'money' }, invoiceMoney(i.remainingAmount)),
+            h('span', { class: 'muted', style: 'display:block;margin-top:4px' }, invoicePeriod(i))),
+          invoiceBreakdown(i))) : h('p', { class: 'muted' }, 'Không còn hóa đơn phải trả.'),
+      dl([['Nợ kỳ trước', invoiceMoney(r.debt.openingDebtBalance)],
+        ['Kỳ này', invoiceMoney(r.debt.currentPeriodDebt)],
+        ['Tổng cộng', h('b', { class: 'money' }, invoiceMoney(r.debt.totalOutstandingDebt))]]),
+      r.invoices.length ? h('p', { class: 'muted' }, 'Kỳ này là hóa đơn mới nhất còn nợ. Nợ kỳ trước gồm các hóa đơn còn lại.') : null,
+      r.penalties.length ? h('p', { class: 'muted' },
+        `Phạt trễ hạn gần nhất theo nhật ký · ${invoiceMoney(r.latestPenaltyAmount)}. Tổng nợ chỉ tính tiền phạt đã ghi vào hóa đơn.`) : null),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Lịch sử xử lý'),
       r.processingLogs.length ? h('ol', { class: 'timeline' }, ...r.processingLogs.map((l) => h('li', null, h('span', { class: 'pip' }), h('div', null,
         h('b', null, l.delayReason ?? l.staffNote ?? 'Ghi chú'), h('span', null, `${l.promisedPaymentDate ? 'Hẹn trả ' + date(l.promisedPaymentDate) + ' · ' : ''}${l.recordedByName ?? ''} · ${dateTime(l.recordedAt)}`))))) : h('p', { class: 'muted' }, 'Chưa có ghi chú xử lý.')),
@@ -109,6 +129,7 @@ async function manualReminder(debt: Debt, body: HTMLElement): Promise<void> {
   ] : [];
   body.append(h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Nhắc trực tiếp'),
     h('p', { class: 'muted' }, 'Khách chưa dùng ứng dụng sẽ không nhận được thông báo trong app; hãy nhắc qua Zalo hoặc điện thoại.'),
+    !t ? formError('Không tải được số điện thoại, mở lại để thử lại.') : null,
     h('p', null, text), h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, copy, ...links)));
 }
 
@@ -128,3 +149,29 @@ function logDialog(id: number, done: () => void): void {
 }
 
 void panel;
+
+export interface DebtInvoiceRow {
+  invoiceCode: string;
+  dueDate: string;
+  remainingAmount: number;
+  roomCode?: string;
+  tenantName?: string;
+}
+
+export function debtInvoiceTable(rows: DebtInvoiceRow[]): HTMLElement {
+  return table<DebtInvoiceRow>([
+    { key: 'invoice', label: 'Hóa đơn', render: (i) => h('div', null, i.invoiceCode,
+      i.roomCode ? h('div', { class: 'muted' }, [i.roomCode, i.tenantName].filter(Boolean).join(' · ')) : null) },
+    { key: 'due', label: 'Hạn trả', render: (i) => date(i.dueDate) },
+    { key: 'left', label: 'Còn nợ (₫)', num: true, render: (i) => money(i.remainingAmount) },
+  ], rows, { empty: emptyState('Không còn hóa đơn phải trả', '') });
+}
+
+export function debtDetailsButton(title: string, rows: DebtInvoiceRow[], summary?: HTMLElement): HTMLButtonElement {
+  return h('button', { class: 'btn secondary sm', onclick: () => {
+    const d = openDialog(title, { drawer: true });
+    if (summary) d.body.append(summary);
+    d.body.append(debtInvoiceTable(rows));
+    d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'));
+  } }, 'Xem chi tiết');
+}

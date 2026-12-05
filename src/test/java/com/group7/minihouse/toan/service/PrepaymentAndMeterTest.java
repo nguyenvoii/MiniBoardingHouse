@@ -155,7 +155,7 @@ class PrepaymentAndMeterTest {
         MeterReadingRepository readingRepo = mock(MeterReadingRepository.class);
         MeterReadingService meters = new MeterReadingService(periodRepo, readingRepo,
                 mock(MeterPhotoRepository.class), mock(MeterAdjustmentLogRepository.class),
-                mock(MeterAnomalyAlertRepository.class));
+                mock(MeterAnomalyAlertRepository.class), mock(com.group7.minihouse.chi.service.RoomMeterReferenceService.class));
         ReflectionTestUtils.setField(meters, "em", em);
         Property property = new Property();
         property.setPropertyId(1);

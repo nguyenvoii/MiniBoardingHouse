@@ -253,7 +253,7 @@ class ContractServiceTest {
         RentalContract c = live("ACTIVE");
         service.transferRoom(100, new TransferRequest(2, null, null, null), 5, "ip");
         assertEquals(2, c.getRoom().getRoomId());
-        assertEquals("CLEANING", room.getStatus());
+        assertEquals("VACANT", room.getStatus());
         assertEquals("RENTED", room2.getStatus());
     }
 
@@ -293,7 +293,7 @@ class ContractServiceTest {
         RentalContract c = live("ACTIVE");
         ContractResponse r = service.terminate(100, new TerminateRequest("Khach chuyen di noi khac", "P101"), 5, "ip");
         assertEquals("TERMINATED", r.status());
-        assertEquals("CLEANING", room.getStatus());
+        assertEquals("VACANT", room.getStatus());
         assertNotNull(c);
         // lich su o / TERMINATED / chot chi so do ContractEndListener lam khi nhan su kien, chung voi Tra phong
         ArgumentCaptor<com.group7.minihouse.shared.event.ContractEndedEvent> ev =
@@ -308,7 +308,7 @@ class ContractServiceTest {
         RentalContract c = live("EXPIRED");
         ContractResponse r = service.terminate(100, new TerminateRequest("Khach da don di tu truoc", "P101"), 5, "ip");
         assertEquals("TERMINATED", r.status());
-        assertEquals("CLEANING", room.getStatus());
+        assertEquals("VACANT", room.getStatus());
         ArgumentCaptor<com.group7.minihouse.shared.event.ContractEndedEvent> ev =
                 ArgumentCaptor.forClass(com.group7.minihouse.shared.event.ContractEndedEvent.class);
         verify(publisher).publishEvent(ev.capture());

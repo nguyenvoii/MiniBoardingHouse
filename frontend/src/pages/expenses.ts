@@ -16,7 +16,7 @@ export async function expensesPage(view: HTMLElement): Promise<void> {
   const [list, sum, cats] = await Promise.all([
     api.get<Page<Expense>>(`/api/expenses?from=${from}&to=${to}&size=100`),
     api.get<Summary>(`/api/expenses/summary?from=${from}&to=${to}`),
-    api.get<string[]>('/api/expenses/categories').catch(() => [] as string[]),
+    api.get<string[]>('/api/expenses/categories'),
   ]);
   const reload = () => void expensesPage(view);
 

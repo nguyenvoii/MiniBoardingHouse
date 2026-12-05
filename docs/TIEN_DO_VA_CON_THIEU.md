@@ -41,7 +41,7 @@ Xong 6, một phần 5, chỉ có backend 12, chưa làm 8.
 - UC16 Quản lý loại phòng & thiết lập giá thuê theo loại phòng: chưa có khái niệm "loại phòng" trong DB và code; nhóm cần chốt bỏ hay thêm bảng.
 - UC18 Cập nhật phòng (mã, diện tích, sức chứa, giá thuê, tiền cọc): chỉ có thêm phòng và đổi trạng thái; chưa có API sửa mã, diện tích, giá thuê, tiền cọc (PUT).
 - UC24 Quản lý danh mục thiết bị & nội thất chuẩn của khu trọ: chưa có danh mục thiết bị, nội thất chuẩn của khu trọ.
-- UC29 Quản lý phòng chờ vệ sinh & xác nhận sẵn sàng cho thuê lại: chưa có trạng thái "chờ vệ sinh" và bước xác nhận sẵn sàng cho thuê lại.
+- UC29 đã có trạng thái chờ vệ sinh đặt thủ công và thao tác xác nhận vệ sinh xong. Phòng vừa thanh lý hoặc chấm dứt hợp đồng về trạng thái Trống.
 - UC31 Cập nhật hồ sơ khách thuê & ngày bắt đầu / kết thúc cư trú: chưa có API sửa hồ sơ khách (PUT) và ngày bắt đầu, kết thúc cư trú.
 - UC125 Xuất danh sách phòng & khách thuê đang ở ra Excel (lọc theo tầng, trạng thái): chưa có xuất danh sách phòng, khách ra Excel (khung `TableExporter` của Phi có sẵn để dùng).
 

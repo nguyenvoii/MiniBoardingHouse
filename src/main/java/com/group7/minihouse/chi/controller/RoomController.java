@@ -4,6 +4,9 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import com.group7.minihouse.chi.dto.RoomDTO;
 import com.group7.minihouse.chi.service.RoomService;
 import com.group7.minihouse.shared.dto.ApiResponse;
+import com.group7.minihouse.shared.security.AuthUser;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -52,8 +55,10 @@ public class RoomController {
     }
 
     @PostMapping
-    public ApiResponse<RoomDTO> createRoom(@RequestBody RoomDTO dto) {
-        return ApiResponse.ok("Tạo phòng thành công", roomService.createRoom(dto));
+    public ApiResponse<RoomDTO> createRoom(@RequestBody RoomDTO dto, @AuthenticationPrincipal AuthUser user,
+                                           HttpServletRequest request) {
+        return ApiResponse.ok("Tạo phòng thành công",
+                roomService.createRoom(dto, user == null ? null : user.userId(), request.getRemoteAddr()));
     }
 
     // UC 18 & UC 27: Sửa phòng (mã, diện tích, giá, cọc, chỉ số công tơ)

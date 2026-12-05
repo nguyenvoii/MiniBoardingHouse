@@ -23,6 +23,13 @@ final class VietSupport {
         return v == null ? BigDecimal.ZERO : v;
     }
 
+    static void validateMoneyPrecision(BigDecimal value, String label) {
+        if (value.abs().compareTo(new BigDecimal("10000000000000000")) >= 0
+                || value.stripTrailingZeros().scale() > 2) {
+            throw new BusinessException(label + " chỉ được có tối đa 16 chữ số phần nguyên và 2 chữ số thập phân");
+        }
+    }
+
     static String blankToNull(String s) {
         return s == null || s.isBlank() ? null : s.trim();
     }

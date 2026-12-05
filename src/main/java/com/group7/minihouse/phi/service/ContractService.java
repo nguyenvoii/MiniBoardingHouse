@@ -447,6 +447,7 @@ public class ContractService {
             record(c, "TENANT_CHANGE", String.valueOf(c.getTenant().getTenantId()),
                     String.valueOf(newTenant.getTenantId()), actorId);
             c.setTenant(newTenant);
+            resetTempResidence(c, LocalDate.now());
             c.setDigitalSignatureUrl(null); // doi nguoi thi phai ky lai
         }
         audit(actorId, "ADJUST_CONTRACT", "Dieu chinh hop dong " + c.getContractCode(), ip);
@@ -491,16 +492,37 @@ public class ContractService {
         List<?> residents = em.createQuery(
                 "select r from RoomResident r where r.room.roomId = :room and r.isActive = true")
                 .setParameter("room", oldRoom.getRoomId()).getResultList();
+        LocalDate moveIn = LocalDate.now();
+        boolean newAddress = !java.util.Objects.equals(
+                oldRoom.getProperty() == null ? null : oldRoom.getProperty().getPropertyId(),
+                newRoom.getProperty() == null ? null : newRoom.getProperty().getPropertyId());
         for (Object o : residents) {
-            ((com.group7.minihouse.shared.entity.RoomResident) o).setRoom(newRoom);
+            var resident = (com.group7.minihouse.shared.entity.RoomResident) o;
+            resident.setRoom(newRoom);
+            if (newAddress) {
+                resident.setTempResidenceMoveInOn(moveIn);
+                resident.setTempResidenceRegisteredOn(null);
+                resident.setTempResidenceExempt(null);
+                resident.setTempResidenceNote(null);
+            }
         }
         record(c, "ROOM_TRANSFER", oldRoom.getRoomCode(), newRoom.getRoomCode(), actorId);
         c.setRoom(newRoom);
-        oldRoom.setStatus("CLEANING");
+        if (newAddress) {
+            resetTempResidence(c, moveIn);
+        }
+        oldRoom.setStatus("VACANT");
         newRoom.setStatus("RENTED");
         audit(actorId, "TRANSFER_ROOM", "Chuyen hop dong " + c.getContractCode() + " tu phong "
                 + oldRoom.getRoomCode() + " sang " + newRoom.getRoomCode(), ip);
         return toResponse(c);
+    }
+
+    private static void resetTempResidence(RentalContract contract, LocalDate moveInOn) {
+        contract.setTempResidenceMoveInOn(moveInOn);
+        contract.setTempResidenceRegisteredOn(null);
+        contract.setTempResidenceExempt(null);
+        contract.setTempResidenceNote(null);
     }
 
     // ------------------------------------------------------------------ UC51: cham dut

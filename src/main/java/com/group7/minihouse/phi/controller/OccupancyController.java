@@ -2,11 +2,14 @@ package com.group7.minihouse.phi.controller;
 
 import com.group7.minihouse.phi.dto.OccupancyDtos.ResidentRequest;
 import com.group7.minihouse.phi.dto.OccupancyDtos.ResidentResponse;
+import com.group7.minihouse.phi.dto.OccupancyDtos.TempResidencePerson;
+import com.group7.minihouse.phi.dto.OccupancyDtos.TempResidenceRequest;
 import com.group7.minihouse.phi.dto.OccupancyDtos.VehicleRequest;
 import com.group7.minihouse.phi.dto.OccupancyDtos.VehicleResponse;
 import com.group7.minihouse.phi.service.OccupancyService;
 import com.group7.minihouse.shared.dto.ApiResponse;
 import com.group7.minihouse.shared.security.AuthUser;
+import com.group7.minihouse.shared.security.CurrentUser;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -17,6 +20,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -87,6 +91,32 @@ public class OccupancyController {
                                             HttpServletRequest http) {
         service.removeResident(id, actor(user), http.getRemoteAddr());
         return ApiResponse.ok("Đã bỏ người ở cùng", null);
+    }
+
+    @GetMapping("/api/tenants/temp-residence")
+    public ApiResponse<List<TempResidencePerson>> primaryResidences(
+            @RequestParam(required = false) Integer tenantId) {
+        return ApiResponse.ok(service.primaryResidences(tenantId));
+    }
+
+    @GetMapping("/api/me/temp-residence")
+    @PreAuthorize("hasRole('TENANT')")
+    public ApiResponse<List<TempResidencePerson>> myResidence(@AuthenticationPrincipal AuthUser user) {
+        return ApiResponse.ok(service.primaryResidences(CurrentUser.requireTenantId(user)));
+    }
+
+    @PutMapping("/api/contracts/{id}/temp-residence")
+    @PreAuthorize(STAFF)
+    public ApiResponse<TempResidencePerson> updatePrimaryResidence(@PathVariable Integer id,
+            @RequestBody TempResidenceRequest req, @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
+        return ApiResponse.ok(service.updatePrimaryResidence(id, req, actor(user), http.getRemoteAddr()));
+    }
+
+    @PutMapping("/api/residents/{id}/temp-residence")
+    @PreAuthorize(STAFF)
+    public ApiResponse<TempResidencePerson> updateRoommateResidence(@PathVariable Integer id,
+            @RequestBody TempResidenceRequest req, @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
+        return ApiResponse.ok(service.updateRoommateResidence(id, req, actor(user), http.getRemoteAddr()));
     }
 
     /** Tat bao mat (dev) thi khong co nguoi dung: tra null, service bo qua nhat ky. */

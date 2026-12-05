@@ -128,6 +128,7 @@ public class OperatingExpenseService {
         if (req.amount().compareTo(AMOUNT_MAX) > 0) {
             throw new BusinessException("Số tiền quá lớn");
         }
+        VietSupport.validateMoneyPrecision(req.amount(), "Số tiền chi");
         if (req.expenseDate() == null) {
             throw new BusinessException("Thiếu ngày chi");
         }

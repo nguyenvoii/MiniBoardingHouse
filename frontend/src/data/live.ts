@@ -77,7 +77,7 @@ export async function liveContracts(): Promise<Contract[]> {
     for (let p = 1; p < first.totalPages && p < 20; p++) out.push(...(await api.get<Page<Contract>>(`/api/contracts?status=${status}&size=100&page=${p}`)).items);
     return out;
   };
-  const [a, b, c] = await Promise.all([all('ACTIVE'), all('EXPIRING_SOON'), all('EXPIRED').catch(() => [] as Contract[])]);
+  const [a, b, c] = await Promise.all([all('ACTIVE'), all('EXPIRING_SOON'), all('EXPIRED')]);
   return [...a, ...b, ...c];
 }
 
@@ -99,7 +99,7 @@ export async function loadLive(): Promise<{ rooms: LiveRoom[]; contracts: Contra
   const [apiRooms, furnishings, contracts] = await Promise.all([
     api.get<ApiRoom[]>(`/api/chi/rooms?propertyId=${PROPERTY_ID}`),
     api.get<ApiFurnishing[]>('/api/chi/furnishings').catch(() => [] as ApiFurnishing[]),
-    liveContracts().catch(() => [] as Contract[]),
+    liveContracts(),
   ]);
   const byRoom = new Map(contracts.map((c) => [c.roomId, c]));
   const items = new Map<number, string[]>();

@@ -1,4 +1,4 @@
--- PATCH TONG HOP: chay 1 lan cho DB cu, gom patch_01 den patch_16, an toan chay lai nhieu lan.
+-- PATCH TONG HOP: chay 1 lan cho DB cu, gom cac patch ben duoi, an toan chay lai nhieu lan.
 -- Cuoi file la phan KIEM TRA: in ra tung muc con THIEU (khong co dong nao = DB da du cho cac use case hien tai).
 -- Cach chay (PHAI dung thu muc db/ vi :r doc file theo duong dan tuong doi):
 --   cd db
@@ -26,6 +26,8 @@ GO
 :r patch_16_job_settings.sql
 :r patch_17_resident_stay_info.sql
 :r patch_18_resident_id_card.sql
+:r patch_19_temp_residence.sql
+:r patch_20_repair_prices.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -53,7 +55,16 @@ FROM (VALUES
     ('17', 'room_residents', 'permanent_address'),
     ('17', 'room_residents', 'temp_residence_registered_on'),
     ('18', 'room_residents', 'id_front_image_url'),
-    ('18', 'room_residents', 'id_back_image_url')
+    ('18', 'room_residents', 'id_back_image_url'),
+    ('19', 'rental_contracts', 'temp_residence_registered_on'),
+    ('19', 'rental_contracts', 'temp_residence_move_in_on'),
+    ('19', 'rental_contracts', 'temp_residence_exempt'),
+    ('19', 'rental_contracts', 'temp_residence_note'),
+    ('19', 'room_residents', 'temp_residence_move_in_on'),
+    ('19', 'room_residents', 'temp_residence_exempt'),
+    ('19', 'room_residents', 'temp_residence_note'),
+    ('20', 'repair_prices', NULL),
+    ('20', 'maintenance_requests', 'priced_items')
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)
@@ -67,6 +78,6 @@ UNION ALL
 SELECT '15', 'meter_readings', 'thieu UQ_period_room_contract_reading'
 WHERE NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UQ_period_room_contract_reading');
 
-IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua patch 01-18.';
+IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua cac patch.';
 ELSE PRINT N'THIEU: xem cac dong o tren, roi bao Phi.';
 GO
