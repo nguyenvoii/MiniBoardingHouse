@@ -12,6 +12,9 @@ public class RoomResident {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "resident_id")
+    private Integer residentId;
+
     @Column(name = "temp_residence_move_in_on")
     private LocalDate tempResidenceMoveInOn;
 
@@ -29,8 +32,6 @@ public class RoomResident {
     public String getTempResidenceNote() { return tempResidenceNote; }
     public void setTempResidenceNote(String value) { this.tempResidenceNote = value; }
 
-    @Column(name = "resident_id")
-    private Integer residentId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "room_id", nullable = false)

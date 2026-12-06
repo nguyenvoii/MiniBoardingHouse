@@ -169,8 +169,8 @@ interface Lifecycle {
 async function loadLifecycle(): Promise<Lifecycle> {
   const [live, prospectList, tempDue, inspections, tickets, checkouts] = await Promise.all([
     loadLive(),
-    api.get<unknown[]>('/api/chi/tenants?available=true&limit=50'), // chỉ cần đếm, tối đa 50
-    api.get<unknown[]>(`/api/residents/temp-residence-due?propertyId=${PROPERTY_ID}`),
+    api.get<unknown[]>('/api/chi/tenants?available=true&limit=50').catch(() => []), // chỉ cần đếm, tối đa 50; lỗi thì coi như 0 để không chặn cả bảng việc tồn
+    api.get<unknown[]>(`/api/residents/temp-residence-due?propertyId=${PROPERTY_ID}`).catch(() => []), // chỉ là nhắc phụ, lỗi thì không chặn bảng việc tồn
     // biên bản nhận phòng: hợp đồng mới (30 ngày) chưa có biên bản là việc còn dang dở
     api.get<Array<{ contractId: number | null }>>('/api/chi/checkin-inspections'),
     api.get<Page<{ status: string }>>('/api/maintenance-requests?size=200'),
