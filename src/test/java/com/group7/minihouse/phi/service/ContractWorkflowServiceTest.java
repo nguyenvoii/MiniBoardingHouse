@@ -357,6 +357,22 @@ class ContractWorkflowServiceTest {
     }
 
     @Test
+    void guiLaiBanSuaXoaDieuKhoanDien_tra409VaKhongTaoPhienBan() {
+        createAndSubmit();
+        workflow.requestChange(ID, TENANT_ID, "Điều khoản điện", "Cần làm rõ cách tính");
+        var revision = new ReviseRequest(null, null, null, null, null, "  ", null, null,
+                null, null, null, null, "Cập nhật điều khoản điện");
+
+        var error = fails(HttpStatus.CONFLICT, () -> workflow.revise(ID, revision, STAFF_USER, IP));
+
+        assertEquals("Hợp đồng còn thiếu: Điều khoản điện", error.getMessage());
+        assertEquals("CHANGE_REQUESTED", contract.getStatus());
+        assertEquals(List.of(1), savedVersions.stream().map(ContractVersion::getVersionNo).toList());
+        assertEquals(1, openRequests().size());
+        assertNull(openRequests().get(0).getResolvedInVersionNo());
+    }
+
+    @Test
     void khachYeuCauSua_taoPhienBan2_vaChuKyBanCuKhongApSang() {
         createAndSubmit();
         fails(HttpStatus.BAD_REQUEST, () -> workflow.requestChange(ID, TENANT_ID, " ", "Cần sửa"));

@@ -55,10 +55,7 @@ public class ContractWorkflowService {
     public SubmitResponse submit(Integer contractId, Integer actorId, String ip) {
         RentalContract c = contracts.lock(contractId);
         requireStatus(c, "DRAFT");
-        List<String> missing = ContractCompleteness.missing(c);
-        if (!missing.isEmpty()) {
-            throw conflict("Hợp đồng còn thiếu: " + String.join("; ", missing));
-        }
+        requireComplete(c);
 
         // Hai hợp đồng của cùng một khách có thể được gửi đồng thời.
         em.refresh(c.getTenant(), LockModeType.PESSIMISTIC_WRITE);
@@ -132,6 +129,7 @@ public class ContractWorkflowService {
         c.setStartDate(start);
         c.setEndDate(end);
         c.setPaymentMethod(paymentMethod);
+        requireComplete(c);
         saveVersion(c, newVersion, reason, actorId);
 
         LocalDateTime resolvedAt = LocalDateTime.now();
@@ -320,6 +318,13 @@ public class ContractWorkflowService {
 
     private static BusinessException bad(String message) {
         return new BusinessException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private static void requireComplete(RentalContract c) {
+        List<String> missing = ContractCompleteness.missing(c);
+        if (!missing.isEmpty()) {
+            throw conflict("Hợp đồng còn thiếu: " + String.join("; ", missing));
+        }
     }
 
     private static BusinessException conflict(String message) {
