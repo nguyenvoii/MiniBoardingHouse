@@ -16,6 +16,7 @@ import com.group7.minihouse.shared.exception.BusinessException;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
@@ -38,6 +39,7 @@ public class OccupancyService {
     public static final int TEMP_RESIDENCE_DAYS = 30;
 
     static final Set<String> VEHICLE_TYPES = Set.of("MOTORBIKE", "BICYCLE", "ELECTRIC_BIKE", "CAR", "OTHER");
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     private final EntityManager em;
     private final ActivityLogService activityLogService;
@@ -138,10 +140,13 @@ public class OccupancyService {
             throw new BusinessException(HttpStatus.CONFLICT, "Phòng " + room.getRoomCode() + " chỉ cho tối đa "
                     + room.getMaxOccupants() + " người (tính cả người đứng tên hợp đồng)");
         }
+        LocalDate startDate = req.startDate() != null ? req.startDate() : LocalDate.now(clock);
+        validateResidentDates(roomId, startDate, req.endDate());
         RoomResident r = new RoomResident();
         r.setRoom(room);
         fill(r, req, name);
-        r.setStartDate(req.startDate() != null ? req.startDate() : LocalDate.now(clock));
+        r.setStartDate(startDate);
+        r.setEndDate(req.endDate());
         r.setIsActive(true);
         em.persist(r);
         audit(actorId, "ADD_RESIDENT", "Them nguoi o cung " + name + " vao phong " + room.getRoomCode(), ip);
@@ -151,12 +156,43 @@ public class OccupancyService {
     @Transactional
     public ResidentResponse updateResident(Integer residentId, ResidentRequest req, Integer actorId, String ip) {
         RoomResident r = resident(residentId);
-        fill(r, req, name(req));
-        if (req.startDate() != null) {
-            r.setStartDate(req.startDate());
-        }
+        String name = name(req);
+        LocalDate startDate = req.startDate() != null ? req.startDate() : r.getStartDate();
+        LocalDate endDate = req.endDate() != null ? req.endDate() : r.getEndDate();
+        validateResidentDates(r.getRoom().getRoomId(), startDate, endDate);
+        fill(r, req, name);
+        r.setStartDate(startDate);
+        r.setEndDate(endDate);
         audit(actorId, "UPDATE_RESIDENT", "Sua nguoi o cung " + residentId, ip);
         return residentResponse(r);
+    }
+
+    private void validateResidentDates(Integer roomId, LocalDate startDate, LocalDate endDate) {
+        RentalContract contract = em.createQuery("""
+                select c from RentalContract c where c.room.roomId = :roomId
+                and c.status in ('ACTIVE','EXPIRING_SOON','EXPIRED')
+                order by c.startDate desc, c.contractId desc
+                """, RentalContract.class).setParameter("roomId", roomId).setMaxResults(1)
+                .getResultList().stream().findFirst().orElse(null);
+        if (contract != null) {
+            LocalDate latest = "EXPIRED".equals(contract.getStatus()) ? null : contract.getEndDate();
+            validateContractDate(startDate, contract.getStartDate(), latest, "Ngày vào ở");
+            if (endDate != null) {
+                validateContractDate(endDate, contract.getStartDate(), latest, "Ngày rời đi");
+            }
+        }
+        if (endDate != null && endDate.isBefore(startDate)) {
+            throw bad("Ngày rời đi phải từ ngày vào ở trở đi");
+        }
+    }
+
+    private static void validateContractDate(LocalDate date, LocalDate earliest, LocalDate latest, String label) {
+        if (date.isBefore(earliest) || (latest != null && date.isAfter(latest))) {
+            String start = earliest.format(DATE);
+            throw bad(latest == null
+                    ? label + " phải từ ngày bắt đầu hợp đồng (" + start + ") trở đi"
+                    : label + " phải nằm trong thời hạn hợp đồng (" + start + " - " + latest.format(DATE) + ")");
+        }
     }
 
     @Transactional

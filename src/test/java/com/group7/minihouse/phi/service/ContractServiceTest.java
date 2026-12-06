@@ -86,7 +86,7 @@ class ContractServiceTest {
     @BeforeEach
     void setUp() {
         service = new ContractService(repo, adjustmentRepo, tenantRepo, userRepo, em, fileStorage, exporter,
-                meterService, activityLogService, new ContractEndService(publisher), depositService,
+                meterService, activityLogService, new ContractEndService(publisher, em), depositService,
                 versions, signatures, changeRequests);
         room = room(1, "P101", "VACANT");
         room2 = room(2, "P102", "VACANT");
@@ -336,6 +336,8 @@ class ContractServiceTest {
     @Test
     void terminateFreesRoomAndPublishesTheSharedEndEvent() {
         RentalContract c = contractWithStatus("ACTIVE");
+        c.setStartDate(LocalDate.now().minusDays(10));
+        c.setHandoverDate(c.getStartDate().plusDays(1));
         ContractResponse r = service.terminate(100, new TerminateRequest("Khach chuyen di noi khac", "P101"), 5, "ip");
         assertEquals("TERMINATED", r.status());
         assertEquals("VACANT", room.getStatus());
@@ -346,6 +348,19 @@ class ContractServiceTest {
         verify(publisher).publishEvent(ev.capture());
         assertEquals("ACTIVE", ev.getValue().previousStatus());
         assertEquals(100, ev.getValue().contractId());
+        assertEquals(ev.getValue().endDate(), c.getActualEndDate());
+    }
+
+    @Test
+    void chamDutTruocKhiBatDau_ghiNgayBatDauLamActualEndDate() {
+        RentalContract c = contractWithStatus("ACTIVE");
+        LocalDate start = LocalDate.now().plusDays(3);
+        c.setStartDate(start);
+        c.setEndDate(start.plusMonths(1));
+
+        service.terminate(100, new TerminateRequest("Khách chuyển đi nơi khác", "P101"), 5, "ip");
+
+        assertEquals(start, c.getActualEndDate());
     }
 
     @Test

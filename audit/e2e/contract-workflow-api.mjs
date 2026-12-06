@@ -2,6 +2,8 @@
 // yêu cầu sửa -> phiên bản 2, hủy, khách không thấy hợp đồng nháp, gia hạn không lách được chữ ký chủ trọ.
 // BASE_URL=http://127.0.0.1:18084 node contract-workflow-api.mjs   (app bật bảo mật + demo accounts, DB tạm)
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+const sql = (q) => execFileSync('sqlcmd', ['-S', 'localhost', '-E', '-C', '-d', process.env.TMP_DB ?? 'MBH_P123_TMP', '-h', '-1', '-W', '-Q', `SET NOCOUNT ON; ${q}`], { encoding: 'utf8' }).trim();
 
 const base = process.env.BASE_URL ?? 'http://127.0.0.1:18084';
 const tag = String(Date.now()).slice(-6);
@@ -129,6 +131,25 @@ assert.equal(pdfRes.status, 200); const pdf = Buffer.from(await pdfRes.arrayBuff
 assert.equal(pdf.subarray(0, 4).toString(), '%PDF'); assert.ok(pdf.length > 5000, 'PDF có nội dung và font nhúng');
 (await import('node:fs')).writeFileSync(process.env.PDF_OUT ?? 'contract-sample.pdf', pdf);
 log('F. gửi bị chặn khi thiếu, gửi được khi đủ, PDF', pdf.length, 'byte');
+
+// ---------- G. Mốc ngày (Task 8): nhận phòng không trước ngày bắt đầu, ngày nhận phòng và trả phòng thực tế ghi vào hợp đồng, ngày người ở nằm trong hợp đồng
+const insp = (checkinDate) => call('POST', '/api/chi/checkin-inspections', { ...A, json: { roomId: roomA.roomId, tenantId: tenA.tenantId, contractId: cA.contractId, checkinDate, initialElectricMeter: 100, initialWaterMeter: 10, keyHandedCount: 2, furnishingsCondition: 'Phòng sạch', tenantConfirmed: true } });
+const early = await insp(day(-5));
+assert.equal(early.status, 400, 'nhận phòng trước ngày bắt đầu hợp đồng bị chặn: ' + JSON.stringify(early.body).slice(0, 200));
+assert.equal(sql(`SELECT ISNULL(CONVERT(varchar(10), handover_date, 23), 'NULL') FROM rental_contracts WHERE contract_id=${cA.contractId}`), 'NULL', 'chưa ghi handover_date khi bị chặn');
+const okInsp = await insp(day(0));
+assert.ok(okInsp.status < 300, 'nhận phòng hợp lệ: ' + JSON.stringify(okInsp.body).slice(0, 200));
+assert.equal(sql(`SELECT CONVERT(varchar(10), handover_date, 23) FROM rental_contracts WHERE contract_id=${cA.contractId}`), day(0), 'handover_date = ngày nhận phòng');
+const resBody = (extra) => ({ fullName: `Người ở cùng ${tag}`, identityNumber: `07${tag}${String(Math.floor(Math.random() * 900) + 100)}`, relationship: 'Bạn', ...extra });
+assert.equal((await call('POST', `/api/rooms/${roomA.roomId}/residents`, { ...A, json: resBody({ startDate: day(-3) }) })).status, 400, 'ngày vào ở trước hợp đồng bị chặn');
+assert.equal((await call('POST', `/api/rooms/${roomA.roomId}/residents`, { ...A, json: resBody({ startDate: day(1), endDate: day(400) }) })).status, 400, 'ngày rời đi sau hợp đồng bị chặn');
+const resOk = await call('POST', `/api/rooms/${roomA.roomId}/residents`, { ...A, json: resBody({ startDate: day(1), endDate: day(30) }) });
+assert.ok(resOk.status < 300, 'người ở trong khoảng hợp đồng được nhận: ' + JSON.stringify(resOk.body).slice(0, 200));
+const term = await ok('POST', `/api/contracts/${cA.contractId}/terminate`, { ...A, json: { reason: 'Khách chuyển nơi ở sớm hơn dự kiến', confirmRoomCode: roomA.roomCode } });
+assert.equal(term.status, 'TERMINATED');
+assert.equal(sql(`SELECT CONVERT(varchar(10), actual_end_date, 23) FROM rental_contracts WHERE contract_id=${cA.contractId}`), day(0), 'actual_end_date ghi khi chấm dứt (hôm nay, không trước ngày nhận phòng)');
+assert.equal(sql(`SELECT COUNT(*) FROM room_residents WHERE room_id=${roomA.roomId} AND is_active=1`), '0', 'chấm dứt thì người ở cùng được đóng');
+log('G. mốc ngày OK: nhận phòng trước ngày bắt đầu bị chặn, handover_date/actual_end_date ghi đúng, người ở ngoài khoảng bị chặn, chấm dứt đóng người ở cùng');
 
 // ---------- E. Tìm kiếm theo trạng thái mới
 const drafts = await ok('GET', '/api/contracts?status=DRAFT&size=100', A);

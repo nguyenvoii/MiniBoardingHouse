@@ -1,5 +1,6 @@
 package com.group7.minihouse.phi.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -29,6 +30,8 @@ import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 
 /** Thanh lý qua Trả phòng phải để lại dấu vết như chấm dứt sớm; thu cọc không được vượt số cọc của hợp đồng. */
 class ContractEndAndDepositTest {
@@ -44,6 +47,7 @@ class ContractEndAndDepositTest {
         when(em.createQuery(any(String.class))).thenReturn(query);
         when(query.setParameter(any(String.class), any())).thenReturn(query);
         Room room = new Room();
+        room.setRoomId(7);
         room.setRoomCode("P101");
         contract = new RentalContract();
         contract.setContractId(1);
@@ -58,7 +62,43 @@ class ContractEndAndDepositTest {
     }
 
     private ContractEndedEvent event(Integer electric, Integer water) {
-        return new ContractEndedEvent(1, 7, 1, LocalDate.of(2026, 11, 18), electric, water, "Tra phong", 5);
+        LocalDate end = LocalDate.of(2026, 11, 18);
+        contract.setActualEndDate(end);
+        return new ContractEndedEvent(1, 7, 1, end, electric, water, "Tra phong", 5);
+    }
+
+    @Test
+    void traPhongThucTe_ghiActualEndDate() {
+        LocalDate checkout = LocalDate.of(2026, 11, 18);
+        contract.setHandoverDate(checkout.minusDays(30));
+
+        new ContractEndService(mock(ApplicationEventPublisher.class), em)
+                .end(contract, checkout, "Trả phòng", 5, null, null);
+
+        assertEquals(checkout, contract.getActualEndDate());
+    }
+
+    @Test
+    void traPhong_dongNguoiOCungVoiEndDateBangActualEnd() {
+        LocalDate checkout = LocalDate.of(2026, 11, 18);
+        LocalDate handover = checkout.plusDays(1);
+        contract.setHandoverDate(handover);
+        ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
+        MeterReadingService meters = mock(MeterReadingService.class);
+        var event = ArgumentCaptor.forClass(ContractEndedEvent.class);
+
+        new ContractEndService(publisher, em).end(contract, checkout, "Trả phòng", 5, 2000, 900);
+        verify(publisher).publishEvent(event.capture());
+        new ContractEndListener(em, meters).onContractEnded(event.getValue());
+
+        assertEquals(handover, contract.getActualEndDate());
+        verify(query).setParameter("d", contract.getActualEndDate());
+        verify(query).setParameter("room", 7);
+        verify(query).executeUpdate();
+        var history = ArgumentCaptor.forClass(ResidentStayHistory.class);
+        verify(em).persist(history.capture());
+        assertEquals(handover, history.getValue().getEndDate());
+        verify(meters).recordFinalReading(7, checkout, 2000, 900, 5);
     }
 
     @Test

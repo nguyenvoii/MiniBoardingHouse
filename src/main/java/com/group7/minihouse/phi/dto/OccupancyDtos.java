@@ -16,10 +16,17 @@ public final class OccupancyDtos {
 
     public record ResidentRequest(String fullName, String phoneNumber, String identityNumber, String relationship,
                                   LocalDate startDate, LocalDate dateOfBirth, String permanentAddress,
-                                  LocalDate tempResidenceRegisteredOn) {
+                                  LocalDate tempResidenceRegisteredOn, LocalDate endDate) {
+        public ResidentRequest(String fullName, String phoneNumber, String identityNumber, String relationship,
+                               LocalDate startDate, LocalDate dateOfBirth, String permanentAddress,
+                               LocalDate tempResidenceRegisteredOn) {
+            this(fullName, phoneNumber, identityNumber, relationship, startDate, dateOfBirth, permanentAddress,
+                    tempResidenceRegisteredOn, null);
+        }
+
         public ResidentRequest(String fullName, String phoneNumber, String identityNumber, String relationship,
                                LocalDate startDate) {
-            this(fullName, phoneNumber, identityNumber, relationship, startDate, null, null, null);
+            this(fullName, phoneNumber, identityNumber, relationship, startDate, null, null, null, null);
         }
     }
 

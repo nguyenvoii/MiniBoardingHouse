@@ -7,6 +7,7 @@ import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.event.ContractEndedEvent;
 import com.group7.minihouse.toan.service.MeterReadingService;
 import jakarta.persistence.EntityManager;
+import java.time.LocalDate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
@@ -48,22 +49,23 @@ public class ContractEndListener {
         }
         em.persist(a);
 
+        LocalDate actualEndDate = c.getActualEndDate();
         ResidentStayHistory h = new ResidentStayHistory();
         h.setTenant(c.getTenant());
         h.setRoom(c.getRoom());
         h.setStartDate(c.getStartDate());
-        h.setEndDate(e.endDate());
+        h.setEndDate(actualEndDate);
         h.setCheckoutReason(e.reason() == null ? "Trả phòng" : e.reason());
         em.persist(h);
         em.createQuery("update RoomResident r set r.isActive = false, r.endDate = :d "
                         + "where r.room.roomId = :room and r.isActive = true")
-                .setParameter("d", e.endDate()).setParameter("room", e.roomId()).executeUpdate();
+                .setParameter("d", actualEndDate).setParameter("room", e.roomId()).executeUpdate();
 
         closeMeters(e);
     }
 
     /**
-     * Chốt chỉ số cuối vào kỳ ghi số đang mở chứa ngày trả phòng (thường đã ghi từ lúc kiểm tra phòng, F6; ở đây chỉ
+     * Chốt chỉ số cuối vào kỳ ghi số đang mở chứa ngày trả phòng ghi trên sự kiện (thường đã ghi từ lúc kiểm tra phòng, F6; ở đây chỉ
      * bổ sung nếu chưa có). Số được kiểm trước khi ghi (recordInspection kiểm từ đầu), nên không dựa vào try/catch:
      * dịch vụ trả false thay vì ném lỗi, giao dịch thanh lý không bị đánh dấu rollback (F1).
      */

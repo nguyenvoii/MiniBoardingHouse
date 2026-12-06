@@ -478,6 +478,7 @@ class ChiServicesTest {
         c.setRoom(r);
         c.setTenant(t);
         c.setStatus("ACTIVE");
+        c.setStartDate(LocalDate.of(2026, 1, 1));
         return c;
     }
 
@@ -583,10 +584,11 @@ class ChiServicesTest {
         when(rooms.findById(1)).thenReturn(Optional.of(r));
         when(em.find(Tenant.class, 1)).thenReturn(t);
         when(em.find(RentalContract.class, 9)).thenReturn(contract(9, r, t));
-        var day = java.time.LocalDate.now();
+        var day = LocalDate.of(2026, 1, 2);
         var electric = new RoomMeterReferenceService.Meter(130, day.minusDays(1), "READING");
         var water = new RoomMeterReferenceService.Meter(15, day.minusDays(1), "CHECKOUT");
         var req = checkinReq(9);
+        req.setCheckinDate(day);
         var s = new CheckinInspectionService(repo, rooms, em, meterReferences(electric, water));
         assertTrue(assertThrows(BusinessException.class, () -> s.create(req)).getMessage().contains("130"));
         verify(repo, never()).save(any());

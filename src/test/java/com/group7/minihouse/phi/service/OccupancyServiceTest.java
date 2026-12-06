@@ -2,6 +2,7 @@ package com.group7.minihouse.phi.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -29,6 +30,9 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -44,6 +48,7 @@ class OccupancyServiceTest {
     @Mock ActivityLogService activityLogService;
     @Mock TypedQuery<TenantVehicle> vehicleQuery;
     @Mock TypedQuery<Long> countQuery;
+    @Mock TypedQuery<RentalContract> occupyingQuery;
     @Mock TypedQuery<Object[]> primaryQuery;
     @Mock TypedQuery<RoomResident> residentsQuery;
 
@@ -68,6 +73,10 @@ class OccupancyServiceTest {
         when(vehicleQuery.setParameter(any(String.class), any())).thenReturn(vehicleQuery);
         when(em.createQuery(any(String.class), org.mockito.ArgumentMatchers.eq(Long.class))).thenReturn(countQuery);
         when(countQuery.setParameter(any(String.class), any())).thenReturn(countQuery);
+        when(em.createQuery(any(String.class), eq(RentalContract.class))).thenReturn(occupyingQuery);
+        when(occupyingQuery.setParameter("roomId", 1)).thenReturn(occupyingQuery);
+        when(occupyingQuery.setMaxResults(1)).thenReturn(occupyingQuery);
+        when(occupyingQuery.getResultList()).thenReturn(List.of());
     }
 
     @Test
@@ -147,6 +156,102 @@ class OccupancyServiceTest {
         assertEquals("Tran B", r.fullName());
         assertEquals(LocalDate.of(2026, 11, 16), r.startDate());
         verify(em).persist(any(RoomResident.class));
+    }
+
+    @Test
+    void nguoiOCungNgoaiKhoangHopDong_ném400() {
+        occupyingContract("ACTIVE");
+        when(countQuery.getSingleResult()).thenReturn(0L);
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.addResident(1, residentRequest(today.minusDays(2), null), 5, "ip"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        assertEquals("Ngày vào ở phải nằm trong thời hạn hợp đồng (15/11/2026 - 17/11/2026)", error.getMessage());
+        verify(em, never()).persist(any(RoomResident.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "EXPIRING_SOON"})
+    void nguoiOCungDuocLuuTaiHaiCanCuaHopDong(String status) {
+        var contract = occupyingContract(status);
+        when(countQuery.getSingleResult()).thenReturn(0L);
+        var persisted = ArgumentCaptor.forClass(RoomResident.class);
+
+        var result = service.addResident(1, residentRequest(contract.getStartDate(), contract.getEndDate()), 5, "ip");
+
+        assertEquals(contract.getStartDate(), result.startDate());
+        verify(em).persist(persisted.capture());
+        assertEquals(contract.getEndDate(), persisted.getValue().getEndDate());
+    }
+
+    @Test
+    void suaNguoiOCungChanNgayRoiSauNgayHetHanKhiHopDongConHieuLuc() {
+        var contract = occupyingContract("EXPIRING_SOON");
+        var resident = activeResident();
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.updateResident(5, residentRequest(null, contract.getEndDate().plusDays(1)), 5, "ip"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        assertEquals("Ngày rời đi phải nằm trong thời hạn hợp đồng (15/11/2026 - 17/11/2026)", error.getMessage());
+        assertNull(resident.getEndDate());
+    }
+
+    @Test
+    void hopDongHetHanChoPhepOQuaHanVaVanKiemCanDuoi() {
+        var contract = occupyingContract("EXPIRED");
+        var resident = activeResident();
+        LocalDate lateStart = contract.getEndDate().plusDays(1);
+        LocalDate lateEnd = lateStart.plusDays(1);
+
+        assertEquals(lateStart, service.updateResident(5, residentRequest(lateStart, lateEnd), 5, "ip").startDate());
+        assertEquals(lateEnd, resident.getEndDate());
+
+        var error = assertThrows(BusinessException.class, () -> service.updateResident(5,
+                residentRequest(contract.getStartDate().minusDays(1), null), 5, "ip"));
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        assertEquals("Ngày vào ở phải từ ngày bắt đầu hợp đồng (15/11/2026) trở đi", error.getMessage());
+        assertEquals(lateStart, resident.getStartDate());
+    }
+
+    @Test
+    void phongTrongVanKiemThuTuNgayVaGiuNgayRoiDiNeuKhongGui() {
+        var resident = activeResident();
+        LocalDate end = today.plusDays(1);
+        service.updateResident(5, residentRequest(null, end), 5, "ip");
+        assertEquals(end, resident.getEndDate());
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.updateResident(5, residentRequest(end.plusDays(1), null), 5, "ip"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        assertEquals("Ngày rời đi phải từ ngày vào ở trở đi", error.getMessage());
+        assertEquals(today, resident.getStartDate());
+        assertEquals(end, resident.getEndDate());
+    }
+
+    private RentalContract occupyingContract(String status) {
+        var contract = new RentalContract();
+        contract.setStatus(status);
+        contract.setStartDate(today.minusDays(1));
+        contract.setEndDate(today.plusDays(1));
+        when(occupyingQuery.getResultList()).thenReturn(List.of(contract));
+        return contract;
+    }
+
+    private RoomResident activeResident() {
+        var resident = new RoomResident();
+        resident.setResidentId(5);
+        resident.setRoom(room);
+        resident.setStartDate(today);
+        resident.setIsActive(true);
+        when(em.find(RoomResident.class, 5)).thenReturn(resident);
+        return resident;
+    }
+
+    private static ResidentRequest residentRequest(LocalDate start, LocalDate end) {
+        return new ResidentRequest("Nguyễn An", null, null, null, start, null, null, null, end);
     }
 
     @Test

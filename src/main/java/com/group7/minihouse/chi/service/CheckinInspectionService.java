@@ -89,7 +89,6 @@ public class CheckinInspectionService {
 
         Room room = roomRepository.findById(req.getRoomId())
                 .orElseThrow(() -> BusinessException.notFound("Phòng ID " + req.getRoomId()));
-        entityManager.lock(room, LockModeType.PESSIMISTIC_WRITE);
 
         Tenant tenant = entityManager.find(Tenant.class, req.getTenantId());
         if (tenant == null) {
@@ -102,6 +101,7 @@ public class CheckinInspectionService {
             if (contract == null) {
                 throw BusinessException.notFound("Hợp đồng ID " + req.getContractId());
             }
+            entityManager.refresh(contract, LockModeType.PESSIMISTIC_WRITE);
             if (!contract.getRoom().getRoomId().equals(room.getRoomId())
                     || !contract.getTenant().getTenantId().equals(tenant.getTenantId())) {
                 throw new BusinessException("Hợp đồng " + contract.getContractCode()
@@ -110,13 +110,19 @@ public class CheckinInspectionService {
             if (!OCCUPYING.contains(contract.getStatus())) {
                 throw new BusinessException(HttpStatus.CONFLICT, "Hợp đồng đã kết thúc, không thể bàn giao phòng");
             }
-            if (repository.existsByContract_ContractIdAndRoom_RoomId(contract.getContractId(), room.getRoomId())) {
-                throw new BusinessException(HttpStatus.CONFLICT,
-                        "Hợp đồng " + contract.getContractCode() + " đã có biên bản nhận phòng");
-            }
+        }
+
+        entityManager.lock(room, LockModeType.PESSIMISTIC_WRITE);
+        if (contract != null
+                && repository.existsByContract_ContractIdAndRoom_RoomId(contract.getContractId(), room.getRoomId())) {
+            throw new BusinessException(HttpStatus.CONFLICT,
+                    "Hợp đồng " + contract.getContractCode() + " đã có biên bản nhận phòng");
         }
 
         LocalDate day = req.getCheckinDate() != null ? req.getCheckinDate() : LocalDate.now();
+        if (contract != null && day.isBefore(contract.getStartDate())) {
+            throw new BusinessException("Ngày nhận phòng không được trước ngày bắt đầu hợp đồng");
+        }
         var meters = meterReferences.forRoom(room, day);
         validateMeter("điện", req.getInitialElectricMeter(), meters.electric());
         validateMeter("nước", req.getInitialWaterMeter(), meters.water());
@@ -149,6 +155,9 @@ public class CheckinInspectionService {
         }
 
         CheckinInspection saved = repository.save(inspection);
+        if (contract != null) {
+            contract.setHandoverDate(day);
+        }
         return toDTO(saved);
     }
 

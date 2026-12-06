@@ -78,7 +78,7 @@ class CheckoutServiceTest {
     @BeforeEach
     void setUp() {
         service = new CheckoutService(checkoutRepo, inspectionRepo, voucherRepo, resolver, actorResolver, debtService,
-                new ContractEndService(publisher), meterService);
+                new ContractEndService(publisher, em), meterService);
         ReflectionTestUtils.setField(service, "em", em);
         room = new Room();
         room.setRoomId(7);
@@ -203,6 +203,7 @@ class CheckoutServiceTest {
         assertEquals("TERMINATED", contract.getStatus());
         assertEquals("VACANT", room.getStatus());
         assertEquals("FINALIZED", request.getStatus());
+        assertEquals(request.getExpectedCheckoutDate(), contract.getActualEndDate());
         ArgumentCaptor<ContractEndedEvent> ev = ArgumentCaptor.forClass(ContractEndedEvent.class);
         verify(publisher).publishEvent(ev.capture());
         assertEquals(120, ev.getValue().finalElectric());

@@ -76,24 +76,20 @@ export async function tenantsPage(view: HTMLElement): Promise<void> {
 
 interface FullTenant {
   dob?: string | null; permanentAddress?: string | null; emergencyContactName?: string | null; emergencyContactPhone?: string | null;
-  residenceStartDate?: string | null; residenceEndDate?: string | null; isVerified?: boolean | null; frontImageUrl?: string | null; backImageUrl?: string | null;
+  isVerified?: boolean | null; frontImageUrl?: string | null; backImageUrl?: string | null;
 }
 
-/** Các trường hồ sơ ngoài tên/SĐT/CCCD: ngày sinh, địa chỉ, người liên hệ khẩn cấp, ngày bắt đầu/kết thúc cư trú. */
+/** Các trường hồ sơ ngoài tên/SĐT/CCCD: ngày sinh, địa chỉ, người liên hệ khẩn cấp. */
 function profileFields(init: FullTenant = {}) {
   const dob = input({ type: 'date', value: init.dob ?? '', 'aria-label': 'Ngày sinh' });
   const addr = input({ value: init.permanentAddress ?? '', maxlength: '255', placeholder: 'Không bắt buộc', 'aria-label': 'Địa chỉ thường trú' });
   const emName = input({ value: init.emergencyContactName ?? '', maxlength: '100', placeholder: 'Không bắt buộc', 'aria-label': 'Người liên hệ khẩn cấp' });
   const emPhone = input({ type: 'tel', value: init.emergencyContactPhone ?? '', maxlength: '20', placeholder: 'Không bắt buộc', 'aria-label': 'SĐT liên hệ khẩn cấp' });
-  const from = input({ type: 'date', value: init.residenceStartDate ?? '', 'aria-label': 'Ngày bắt đầu cư trú' });
-  const to = input({ type: 'date', value: init.residenceEndDate ?? '', 'aria-label': 'Ngày kết thúc cư trú' });
   const node = h('div', { class: 'form-grid' }, field('Ngày sinh', dob), field('Địa chỉ thường trú', addr), field('Người liên hệ khẩn cấp', emName),
-    field('SĐT liên hệ khẩn cấp', emPhone), field('Bắt đầu cư trú', from), field('Kết thúc cư trú', to));
-  const check = (): string | null => (from.value && to.value && to.value < from.value ? 'Ngày kết thúc cư trú không được trước ngày bắt đầu.' : null);
-  const body = () => ({ dob: dob.value || null, permanentAddress: addr.value.trim(), emergencyContactName: emName.value.trim(), emergencyContactPhone: emPhone.value.trim(),
-    residenceStartDate: from.value || null, residenceEndDate: to.value || null });
-  const set = (v: FullTenant) => { dob.value = v.dob ?? ''; addr.value = v.permanentAddress ?? ''; emName.value = v.emergencyContactName ?? ''; emPhone.value = v.emergencyContactPhone ?? ''; from.value = v.residenceStartDate ?? ''; to.value = v.residenceEndDate ?? ''; };
-  return { node, check, body, set };
+    field('SĐT liên hệ khẩn cấp', emPhone));
+  const body = () => ({ dob: dob.value || null, permanentAddress: addr.value.trim(), emergencyContactName: emName.value.trim(), emergencyContactPhone: emPhone.value.trim() });
+  const set = (v: FullTenant) => { dob.value = v.dob ?? ''; addr.value = v.permanentAddress ?? ''; emName.value = v.emergencyContactName ?? ''; emPhone.value = v.emergencyContactPhone ?? ''; };
+  return { node, body, set };
 }
 
 /** CCCD hai mặt + xác minh hồ sơ (UC32). */
@@ -124,7 +120,7 @@ function idCardBox(tenantId: number): HTMLElement {
     }));
     box.replaceChildren(err,
       dl([['Ngày sinh', date(t.dob ?? undefined)], ['Địa chỉ thường trú', t.permanentAddress || '–'], ['Liên hệ khẩn cấp', [t.emergencyContactName, t.emergencyContactPhone].filter(Boolean).join(' · ') || '–'],
-        ['Cư trú', t.residenceStartDate ? `${date(t.residenceStartDate)} – ${t.residenceEndDate ? date(t.residenceEndDate) : 'hiện nay'}` : '–'], ['Xác minh', ver]]),
+        ['Xác minh', ver]]),
       h('div', { style: 'display:flex;gap:12px;flex-wrap:wrap' }, h('figure', { style: 'margin:0' }, await img(t.frontImageUrl, 'CCCD mặt trước'), h('figcaption', { class: 'muted' }, 'Mặt trước')),
         h('figure', { style: 'margin:0' }, await img(t.backImageUrl, 'CCCD mặt sau'), h('figcaption', { class: 'muted' }, 'Mặt sau'))),
       h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, front, back, up));
@@ -147,7 +143,7 @@ function open(t: LiveTenant, accounts: Accounts, refresh: () => void, updateResi
   d.body.append(
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, t.roomCode ? plate(t.roomCode, 'lg') : null),
     dl([['Điện thoại', t.phone], ['Email', t.email ?? '–'], ['CCCD', t.idNumber], ['Nghề nghiệp', t.job], ['Ở từ', date(t.since)], ['Hợp đồng', t.contract ? t.contract.contractCode : 'Chưa có']]),
-    h('section', null, h('h3', { style: 'margin-bottom:10px' }, 'Hồ sơ cư trú và CCCD'), idCardBox(t.tenantId)),
+    h('section', null, h('h3', { style: 'margin-bottom:10px' }, 'Hồ sơ và CCCD'), idCardBox(t.tenantId)),
     h('section', null, h('h3', null, 'Tạm trú'), primaryResidenceBox(t.tenantId, undefined, (rows) => {
       if (rows) updateResidence(rows);
     })),
@@ -246,8 +242,6 @@ function editTenant(t: LiveTenant, done: () => void): void {
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
     if (!name.value.trim() || !phone.value.trim() || !cccd.value.trim()) { err.replaceChildren(formError('Họ tên, số điện thoại và số CCCD không được để trống.')); return; }
-    const bad = prof.check();
-    if (bad) { err.replaceChildren(formError(bad)); return; }
     try {
       // email, nghề nghiệp để trống thì gửi chuỗi rỗng (xóa); backend giữ nguyên trường không gửi
       await api.put(`/api/chi/tenants/${t.tenantId}`, { fullName: name.value.trim(), phoneNumber: phone.value.trim(), identityNumber: cccd.value.trim(), email: email.value.trim(), occupation: job.value.trim(), ...prof.body() });
@@ -298,8 +292,6 @@ export function addTenant(done: (created?: { tenantId: number }) => void): void 
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
     if (!name.value.trim() || !phone.value.trim() || !cccd.value.trim()) { err.replaceChildren(formError('Nhập đủ họ tên, số điện thoại và số CCCD.')); return; }
-    const bad = prof.check();
-    if (bad) { err.replaceChildren(formError(bad)); return; }
     try {
       const created = await api.post<{ tenantId: number }>('/api/chi/tenants', {
         ...prof.body(),
