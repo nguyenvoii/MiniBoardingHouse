@@ -1,6 +1,7 @@
 package com.group7.minihouse.chi.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.group7.minihouse.chi.dto.CheckinInspectionDTO;
+import com.group7.minihouse.chi.entity.CheckinInspection;
 import com.group7.minihouse.chi.repository.CheckinInspectionRepository;
 import com.group7.minihouse.chi.repository.RoomRepository;
 import com.group7.minihouse.shared.entity.RentalContract;
@@ -76,16 +78,40 @@ class CheckinInspectionServiceTest {
     }
 
     @Test
-    void luuLaiBienBanSauKhiXoa_ghiDeNgayBanGiaoCu() {
-        contract.setHandoverDate(start.plusDays(2));
-        when(repo.existsById(4)).thenReturn(true);
+    void xoaBienBanCuoi_xoaNgayBanGiaoVaLuuLaiLayNgayMoi() {
+        var inspection = inspectionToDelete(start.plusDays(2));
+        when(repo.findLatestCheckinDateExcluding(3, 4)).thenReturn(Optional.empty());
         stubSave(start);
 
         service.delete(4);
+        verify(repo).delete(inspection);
+        assertNull(contract.getHandoverDate());
+
         service.create(request(start));
 
-        verify(repo).deleteById(4);
         assertEquals(start, contract.getHandoverDate());
+    }
+
+    @Test
+    void xoaBienBan_layNgayBanGiaoTuBienBanMoiNhatConLai() {
+        var inspection = inspectionToDelete(start.plusDays(3));
+        LocalDate latestRemaining = start.plusDays(1);
+        when(repo.findLatestCheckinDateExcluding(3, 4)).thenReturn(Optional.of(latestRemaining));
+
+        service.delete(4);
+
+        verify(repo).delete(inspection);
+        assertEquals(latestRemaining, contract.getHandoverDate());
+    }
+
+    private CheckinInspection inspectionToDelete(LocalDate day) {
+        var inspection = new CheckinInspection();
+        inspection.setInspectionId(4);
+        inspection.setContract(contract);
+        inspection.setCheckinDate(day);
+        contract.setHandoverDate(day);
+        when(repo.findById(4)).thenReturn(Optional.of(inspection));
+        return inspection;
     }
 
     @SuppressWarnings("unchecked")

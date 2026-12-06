@@ -170,10 +170,15 @@ public class CheckinInspectionService {
 
     @Transactional
     public void delete(Integer id) {
-        if (!repository.existsById(id)) {
-            throw new BusinessException("Không tìm thấy biên bản nhận phòng #" + id);
+        CheckinInspection inspection = repository.findById(id)
+                .orElseThrow(() -> new BusinessException("Không tìm thấy biên bản nhận phòng #" + id));
+        RentalContract contract = inspection.getContract();
+        if (contract != null) {
+            entityManager.refresh(contract, LockModeType.PESSIMISTIC_WRITE);
+            LocalDate latest = repository.findLatestCheckinDateExcluding(contract.getContractId(), id).orElse(null);
+            contract.setHandoverDate(latest);
         }
-        repository.deleteById(id);
+        repository.delete(inspection);
     }
 
     private CheckinInspectionDTO toDTO(CheckinInspection e) {

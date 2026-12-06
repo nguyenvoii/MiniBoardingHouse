@@ -141,7 +141,8 @@ public class OccupancyService {
                     + room.getMaxOccupants() + " người (tính cả người đứng tên hợp đồng)");
         }
         LocalDate startDate = req.startDate() != null ? req.startDate() : LocalDate.now(clock);
-        validateResidentDates(roomId, startDate, req.endDate());
+        validateResidentContractDates(roomId, startDate, req.endDate());
+        validateResidentDateOrder(startDate, req.endDate());
         RoomResident r = new RoomResident();
         r.setRoom(room);
         fill(r, req, name);
@@ -159,7 +160,8 @@ public class OccupancyService {
         String name = name(req);
         LocalDate startDate = req.startDate() != null ? req.startDate() : r.getStartDate();
         LocalDate endDate = req.endDate() != null ? req.endDate() : r.getEndDate();
-        validateResidentDates(r.getRoom().getRoomId(), startDate, endDate);
+        validateResidentContractDates(r.getRoom().getRoomId(), req.startDate(), req.endDate());
+        validateResidentDateOrder(startDate, endDate);
         fill(r, req, name);
         r.setStartDate(startDate);
         r.setEndDate(endDate);
@@ -167,7 +169,10 @@ public class OccupancyService {
         return residentResponse(r);
     }
 
-    private void validateResidentDates(Integer roomId, LocalDate startDate, LocalDate endDate) {
+    private void validateResidentContractDates(Integer roomId, LocalDate startDate, LocalDate endDate) {
+        if (startDate == null && endDate == null) {
+            return;
+        }
         RentalContract contract = em.createQuery("""
                 select c from RentalContract c where c.room.roomId = :roomId
                 and c.status in ('ACTIVE','EXPIRING_SOON','EXPIRED')
@@ -176,12 +181,17 @@ public class OccupancyService {
                 .getResultList().stream().findFirst().orElse(null);
         if (contract != null) {
             LocalDate latest = "EXPIRED".equals(contract.getStatus()) ? null : contract.getEndDate();
-            validateContractDate(startDate, contract.getStartDate(), latest, "Ngày vào ở");
+            if (startDate != null) {
+                validateContractDate(startDate, contract.getStartDate(), latest, "Ngày vào ở");
+            }
             if (endDate != null) {
                 validateContractDate(endDate, contract.getStartDate(), latest, "Ngày rời đi");
             }
         }
-        if (endDate != null && endDate.isBefore(startDate)) {
+    }
+
+    private static void validateResidentDateOrder(LocalDate startDate, LocalDate endDate) {
+        if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
             throw bad("Ngày rời đi phải từ ngày vào ở trở đi");
         }
     }

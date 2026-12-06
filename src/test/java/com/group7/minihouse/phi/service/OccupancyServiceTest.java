@@ -186,6 +186,49 @@ class OccupancyServiceTest {
     }
 
     @Test
+    void suaSoDienThoaiDuocKhiNgayDaLuuNamNgoaiHanHopDong() {
+        var contract = occupyingContract("ACTIVE");
+        var resident = activeResident();
+        LocalDate oldStart = contract.getStartDate().minusDays(1);
+        LocalDate oldEnd = contract.getEndDate().plusDays(1);
+        resident.setStartDate(oldStart);
+        resident.setEndDate(oldEnd);
+        var request = new ResidentRequest("Nguyễn An", "0901234567", null, null, null);
+
+        var result = service.updateResident(5, request, 5, "ip");
+
+        assertEquals("0901234567", result.phoneNumber());
+        assertEquals(oldStart, resident.getStartDate());
+        assertEquals(oldEnd, resident.getEndDate());
+    }
+
+    @Test
+    void suaNguoiOCungChanNgayVaoMoiNgoaiHanHopDong() {
+        var contract = occupyingContract("ACTIVE");
+        var resident = activeResident();
+
+        var error = assertThrows(BusinessException.class, () -> service.updateResident(5,
+                residentRequest(contract.getEndDate().plusDays(1), null), 5, "ip"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        assertEquals("Ngày vào ở phải nằm trong thời hạn hợp đồng (15/11/2026 - 17/11/2026)", error.getMessage());
+        assertEquals(today, resident.getStartDate());
+    }
+
+    @Test
+    void suaNguoiOCungChanNgayRoiMoiTruocNgayVaoDaLuu() {
+        var contract = occupyingContract("ACTIVE");
+        var resident = activeResident();
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.updateResident(5, residentRequest(null, contract.getStartDate()), 5, "ip"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        assertEquals("Ngày rời đi phải từ ngày vào ở trở đi", error.getMessage());
+        assertNull(resident.getEndDate());
+    }
+
+    @Test
     void suaNguoiOCungChanNgayRoiSauNgayHetHanKhiHopDongConHieuLuc() {
         var contract = occupyingContract("EXPIRING_SOON");
         var resident = activeResident();
