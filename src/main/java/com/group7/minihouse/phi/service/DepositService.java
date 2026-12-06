@@ -6,6 +6,7 @@ import com.group7.minihouse.shared.util.DepositLedger;
 import com.group7.minihouse.toan.dto.PaymentDtos.ReceiptRequest;
 import com.group7.minihouse.toan.service.ReceiptService;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -40,7 +41,8 @@ public class DepositService {
     @Transactional
     public DepositStatus collect(Integer contractId, BigDecimal amount, Integer actorId, String ip) {
         RentalContract c = load(contractId);
-        if (!LIVE.contains(c.getStatus())) {
+        em.refresh(c, LockModeType.PESSIMISTIC_WRITE);
+        if (!LIVE.contains(c.getStatus()) && !ContractLifecycle.PRE_EFFECTIVE.contains(c.getStatus())) {
             throw new BusinessException(HttpStatus.CONFLICT, "Hợp đồng không còn hiệu lực, không thu cọc thêm được");
         }
         if (amount == null || amount.signum() <= 0) {

@@ -11,15 +11,20 @@ import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TerminateRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TransferRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.UtilityTermsRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ChangeRequestResponse;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SignatureResponse;
 import com.group7.minihouse.phi.repository.ContractAdjustmentRepository;
+import com.group7.minihouse.phi.repository.ContractChangeRequestRepository;
+import com.group7.minihouse.phi.repository.ContractSignatureRepository;
+import com.group7.minihouse.phi.repository.ContractVersionRepository;
 import com.group7.minihouse.phi.repository.RentalContractRepository;
 import com.group7.minihouse.phi.repository.TenantReadRepository;
 import com.group7.minihouse.phi.repository.UserRepository;
 import com.group7.minihouse.shared.dto.PageResponse;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
+import com.group7.minihouse.shared.entity.ContractChangeRequest;
 import com.group7.minihouse.shared.entity.ContractTemplate;
 import com.group7.minihouse.shared.entity.RentalContract;
-import com.group7.minihouse.shared.entity.ResidentStayHistory;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.Tenant;
 import com.group7.minihouse.shared.entity.User;
@@ -31,21 +36,26 @@ import com.group7.minihouse.shared.util.DepositLedger;
 import com.group7.minihouse.toan.dto.MeterDtos.MoveOutRequest;
 import com.group7.minihouse.toan.service.MeterReadingService;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * UC41-51: hop dong thue phong. Trang thai: ACTIVE, EXPIRING_SOON, EXPIRED, TERMINATED (xem CHECK trong DB).
+ * UC41-51: hợp đồng thuê phòng, từ bản nháp đến khi hết hạn hoặc thanh lý.
  * Phong va khach thue la bang cua Chi nen doc/ghi qua EntityManager (Chi chua co service).
  * Moi thay doi quan trong ghi 1 dong contract_adjustments de tra cuoc lich su (UC47).
  */
@@ -55,10 +65,11 @@ public class ContractService {
     public static final String SIGNATURE_FOLDER = "signatures";
     public static final String SIGNATURE_URL_PREFIX = "/api/contracts/signatures/";
     static final long SIGNATURE_MAX_BYTES = 1024 * 1024;
-    private static final Set<String> LIVE = Set.of("ACTIVE", "EXPIRING_SOON");
+    static final Set<String> LIVE = Set.of("ACTIVE", "EXPIRING_SOON");
     /** Khách còn chiếm phòng: hợp đồng hết hạn (EXPIRED) mà chưa trả phòng/chấm dứt vẫn phải kết thúc được. */
     private static final Set<String> OCCUPYING = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED");
-    private static final Set<String> STATUSES = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED", "TERMINATED");
+    private static final Set<String> STATUSES = ContractLifecycle.ALLOWED.keySet();
+    private static final Set<String> EDITABLE = Set.of("DRAFT", "CHANGE_REQUESTED");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter CODE_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
 
@@ -73,12 +84,16 @@ public class ContractService {
     private final ActivityLogService activityLogService;
     private final ContractEndService endService;
     private final DepositService depositService;
+    private final ContractVersionRepository versions;
+    private final ContractSignatureRepository signatures;
+    private final ContractChangeRequestRepository changeRequests;
 
     public ContractService(RentalContractRepository repo, ContractAdjustmentRepository adjustmentRepo,
                            TenantReadRepository tenantRepo, UserRepository userRepo, EntityManager em,
                            FileStorage fileStorage, TableExporter exporter, MeterReadingService meterService,
                            ActivityLogService activityLogService, ContractEndService endService,
-                           DepositService depositService) {
+                           DepositService depositService, ContractVersionRepository versions,
+                           ContractSignatureRepository signatures, ContractChangeRequestRepository changeRequests) {
         this.endService = endService;
         this.depositService = depositService;
         this.repo = repo;
@@ -90,6 +105,9 @@ public class ContractService {
         this.exporter = exporter;
         this.meterService = meterService;
         this.activityLogService = activityLogService;
+        this.versions = versions;
+        this.signatures = signatures;
+        this.changeRequests = changeRequests;
     }
 
     // ------------------------------------------------------------------ UC41: lap hop dong
@@ -114,7 +132,7 @@ public class ContractService {
             throw conflict("Phòng " + room.getRoomCode() + " không ở trạng thái trống (VACANT)");
         }
         if (repo.countLiveByRoom(room.getRoomId(), 0) > 0) {
-            throw conflict("Phòng đã có hợp đồng còn hiệu lực");
+            throw conflict("Phòng đã có hợp đồng đang giữ chỗ hoặc còn ghi nhận khách ở");
         }
         ContractTemplate template = null;
         if (req.templateId() != null) {
@@ -146,15 +164,14 @@ public class ContractService {
         c.setPaymentCycleMonths(cycle);
         c.setPaymentDueDay(dueDay);
         c.setLateFeePerDay(req.lateFeePerDay() != null ? req.lateFeePerDay() : BigDecimal.ZERO);
-        c.setStatus("ACTIVE");
+        c.setStatus("DRAFT");
         c.setCreatedAt(LocalDateTime.now());
         RentalContract saved = repo.save(c);
-        saved.setPdfContractUrl("/api/contracts/" + saved.getContractId() + "/pdf");
-        room.setStatus("RENTED");
         audit(actorId, "CREATE_CONTRACT", "Lap hop dong " + saved.getContractCode(), ip);
         if (req.bookingId() != null) {
             linkBooking(req.bookingId(), saved, actorId, ip);
         }
+        saved.setPdfContractUrl("/api/contracts/" + saved.getContractId() + "/pdf");
         return toResponse(saved);
     }
 
@@ -194,19 +211,24 @@ public class ContractService {
     public PageResponse<ContractResponse> search(String keyword, String status, int page, int size) {
         String st = status == null ? "" : status.trim();
         if (!st.isEmpty() && !STATUSES.contains(st)) {
-            throw bad("Trạng thái không hợp lệ (ACTIVE, EXPIRING_SOON, EXPIRED, TERMINATED)");
+            throw bad("Trạng thái hợp đồng không hợp lệ");
         }
         int s = size < 1 ? 20 : Math.min(size, 100);
         PageRequest pageable = PageRequest.of(Math.min(Math.max(page, 0), 100_000), s,
                 Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "contractId")));
-        return new PageResponse<>(repo.search(likePattern(keyword), st, pageable).map(ContractService::toResponse));
+        var result = repo.search(likePattern(keyword), st, pageable);
+        var workflow = workflowDetails(result.getContent());
+        return new PageResponse<>(result.map(c -> toResponse(c, workflow)));
     }
 
     @Transactional(readOnly = true)
     public ContractDetail detail(Integer id) {
-        RentalContract c = load(id);
+        return detail(load(id));
+    }
+
+    private ContractDetail detail(RentalContract c) {
         List<AdjustmentResponse> adj = adjustmentRepo
-                .findByContractContractIdOrderByAdjustedAtDescAdjustmentIdDesc(id).stream()
+                .findByContractContractIdOrderByAdjustedAtDescAdjustmentIdDesc(c.getContractId()).stream()
                 .map(ContractService::toResponse).toList();
         return new ContractDetail(toResponse(c), adj);
     }
@@ -214,25 +236,37 @@ public class ContractService {
     /** Hop dong cua chinh nguoi thue (UC37). */
     @Transactional(readOnly = true)
     public List<ContractResponse> mine(Integer tenantId) {
-        return repo.findByTenantTenantIdOrderByStartDateDesc(tenantId).stream()
-                .map(ContractService::toResponse).toList();
+        var contracts = repo.findByTenantTenantIdOrderByStartDateDesc(tenantId).stream()
+                .filter(c -> !"DRAFT".equals(c.getStatus())).toList();
+        var workflow = workflowDetails(contracts);
+        return contracts.stream().map(c -> toResponse(c, workflow)).toList();
     }
 
     /** Nguoi thue chi duoc xem hop dong cua minh (dung cho /api/me/contracts/{id}). */
     @Transactional(readOnly = true)
     public ContractDetail detailOfTenant(Integer id, Integer tenantId) {
         RentalContract c = load(id);
-        if (!c.getTenant().getTenantId().equals(tenantId)) {
+        if ("DRAFT".equals(c.getStatus()) || !c.getTenant().getTenantId().equals(tenantId)) {
             throw BusinessException.notFound("Hợp đồng " + id);
         }
-        return detail(id);
+        return detail(c);
     }
 
     // ------------------------------------------------------------------ UC42-44: dieu khoan
 
     @Transactional
     public ContractResponse updatePricing(Integer id, PricingRequest req, Integer actorId, String ip) {
-        RentalContract c = liveContract(id);
+        RentalContract c = lock(id);
+        requireEditable(c);
+        applyPricing(c, req, actorId);
+        audit(actorId, "UPDATE_CONTRACT_PRICING", "Sua gia/coc/chu ky hop dong " + c.getContractCode(), ip);
+        return toResponse(c);
+    }
+
+    void applyPricing(RentalContract c, PricingRequest req, Integer actorId) {
+        if (req == null) {
+            throw bad("Thiếu thông tin giá hợp đồng");
+        }
         BigDecimal rent = req.monthlyRentPrice() != null ? req.monthlyRentPrice() : c.getMonthlyRentPrice();
         BigDecimal deposit = req.depositAmount() != null ? req.depositAmount() : c.getDepositAmount();
         int cycle = req.paymentCycleMonths() != null ? req.paymentCycleMonths() : c.getPaymentCycleMonths();
@@ -261,13 +295,21 @@ public class ContractService {
         c.setDepositAmount(deposit);
         c.setPaymentCycleMonths(cycle);
         c.setPaymentDueDay(dueDay);
-        audit(actorId, "UPDATE_CONTRACT_PRICING", "Sua gia/coc/chu ky hop dong " + c.getContractCode(), ip);
-        return toResponse(c);
     }
 
     @Transactional
     public ContractResponse updatePaymentTerms(Integer id, PaymentTermsRequest req, Integer actorId, String ip) {
-        RentalContract c = liveContract(id);
+        RentalContract c = lock(id);
+        requireEditable(c);
+        applyPaymentTerms(c, req, actorId);
+        audit(actorId, "UPDATE_CONTRACT_TERMS", "Sua dieu khoan thanh toan hop dong " + c.getContractCode(), ip);
+        return toResponse(c);
+    }
+
+    void applyPaymentTerms(RentalContract c, PaymentTermsRequest req, Integer actorId) {
+        if (req == null) {
+            throw bad("Thiếu điều khoản thanh toán");
+        }
         if (req.lateFeePerDay() != null) {
             if (req.lateFeePerDay().signum() < 0) {
                 throw bad("Tiền phạt trễ hạn mỗi ngày không được âm");
@@ -278,13 +320,18 @@ public class ContractService {
         if (req.depositRefundConditions() != null) {
             c.setDepositRefundConditions(req.depositRefundConditions().trim());
         }
-        audit(actorId, "UPDATE_CONTRACT_TERMS", "Sua dieu khoan thanh toan hop dong " + c.getContractCode(), ip);
-        return toResponse(c);
     }
 
     @Transactional
     public ContractResponse updateUtilityTerms(Integer id, UtilityTermsRequest req, Integer actorId, String ip) {
-        RentalContract c = liveContract(id);
+        RentalContract c = lock(id);
+        requireEditable(c);
+        applyUtilityTerms(c, req, actorId);
+        audit(actorId, "UPDATE_CONTRACT_UTILITY", "Sua dieu khoan dien nuoc hop dong " + c.getContractCode(), ip);
+        return toResponse(c);
+    }
+
+    void applyUtilityTerms(RentalContract c, UtilityTermsRequest req, Integer actorId) {
         if (req == null) {
             throw bad("Thiếu điều khoản hợp đồng");
         }
@@ -303,8 +350,6 @@ public class ContractService {
             record(c, "SERVICE_TERMS", c.getServiceTerms(), terms, actorId);
             c.setServiceTerms(terms);
         }
-        audit(actorId, "UPDATE_CONTRACT_UTILITY", "Sua dieu khoan dien nuoc hop dong " + c.getContractCode(), ip);
-        return toResponse(c);
     }
 
     private static String checkedUtilityTerms(String value) {
@@ -359,19 +404,25 @@ public class ContractService {
     /** Gui thong bao trong ung dung cho tai khoan cua khach thue (tim theo so dien thoai); khong co tai khoan thi bao ro. */
     @Transactional
     public String send(Integer id, Integer actorId, String ip) {
-        RentalContract c = liveContract(id);
+        RentalContract c = load(id);
+        requireLive(c);
         User user = userRepo.findByPhoneNumber(c.getTenant().getPhoneNumber().trim()).orElse(null);
-        audit(actorId, "SEND_CONTRACT", "Gui hop dong " + c.getContractCode() + " cho khach thue", ip);
+        return send(c, user, actorId, ip);
+    }
+
+    String send(RentalContract c, User user, Integer actorId, String ip) {
+        audit(actorId, "SEND_CONTRACT", "Gửi hợp đồng " + c.getContractCode() + " cho khách thuê", ip);
         if (user == null) {
             return "Khách thuê chưa có tài khoản, hãy cấp tài khoản (UC10) hoặc đưa bản PDF trực tiếp";
         }
         UserNotification n = new UserNotification();
         n.setUser(user);
-        n.setTitle("Hop dong cho ky");
-        n.setContent("Vui long xem va ky hop dong " + c.getContractCode());
+        n.setTitle("Hợp đồng chờ ký");
+        n.setContent("Vui lòng xem và ký hợp đồng " + c.getContractCode());
         n.setReferenceType("CONTRACT");
         n.setReferenceId(c.getContractId());
         n.setIsRead(false);
+        n.setCreatedAt(LocalDateTime.now());
         em.persist(n);
         return "Đã gửi thông báo cho khách thuê";
     }
@@ -383,27 +434,57 @@ public class ContractService {
         if (c.getDigitalSignatureUrl() != null) {
             throw conflict("Hợp đồng đã được ký");
         }
-        String name = fileStorage.saveImage(SIGNATURE_FOLDER, image, SIGNATURE_MAX_BYTES);
-        c.setDigitalSignatureUrl(SIGNATURE_URL_PREFIX + name);
-        record(c, "SIGNED", null, c.getDigitalSignatureUrl(), actorId);
-        audit(actorId, "SIGN_CONTRACT", "Ky hop dong " + c.getContractCode(), ip);
+        setTenantSignatureUrl(c, saveSignature(image), actorId, ip);
         return toResponse(c);
+    }
+
+    void setTenantSignatureUrl(RentalContract c, String url, Integer actorId, String ip) {
+        c.setDigitalSignatureUrl(url);
+        record(c, "SIGNED", null, c.getDigitalSignatureUrl(), actorId);
+        audit(actorId, "SIGN_CONTRACT", "Ký hợp đồng " + c.getContractCode(), ip);
+    }
+
+    String saveSignature(byte[] image) {
+        String name = fileStorage.saveImage(SIGNATURE_FOLDER, image, SIGNATURE_MAX_BYTES);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) {
+                        fileStorage.delete(SIGNATURE_FOLDER, name);
+                    }
+                }
+            });
+        }
+        return SIGNATURE_URL_PREFIX + name;
     }
 
     /** Nguoi thue chi duoc ky hop dong cua minh. */
     @Transactional
     public ContractResponse signByTenant(Integer id, Integer tenantId, byte[] image, Integer actorId, String ip) {
-        if (!load(id).getTenant().getTenantId().equals(tenantId)) {
-            throw BusinessException.notFound("Hợp đồng " + id);
+        return uploadLegacyTenantSignature(lockOfTenant(id, tenantId), image, actorId, ip);
+    }
+
+    ContractResponse uploadLegacyTenantSignature(RentalContract c, byte[] image, Integer actorId, String ip) {
+        requireLive(c);
+        if (c.getDigitalSignatureUrl() != null) {
+            throw conflict("Hợp đồng đã được ký");
         }
-        return sign(id, image, actorId, ip);
+        var legacy = signatures
+                .findFirstByContractContractIdAndPartyAndMethodAndAddendumIdIsNullAndSignatureUrlIsNullOrderByVersionNoDesc(
+                        c.getContractId(), "TENANT", "LEGACY")
+                .orElseThrow(() -> conflict("Hợp đồng không ở trạng thái chờ khách thuê ký"));
+        String url = saveSignature(image);
+        legacy.setSignatureUrl(url);
+        setTenantSignatureUrl(c, url, actorId, ip);
+        return toResponse(c);
     }
 
     // ------------------------------------------------------------------ UC48-49: gia han, dieu chinh
 
     @Transactional
     public ContractResponse extend(Integer id, ExtendRequest req, Integer actorId, String ip) {
-        RentalContract c = load(id);
+        RentalContract c = lock(id);
         if ("TERMINATED".equals(c.getStatus())) {
             throw conflict("Hợp đồng đã chấm dứt, không gia hạn được");
         }
@@ -428,11 +509,18 @@ public class ContractService {
 
     @Transactional
     public ContractResponse adjust(Integer id, AdjustRequest req, Integer actorId, String ip) {
-        RentalContract c = liveContract(id);
+        RentalContract c = lock(id);
         if (req == null || req.monthlyRentPrice() == null && req.tenantId() == null) {
+            requireLive(c);
             throw bad("Cần monthlyRentPrice hoặc tenantId");
         }
-        if (req.monthlyRentPrice() != null) {
+        if (req.monthlyRentPrice() == null) {
+            requireLive(c);
+        } else {
+            requireEditable(c);
+            if (req.tenantId() != null) {
+                requireLive(c);
+            }
             if (req.monthlyRentPrice().signum() <= 0) {
                 throw bad("Giá thuê phải lớn hơn 0");
             }
@@ -529,7 +617,7 @@ public class ContractService {
 
     @Transactional
     public ContractResponse terminate(Integer id, TerminateRequest req, Integer actorId, String ip) {
-        RentalContract c = load(id);
+        RentalContract c = lock(id);
         if (!OCCUPYING.contains(c.getStatus())) {
             throw conflict("Hợp đồng ở trạng thái " + c.getStatus() + ", không còn hiệu lực để thao tác");
         }
@@ -585,17 +673,41 @@ public class ContractService {
 
     // ------------------------------------------------------------------ noi bo
 
-    private RentalContract load(Integer id) {
+    RentalContract load(Integer id) {
         return repo.findById(id).orElseThrow(() -> BusinessException.notFound("Hợp đồng " + id));
     }
 
     /** Hop dong con hieu luc (ACTIVE/EXPIRING_SOON); het han hoac da cham dut thi khong sua duoc. */
     private RentalContract liveContract(Integer id) {
+        RentalContract c = lock(id);
+        requireLive(c);
+        return c;
+    }
+
+    RentalContract lock(Integer id) {
         RentalContract c = load(id);
+        em.refresh(c, LockModeType.PESSIMISTIC_WRITE);
+        return c;
+    }
+
+    RentalContract lockOfTenant(Integer id, Integer tenantId) {
+        RentalContract c = lock(id);
+        if (!c.getTenant().getTenantId().equals(tenantId)) {
+            throw BusinessException.notFound("Hợp đồng " + id);
+        }
+        return c;
+    }
+
+    private static void requireLive(RentalContract c) {
         if (!LIVE.contains(c.getStatus())) {
             throw conflict("Hợp đồng ở trạng thái " + c.getStatus() + ", không còn hiệu lực để thao tác");
         }
-        return c;
+    }
+
+    private static void requireEditable(RentalContract c) {
+        if (!EDITABLE.contains(c.getStatus())) {
+            throw conflict("Hợp đồng đã khóa, dùng phụ lục để thay đổi");
+        }
     }
 
     private Room room(Integer id) {
@@ -610,12 +722,13 @@ public class ContractService {
         return tenantRepo.findById(id).orElseThrow(() -> BusinessException.notFound("Khách thuê " + id));
     }
 
-    private void record(RentalContract c, String type, String oldValue, String newValue, Integer actorId) {
+    void record(RentalContract c, String type, String oldValue, String newValue, Integer actorId) {
         ContractAdjustment a = new ContractAdjustment();
         a.setContract(c);
         a.setAdjustmentType(type);
         a.setOldValue(limit(oldValue));
         a.setNewValue(limit(newValue));
+        a.setAdjustedAt(LocalDateTime.now());
         if (actorId != null) {
             a.setAdjustedBy(em.getReference(User.class, actorId));
         }
@@ -654,7 +767,7 @@ public class ContractService {
         }
     }
 
-    private void audit(Integer actorId, String action, String description, String ip) {
+    void audit(Integer actorId, String action, String description, String ip) {
         if (actorId != null) {
             activityLogService.log(actorId, action, description, ip);
         }
@@ -692,14 +805,48 @@ public class ContractService {
         return new BusinessException(HttpStatus.CONFLICT, m);
     }
 
-    static ContractResponse toResponse(RentalContract c) {
+    private record WorkflowDetails(Map<Integer, Integer> versions, Map<Integer, List<SignatureResponse>> signatures,
+                                   Map<Integer, ContractChangeRequest> changeRequests) {}
+
+    ContractResponse toResponse(RentalContract c) {
+        return toResponse(c, workflowDetails(List.of(c)));
+    }
+
+    private WorkflowDetails workflowDetails(List<RentalContract> contracts) {
+        var ids = contracts.stream().filter(c -> !"DRAFT".equals(c.getStatus()))
+                .map(RentalContract::getContractId).toList();
+        if (ids.isEmpty()) {
+            return new WorkflowDetails(Map.of(), Map.of(), Map.of());
+        }
+        Map<Integer, Integer> versionNumbers = new HashMap<>();
+        for (var version : versions.findLatestNumbers(ids)) {
+            versionNumbers.put(version.getContractId(), version.getVersionNo());
+        }
+        Map<Integer, List<SignatureResponse>> signatureViews = new HashMap<>();
+        for (var signature : signatures.findLatestContractSignatures(ids)) {
+            signatureViews.computeIfAbsent(signature.getContract().getContractId(), id -> new ArrayList<>())
+                    .add(new SignatureResponse(signature.getParty(), signature.getSignedAt(), signature.getMethod()));
+        }
+        Map<Integer, ContractChangeRequest> openRequests = new HashMap<>();
+        for (var request : changeRequests.findByContractContractIdInAndStatusOrderByRequestIdDesc(ids, "OPEN")) {
+            openRequests.putIfAbsent(request.getContract().getContractId(), request);
+        }
+        return new WorkflowDetails(versionNumbers, signatureViews, openRequests);
+    }
+
+    private static ContractResponse toResponse(RentalContract c, WorkflowDetails workflow) {
+        Integer id = c.getContractId();
+        var request = workflow.changeRequests().get(id);
+        var open = request == null ? null : new ChangeRequestResponse(request.getRequestId(), request.getVersionNo(),
+                request.getClauseText(), request.getReason(), request.getCreatedAt());
         return new ContractResponse(c.getContractId(), c.getContractCode(), c.getRoom().getRoomId(),
                 c.getRoom().getRoomCode(), c.getTenant().getTenantId(), c.getTenant().getFullName(),
                 c.getTemplate() == null ? null : c.getTemplate().getTemplateId(), c.getStartDate(), c.getEndDate(),
                 c.getMonthlyRentPrice(), c.getDepositAmount(), c.getPaymentCycleMonths(), c.getPaymentDueDay(),
                 c.getLateFeePerDay(), c.getElectricTerms(), c.getWaterTerms(), c.getServiceTerms(),
                 c.getDepositRefundConditions(),
-                c.getDigitalSignatureUrl(), c.getPdfContractUrl(), c.getStatus(), c.getCreatedAt());
+                c.getDigitalSignatureUrl(), c.getPdfContractUrl(), c.getStatus(), c.getCreatedAt(),
+                workflow.versions().get(id), List.copyOf(workflow.signatures().getOrDefault(id, List.of())), open);
     }
 
     static AdjustmentResponse toResponse(ContractAdjustment a) {

@@ -22,9 +22,9 @@ public final class ContractLifecycle {
             "TERMINATED", Set.of(),
             "CANCELLED", Set.of());
 
-    static final Set<String> PRE_EFFECTIVE =
+    public static final Set<String> PRE_EFFECTIVE =
             Set.of("DRAFT", "PENDING_TENANT_SIGN", "CHANGE_REQUESTED", "PENDING_LANDLORD_SIGN");
-    static final Set<String> OCCUPYING_ALL;
+    public static final Set<String> OCCUPYING_ALL;
 
     static {
         Set<String> occupying = new HashSet<>(PRE_EFFECTIVE);

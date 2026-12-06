@@ -10,7 +10,12 @@ import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TerminateRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TransferRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.UtilityTermsRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.CancelRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ChangeRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ReviseRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SubmitResponse;
 import com.group7.minihouse.phi.service.ContractService;
+import com.group7.minihouse.phi.service.ContractWorkflowService;
 import com.group7.minihouse.shared.dto.ApiResponse;
 import com.group7.minihouse.shared.dto.PageResponse;
 import com.group7.minihouse.shared.export.TableExporter;
@@ -47,12 +52,15 @@ import org.springframework.web.multipart.MultipartFile;
 public class ContractController {
 
     private static final String STAFF = "hasAnyRole('LANDLORD','MANAGER')";
+    private static final String WORKFLOW_STAFF = "hasAnyRole('LANDLORD','MANAGER','CASHIER','METER_READER')";
 
     private final ContractService service;
+    private final ContractWorkflowService workflow;
     private final FileStorage fileStorage;
 
-    public ContractController(ContractService service, FileStorage fileStorage) {
+    public ContractController(ContractService service, ContractWorkflowService workflow, FileStorage fileStorage) {
         this.service = service;
+        this.workflow = workflow;
         this.fileStorage = fileStorage;
     }
 
@@ -117,6 +125,43 @@ public class ContractController {
         return ApiResponse.ok(service.send(id, actor(user), http.getRemoteAddr()), null);
     }
 
+    @PostMapping("/api/contracts/{id}/submit")
+    @PreAuthorize(WORKFLOW_STAFF)
+    public ApiResponse<SubmitResponse> submit(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user,
+                                             HttpServletRequest http) {
+        return ApiResponse.ok(workflow.submit(id, actor(user), http.getRemoteAddr()));
+    }
+
+    @PutMapping("/api/contracts/{id}/revise")
+    @PreAuthorize(WORKFLOW_STAFF)
+    public ApiResponse<ContractResponse> revise(@PathVariable Integer id, @RequestBody ReviseRequest req,
+                                                @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
+        return ApiResponse.ok(workflow.revise(id, req, actor(user), http.getRemoteAddr()));
+    }
+
+    @PostMapping(value = "/api/contracts/{id}/sign-in-person", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize(WORKFLOW_STAFF)
+    public ApiResponse<ContractResponse> signInPerson(@PathVariable Integer id, @RequestParam("image") MultipartFile image,
+                                                      @AuthenticationPrincipal AuthUser user, HttpServletRequest http)
+            throws IOException {
+        return ApiResponse.ok(workflow.signInPerson(id, image.getBytes(), actor(user), http.getRemoteAddr()));
+    }
+
+    @PostMapping(value = "/api/contracts/{id}/landlord-sign", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('LANDLORD','MANAGER')")
+    public ApiResponse<ContractResponse> landlordSign(@PathVariable Integer id, @RequestParam("image") MultipartFile image,
+                                                      @AuthenticationPrincipal AuthUser user, HttpServletRequest http)
+            throws IOException {
+        return ApiResponse.ok(workflow.signAsLandlord(id, image.getBytes(), actor(user), http.getRemoteAddr()));
+    }
+
+    @PostMapping("/api/contracts/{id}/cancel")
+    @PreAuthorize(STAFF)
+    public ApiResponse<ContractResponse> cancel(@PathVariable Integer id, @RequestBody CancelRequest req,
+                                                @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
+        return ApiResponse.ok(workflow.cancel(id, req.reason(), actor(user), http.getRemoteAddr()));
+    }
+
     /** Nhan vien ky thay (khi khach ky giay tai quay): form-data, truong "file" la anh chu ky (toi da 1 MB). */
     @PostMapping(value = "/api/contracts/{id}/sign", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize(STAFF)
@@ -178,12 +223,21 @@ public class ContractController {
         return ApiResponse.ok(service.detailOfTenant(id, CurrentUser.requireTenantId(user)));
     }
 
+    @PostMapping("/api/me/contracts/{id}/change-request")
+    @PreAuthorize("hasRole('TENANT')")
+    public ApiResponse<ContractResponse> requestChange(@PathVariable Integer id, @RequestBody ChangeRequest req,
+                                                       @AuthenticationPrincipal AuthUser user) {
+        return ApiResponse.ok(workflow.requestChange(id, CurrentUser.requireTenantId(user), req.clauseText(),
+                req.reason()));
+    }
+
     @PostMapping(value = "/api/me/contracts/{id}/sign", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<ContractResponse> mineSign(@PathVariable Integer id, @RequestParam("file") MultipartFile file,
+                                                  @RequestParam(value = "versionNo", required = false) Integer versionNo,
                                                   @AuthenticationPrincipal AuthUser user, HttpServletRequest http)
             throws IOException {
-        return ApiResponse.ok(service.signByTenant(id, CurrentUser.requireTenantId(user), file.getBytes(),
-                CurrentUser.requireUserId(user), http.getRemoteAddr()));
+        return ApiResponse.ok(workflow.signByTenant(id, CurrentUser.requireTenantId(user), file.getBytes(),
+                CurrentUser.requireUserId(user), versionNo, http.getRemoteAddr()));
     }
 
     private static ResponseEntity<byte[]> pdfResponse(byte[] data, Integer id) {

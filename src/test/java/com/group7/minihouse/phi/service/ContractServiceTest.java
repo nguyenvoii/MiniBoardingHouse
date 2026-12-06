@@ -19,6 +19,9 @@ import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TerminateRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TransferRequest;
 import com.group7.minihouse.phi.repository.ContractAdjustmentRepository;
+import com.group7.minihouse.phi.repository.ContractChangeRequestRepository;
+import com.group7.minihouse.phi.repository.ContractSignatureRepository;
+import com.group7.minihouse.phi.repository.ContractVersionRepository;
 import com.group7.minihouse.phi.repository.RentalContractRepository;
 import com.group7.minihouse.phi.repository.TenantReadRepository;
 import com.group7.minihouse.phi.repository.UserRepository;
@@ -64,6 +67,9 @@ class ContractServiceTest {
     @Mock Query query;
     @Mock org.springframework.context.ApplicationEventPublisher publisher;
     @Mock DepositService depositService;
+    @Mock ContractVersionRepository versions;
+    @Mock ContractSignatureRepository signatures;
+    @Mock ContractChangeRequestRepository changeRequests;
 
     ContractService service;
     Room room;
@@ -73,7 +79,8 @@ class ContractServiceTest {
     @BeforeEach
     void setUp() {
         service = new ContractService(repo, adjustmentRepo, tenantRepo, userRepo, em, fileStorage, exporter,
-                meterService, activityLogService, new ContractEndService(publisher), depositService);
+                meterService, activityLogService, new ContractEndService(publisher), depositService,
+                versions, signatures, changeRequests);
         room = room(1, "P101", "VACANT");
         room2 = room(2, "P102", "VACANT");
         tenant = new Tenant();
@@ -105,7 +112,7 @@ class ContractServiceTest {
         return r;
     }
 
-    private RentalContract live(String status) {
+    private RentalContract contractWithStatus(String status) {
         RentalContract c = new RentalContract();
         c.setContractId(100);
         c.setContractCode("HD1");
@@ -118,7 +125,7 @@ class ContractServiceTest {
         c.setPaymentCycleMonths(1);
         c.setPaymentDueDay(5);
         c.setStatus(status);
-        room.setStatus("RENTED");
+        room.setStatus(ContractLifecycle.PRE_EFFECTIVE.contains(status) ? "VACANT" : "RENTED");
         when(repo.findById(100)).thenReturn(Optional.of(c));
         return c;
     }
@@ -128,13 +135,13 @@ class ContractServiceTest {
     }
 
     @Test
-    void createTakesDefaultsFromRoomAndMarksRoomRented() {
+    void createTakesDefaultsFromRoomAndKeepsRoomVacant() {
         ContractResponse r = service.create(req(LocalDate.of(2026, 3, 1), LocalDate.of(2027, 3, 1)), 5, "ip");
-        assertEquals("ACTIVE", r.status());
+        assertEquals("DRAFT", r.status());
         assertEquals(new BigDecimal("3000000"), r.monthlyRentPrice());
         assertEquals(1, r.paymentCycleMonths());
         assertEquals(5, r.paymentDueDay());
-        assertEquals("RENTED", room.getStatus());
+        assertEquals("VACANT", room.getStatus());
         assertEquals("HD20260301-P101", r.contractCode());
         ArgumentCaptor<RentalContract> saved = ArgumentCaptor.forClass(RentalContract.class);
         verify(repo).save(saved.capture());
@@ -177,7 +184,7 @@ class ContractServiceTest {
 
     @Test
     void pricingChangeIsRecordedInHistory() {
-        RentalContract c = live("ACTIVE");
+        RentalContract c = contractWithStatus("DRAFT");
         service.updatePricing(100, new PricingRequest(new BigDecimal("3500000"), null, null, 10), 5, "ip");
         assertEquals(new BigDecimal("3500000"), c.getMonthlyRentPrice());
         assertEquals(10, c.getPaymentDueDay());
@@ -190,14 +197,15 @@ class ContractServiceTest {
 
     @Test
     void pricingRejectsBadDueDay() {
-        live("ACTIVE");
-        assertThrows(BusinessException.class,
+        contractWithStatus("DRAFT");
+        var ex = assertThrows(BusinessException.class,
                 () -> service.updatePricing(100, new PricingRequest(null, null, null, 31), 5, "ip"));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
     }
 
     @Test
     void terminatedContractCannotBeEdited() {
-        live("TERMINATED");
+        contractWithStatus("TERMINATED");
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.updatePricing(100, new PricingRequest(new BigDecimal("1"), null, null, null), 5, "ip"));
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
@@ -205,7 +213,7 @@ class ContractServiceTest {
 
     @Test
     void extendMovesEndDateAndReactivates() {
-        RentalContract c = live("EXPIRING_SOON");
+        RentalContract c = contractWithStatus("EXPIRING_SOON");
         ContractResponse r = service.extend(100, new ExtendRequest(LocalDate.of(2027, 6, 30)), 5, "ip");
         assertEquals(LocalDate.of(2027, 6, 30), r.endDate());
         assertEquals("ACTIVE", c.getStatus());
@@ -213,14 +221,14 @@ class ContractServiceTest {
 
     @Test
     void extendRejectsEarlierDate() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         assertThrows(BusinessException.class,
                 () -> service.extend(100, new ExtendRequest(LocalDate.of(2026, 6, 30)), 5, "ip"));
     }
 
     @Test
     void extendExpiredContractFailsWhenRoomTakenByAnother() {
-        RentalContract c = live("EXPIRED");
+        RentalContract c = contractWithStatus("EXPIRED");
         room.setStatus("RENTED");
         when(repo.countLiveByRoom(1, 100)).thenReturn(1L);
         assertThrows(BusinessException.class,
@@ -229,28 +237,35 @@ class ContractServiceTest {
     }
 
     @Test
-    void adjustChangesPriceAndTenantAndClearsSignature() {
-        RentalContract c = live("ACTIVE");
+    void adjustChangesTenantAndClearsSignatureForLiveContract() {
+        RentalContract c = contractWithStatus("ACTIVE");
         c.setDigitalSignatureUrl("/x");
         Tenant t2 = new Tenant();
         t2.setTenantId(8);
         t2.setFullName("B");
         when(tenantRepo.findById(8)).thenReturn(Optional.of(t2));
-        service.adjust(100, new AdjustRequest(new BigDecimal("3200000"), 8), 5, "ip");
+        service.adjust(100, new AdjustRequest(null, 8), 5, "ip");
         assertEquals(8, c.getTenant().getTenantId());
-        assertEquals(new BigDecimal("3200000"), c.getMonthlyRentPrice());
+        assertEquals(new BigDecimal("3000000"), c.getMonthlyRentPrice());
         assertEquals(null, c.getDigitalSignatureUrl());
     }
 
     @Test
+    void adjustChangesPriceForDraft() {
+        RentalContract c = contractWithStatus("DRAFT");
+        service.adjust(100, new AdjustRequest(new BigDecimal("3200000"), null), 5, "ip");
+        assertEquals(new BigDecimal("3200000"), c.getMonthlyRentPrice());
+    }
+
+    @Test
     void adjustNeedsAtLeastOneField() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         assertThrows(BusinessException.class, () -> service.adjust(100, new AdjustRequest(null, null), 5, "ip"));
     }
 
     @Test
     void transferSwapsRoomStatusesAndMovesResidents() {
-        RentalContract c = live("ACTIVE");
+        RentalContract c = contractWithStatus("ACTIVE");
         service.transferRoom(100, new TransferRequest(2, null, null, null), 5, "ip");
         assertEquals(2, c.getRoom().getRoomId());
         assertEquals("VACANT", room.getStatus());
@@ -259,7 +274,7 @@ class ContractServiceTest {
 
     @Test
     void transferRejectsOccupiedTargetAndSameRoom() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         room2.setStatus("RENTED");
         assertThrows(BusinessException.class,
                 () -> service.transferRoom(100, new TransferRequest(2, null, null, null), 5, "ip"));
@@ -269,14 +284,14 @@ class ContractServiceTest {
 
     @Test
     void transferRejectsHalfFilledMeterClosing() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         assertThrows(BusinessException.class,
                 () -> service.transferRoom(100, new TransferRequest(2, 9, 100, null), 5, "ip"));
     }
 
     @Test
     void transferClosesMetersWhenGiven() {
-        RentalContract contract = live("ACTIVE");
+        RentalContract contract = contractWithStatus("ACTIVE");
         when(meterService.recordMoveOut(any())).thenReturn(new com.group7.minihouse.toan.dto.MeterDtos.ReadingResponse(
                 77, 9, 1, "P101", 0, 100, 100, 0, 50, 50, null, null, false));
         var closing = new com.group7.minihouse.shared.entity.MeterReading();
@@ -290,7 +305,7 @@ class ContractServiceTest {
 
     @Test
     void terminateFreesRoomAndPublishesTheSharedEndEvent() {
-        RentalContract c = live("ACTIVE");
+        RentalContract c = contractWithStatus("ACTIVE");
         ContractResponse r = service.terminate(100, new TerminateRequest("Khach chuyen di noi khac", "P101"), 5, "ip");
         assertEquals("TERMINATED", r.status());
         assertEquals("VACANT", room.getStatus());
@@ -305,7 +320,7 @@ class ContractServiceTest {
 
     @Test
     void terminateWorksForExpiredContractToo() {
-        RentalContract c = live("EXPIRED");
+        RentalContract c = contractWithStatus("EXPIRED");
         ContractResponse r = service.terminate(100, new TerminateRequest("Khach da don di tu truoc", "P101"), 5, "ip");
         assertEquals("TERMINATED", r.status());
         assertEquals("VACANT", room.getStatus());
@@ -318,7 +333,7 @@ class ContractServiceTest {
 
     @Test
     void terminateBlockedWhileCheckoutRequestIsOpen() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         when(query.getResultList()).thenReturn(List.of(5));
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.terminate(100, new TerminateRequest("Khach chuyen di noi khac", "P101"), 5, "ip"));
@@ -327,7 +342,7 @@ class ContractServiceTest {
 
     @Test
     void terminateWithFinalMetersValidatesThemFirst() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         org.mockito.Mockito.doThrow(new BusinessException("Chi so dien cuoi nho hon ky truoc"))
                 .when(meterService).validateFinalReading(eq(1), any(LocalDate.class), eq(10), eq(5));
         assertThrows(BusinessException.class, () -> service.terminate(100,
@@ -337,11 +352,12 @@ class ContractServiceTest {
 
     @Test
     void lowerDepositThanCollectedIsRejected() {
-        live("ACTIVE");
+        contractWithStatus("CHANGE_REQUESTED");
         when(query.getSingleResult()).thenReturn(new BigDecimal("3000000")); // da thu 3.000.000
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.updatePricing(100, new PricingRequest(null, new BigDecimal("2000000"), null, null), 5, "ip"));
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+        assertTrue(ex.getMessage().contains("thấp hơn số đã thu"));
     }
 
     @Test
@@ -352,8 +368,9 @@ class ContractServiceTest {
         booking.setStatus("APPROVED");
         booking.setDepositPaid(new BigDecimal("1000000"));
         when(em.find(com.group7.minihouse.shared.entity.BookingRequest.class, 9)).thenReturn(booking);
-        service.create(new CreateContractRequest(1, 7, null, LocalDate.of(2026, 3, 1), LocalDate.of(2027, 3, 1),
+        var draft = service.create(new CreateContractRequest(1, 7, null, LocalDate.of(2026, 3, 1), LocalDate.of(2027, 3, 1),
                 null, null, null, null, null, 9), 5, "ip");
+        assertEquals("DRAFT", draft.status());
         verify(depositService).collect(100, new BigDecimal("1000000"), 5, "ip");
         assertEquals("CANCELLED", booking.getStatus());
     }
@@ -371,26 +388,26 @@ class ContractServiceTest {
 
     @Test
     void terminateNeedsReason() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         assertThrows(BusinessException.class, () -> service.terminate(100, new TerminateRequest("  ", "P101"), 5, "ip"));
     }
 
     @Test
     void terminateNeedsLongEnoughReason() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         assertThrows(BusinessException.class, () -> service.terminate(100, new TerminateRequest("ngan", "P101"), 5, "ip"));
     }
 
     @Test
     void terminateNeedsRoomCodeTyped() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         assertThrows(BusinessException.class, () -> service.terminate(100, new TerminateRequest("Khach chuyen di noi khac", "P999"), 5, "ip"));
         assertThrows(BusinessException.class, () -> service.terminate(100, new TerminateRequest("Khach chuyen di noi khac", null), 5, "ip"));
     }
 
     @Test
     void terminateWithCollectedDepositNeedsExplicitForfeit() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         when(query.getSingleResult()).thenReturn(BigDecimal.ZERO, new BigDecimal("3000000")); // không nợ, đã thu cọc
         BusinessException e = assertThrows(BusinessException.class, () -> service.terminate(100,
                 new TerminateRequest("Khach chuyen di noi khac", "P101"), 5, "ip"));
@@ -400,7 +417,7 @@ class ContractServiceTest {
 
     @Test
     void terminateForfeitingDepositEndsTheContractAndRecordsIt() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         when(query.getSingleResult()).thenReturn(BigDecimal.ZERO, new BigDecimal("3000000"));
         ContractResponse r = service.terminate(100,
                 new TerminateRequest("Khach chuyen di noi khac", "P101", null, null, true), 5, "ip");
@@ -418,14 +435,14 @@ class ContractServiceTest {
 
     @Test
     void terminateBlockedWhileUnpaidInvoices() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         when(query.getSingleResult()).thenReturn(new java.math.BigDecimal("1500000"));
         assertThrows(BusinessException.class, () -> service.terminate(100, new TerminateRequest("Khach chuyen di noi khac", "P101"), 5, "ip"));
     }
 
     @Test
     void signOnlyOnce() {
-        RentalContract c = live("ACTIVE");
+        RentalContract c = contractWithStatus("ACTIVE");
         when(fileStorage.saveImage(any(), any(), anyLong())).thenReturn("a.png");
         service.sign(100, new byte[] {1}, 5, "ip");
         assertEquals("/api/contracts/signatures/a.png", c.getDigitalSignatureUrl());
@@ -434,21 +451,21 @@ class ContractServiceTest {
 
     @Test
     void tenantCannotSeeOrSignSomeoneElsesContract() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         assertThrows(BusinessException.class, () -> service.detailOfTenant(100, 999));
         assertThrows(BusinessException.class, () -> service.signByTenant(100, 999, new byte[] {1}, 5, "ip"));
     }
 
     @Test
     void sendTellsWhenTenantHasNoAccount() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         when(userRepo.findByPhoneNumber("0900000001")).thenReturn(Optional.empty());
         assertTrue(service.send(100, 5, "ip").contains("chưa có tài khoản"));
     }
 
     @Test
     void sendCreatesNotificationWhenTenantHasAccount() {
-        live("ACTIVE");
+        contractWithStatus("ACTIVE");
         when(userRepo.findByPhoneNumber("0900000001")).thenReturn(Optional.of(new User()));
         service.send(100, 5, "ip");
         verify(em).persist(any(com.group7.minihouse.shared.entity.UserNotification.class));
@@ -456,7 +473,7 @@ class ContractServiceTest {
 
     @Test
     void pdfIsReadOnlyAndUrlIsSetAtCreation() {
-        RentalContract c = live("ACTIVE");
+        RentalContract c = contractWithStatus("ACTIVE");
         when(exporter.toTextPdf(any(), any())).thenReturn(new byte[] {1, 2});
         assertEquals(2, service.pdf(100, 5).length);
         service.pdf(100, 5);

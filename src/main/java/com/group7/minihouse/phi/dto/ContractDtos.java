@@ -1,5 +1,7 @@
 package com.group7.minihouse.phi.dto;
 
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ChangeRequestResponse;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SignatureResponse;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -66,7 +68,9 @@ public final class ContractDtos {
                                    BigDecimal depositAmount, Integer paymentCycleMonths, Integer paymentDueDay,
                                    BigDecimal lateFeePerDay, String electricTerms, String waterTerms, String serviceTerms,
                                    String depositRefundConditions, String digitalSignatureUrl,
-                                   String pdfContractUrl, String status, LocalDateTime createdAt) {}
+                                   String pdfContractUrl, String status, LocalDateTime createdAt,
+                                   Integer version, List<SignatureResponse> signatures,
+                                   ChangeRequestResponse openChangeRequest) {}
 
     public record AdjustmentResponse(Integer adjustmentId, String adjustmentType, String oldValue,
                                      String newValue, Integer adjustedBy, LocalDateTime adjustedAt) {}

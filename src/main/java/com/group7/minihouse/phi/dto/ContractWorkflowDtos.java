@@ -1,0 +1,29 @@
+package com.group7.minihouse.phi.dto;
+
+import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+public final class ContractWorkflowDtos {
+
+    private ContractWorkflowDtos() {}
+
+    public record SubmitResponse(ContractResponse contract, String temporaryPassword) {}
+
+    public record ChangeRequest(String clauseText, String reason) {}
+
+    public record CancelRequest(String reason) {}
+
+    /** Các trường bỏ trống giữ giá trị đang soạn. */
+    public record ReviseRequest(BigDecimal monthlyRentPrice, BigDecimal depositAmount,
+                                Integer paymentCycleMonths, Integer paymentDueDay, BigDecimal lateFeePerDay,
+                                String electricTerms, String waterTerms, String serviceTerms,
+                                String depositRefundConditions, LocalDate startDate, LocalDate endDate,
+                                String paymentMethod, String reason) {}
+
+    public record SignatureResponse(String party, LocalDateTime signedAt, String method) {}
+
+    public record ChangeRequestResponse(Integer requestId, Integer versionNo, String clauseText, String reason,
+                                        LocalDateTime createdAt) {}
+}

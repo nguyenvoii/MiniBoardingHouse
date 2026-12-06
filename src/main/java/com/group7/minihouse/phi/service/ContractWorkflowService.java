@@ -1,0 +1,315 @@
+package com.group7.minihouse.phi.service;
+
+import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
+import com.group7.minihouse.phi.dto.ContractDtos.PaymentTermsRequest;
+import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
+import com.group7.minihouse.phi.dto.ContractDtos.UtilityTermsRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ReviseRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SubmitResponse;
+import com.group7.minihouse.phi.repository.ContractChangeRequestRepository;
+import com.group7.minihouse.phi.repository.ContractSignatureRepository;
+import com.group7.minihouse.phi.repository.ContractVersionRepository;
+import com.group7.minihouse.shared.entity.ContractChangeRequest;
+import com.group7.minihouse.shared.entity.ContractSignature;
+import com.group7.minihouse.shared.entity.ContractVersion;
+import com.group7.minihouse.shared.entity.RentalContract;
+import com.group7.minihouse.shared.entity.Room;
+import com.group7.minihouse.shared.entity.User;
+import com.group7.minihouse.shared.exception.BusinessException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Set;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@Transactional
+public class ContractWorkflowService {
+
+    private static final Set<String> PAYMENT_METHODS = Set.of("CASH", "TRANSFER", "BOTH");
+    private static final String TENANT = "TENANT";
+    private static final String LANDLORD = "LANDLORD";
+
+    private final ContractService contracts;
+    private final ContractVersionRepository versions;
+    private final ContractSignatureRepository signatures;
+    private final ContractChangeRequestRepository changeRequests;
+    private final TenantAccountService tenantAccounts;
+    private final EntityManager em;
+
+    public ContractWorkflowService(ContractService contracts, ContractVersionRepository versions,
+                                   ContractSignatureRepository signatures, ContractChangeRequestRepository changeRequests,
+                                   TenantAccountService tenantAccounts, EntityManager em) {
+        this.contracts = contracts;
+        this.versions = versions;
+        this.signatures = signatures;
+        this.changeRequests = changeRequests;
+        this.tenantAccounts = tenantAccounts;
+        this.em = em;
+    }
+
+    public SubmitResponse submit(Integer contractId, Integer actorId, String ip) {
+        RentalContract c = contracts.lock(contractId);
+        requireStatus(c, "DRAFT");
+
+        // Hai hợp đồng của cùng một khách có thể được gửi đồng thời.
+        em.refresh(c.getTenant(), LockModeType.PESSIMISTIC_WRITE);
+        Integer tenantId = c.getTenant().getTenantId();
+        var account = tenantAccounts.accountInfo(tenantId);
+        Integer userId = account.userId();
+        String temporaryPassword = null;
+        if (!account.exists()) {
+            var created = tenantAccounts.createAccount(tenantId, actorId, ip);
+            userId = created.userId();
+            temporaryPassword = created.temporaryPassword();
+        }
+        if (versions.findFirstByContractContractIdOrderByVersionNoDesc(contractId).isEmpty()) {
+            saveVersion(c, 1, null, actorId);
+        }
+        ContractLifecycle.move(c, "PENDING_TENANT_SIGN");
+        contracts.record(c, "SUBMITTED", "DRAFT", c.getStatus(), actorId);
+        contracts.send(c, user(userId), actorId, ip);
+        return new SubmitResponse(contracts.toResponse(c), temporaryPassword);
+    }
+
+    public ContractResponse requestChange(Integer contractId, Integer tenantId, String clauseText, String reason) {
+        RentalContract c = contracts.lockOfTenant(contractId, tenantId);
+        requireStatus(c, "PENDING_TENANT_SIGN");
+        String clause = requiredText(clauseText, "Điều khoản cần sửa", 1000);
+        String why = requiredText(reason, "Lý do yêu cầu sửa", 500);
+        Integer requesterId = tenantAccounts.accountInfo(tenantId).userId();
+        if (requesterId == null) {
+            throw conflict("Khách thuê chưa có tài khoản để yêu cầu sửa hợp đồng");
+        }
+        var request = new ContractChangeRequest();
+        request.setContract(c);
+        request.setVersionNo(latestVersion(c));
+        request.setRequestedBy(user(requesterId));
+        request.setClauseText(clause);
+        request.setReason(why);
+        request.setStatus("OPEN");
+        request.setCreatedAt(LocalDateTime.now());
+        changeRequests.save(request);
+        ContractLifecycle.move(c, "CHANGE_REQUESTED");
+        contracts.record(c, "CHANGE_REQUESTED", "PENDING_TENANT_SIGN", why, requesterId);
+        return contracts.toResponse(c);
+    }
+
+    public ContractResponse revise(Integer contractId, ReviseRequest req, Integer actorId, String ip) {
+        RentalContract c = contracts.lock(contractId);
+        requireStatus(c, "CHANGE_REQUESTED");
+        if (req == null) {
+            throw bad("Thiếu nội dung chỉnh sửa hợp đồng");
+        }
+        LocalDate start = req.startDate() == null ? c.getStartDate() : req.startDate();
+        LocalDate end = req.endDate() == null ? c.getEndDate() : req.endDate();
+        if (!end.isAfter(start)) {
+            throw bad("Ngày kết thúc phải sau ngày bắt đầu");
+        }
+        String paymentMethod = req.paymentMethod() == null ? c.getPaymentMethod() : req.paymentMethod().trim();
+        if (paymentMethod != null && !PAYMENT_METHODS.contains(paymentMethod)) {
+            throw bad("Phương thức thanh toán chỉ nhận CASH, TRANSFER hoặc BOTH");
+        }
+        String reason = req.reason() == null ? null : req.reason().trim();
+        if (reason != null && reason.length() > 255) {
+            throw bad("Lý do sửa hợp đồng tối đa 255 ký tự");
+        }
+        int oldVersion = latestVersion(c);
+        int newVersion = oldVersion + 1;
+        contracts.applyPricing(c, new PricingRequest(req.monthlyRentPrice(), req.depositAmount(),
+                req.paymentCycleMonths(), req.paymentDueDay()), actorId);
+        contracts.applyPaymentTerms(c, new PaymentTermsRequest(req.lateFeePerDay(), req.depositRefundConditions()), actorId);
+        contracts.applyUtilityTerms(c, new UtilityTermsRequest(req.electricTerms(), req.waterTerms(), req.serviceTerms()),
+                actorId);
+        c.setStartDate(start);
+        c.setEndDate(end);
+        c.setPaymentMethod(paymentMethod);
+        saveVersion(c, newVersion, reason, actorId);
+
+        LocalDateTime resolvedAt = LocalDateTime.now();
+        for (var request : changeRequests.findByContractContractIdAndStatus(contractId, "OPEN")) {
+            request.setStatus("RESOLVED");
+            request.setResolvedInVersionNo(newVersion);
+            request.setResolvedAt(resolvedAt);
+        }
+        ContractLifecycle.move(c, "PENDING_TENANT_SIGN");
+        contracts.record(c, "REVISED", String.valueOf(oldVersion), String.valueOf(newVersion), actorId);
+        contracts.audit(actorId, "REVISE_CONTRACT", "Sửa hợp đồng " + c.getContractCode() + " lên bản " + newVersion, ip);
+        return contracts.toResponse(c);
+    }
+
+    public ContractResponse signAsTenant(Integer contractId, Integer tenantId, byte[] image, String ip) {
+        RentalContract c = contracts.lockOfTenant(contractId, tenantId);
+        requireStatus(c, "PENDING_TENANT_SIGN");
+        Integer signerId = tenantAccounts.accountInfo(tenantId).userId();
+        if (signerId == null) {
+            throw conflict("Khách thuê chưa có tài khoản để ký hợp đồng từ xa");
+        }
+        return signTenant(c, latestVersion(c), image, signerId, null, "REMOTE", ip);
+    }
+
+    /** Đường ký từ xa hiện có, bao gồm bổ sung ảnh cho hợp đồng đã backfill. */
+    public ContractResponse signByTenant(Integer contractId, Integer tenantId, byte[] image, Integer actorId,
+                                         Integer versionNo, String ip) {
+        RentalContract c = contracts.lockOfTenant(contractId, tenantId);
+        if (ContractService.LIVE.contains(c.getStatus())) {
+            return contracts.uploadLegacyTenantSignature(c, image, actorId, ip);
+        }
+        requireStatus(c, "PENDING_TENANT_SIGN");
+        int latest = latestVersion(c);
+        if (versionNo == null ? latest > 1 : versionNo != latest) {
+            throw conflict("Phiên bản hợp đồng đã thay đổi, hãy tải lại và xem bản mới trước khi ký");
+        }
+        return signTenant(c, latest, image, actorId, null, "REMOTE", ip);
+    }
+
+    public ContractResponse signInPerson(Integer contractId, byte[] image, Integer staffUserId, String ip) {
+        RentalContract c = contracts.lock(contractId);
+        requireStatus(c, "PENDING_TENANT_SIGN");
+        Integer signerId = tenantAccounts.accountInfo(c.getTenant().getTenantId()).userId();
+        return signTenant(c, latestVersion(c), image, signerId, staffUserId, "IN_PERSON", ip);
+    }
+
+    public ContractResponse signAsLandlord(Integer contractId, byte[] image, Integer landlordUserId, String ip) {
+        Room room = contracts.load(contractId).getRoom();
+        em.refresh(room, LockModeType.PESSIMISTIC_WRITE);
+        RentalContract c = contracts.lock(contractId);
+        requireStatus(c, "PENDING_LANDLORD_SIGN");
+        int version = latestVersion(c);
+        if (!hasSignature(c, version, TENANT)) {
+            throw conflict("Khách thuê chưa ký phiên bản hiện tại của hợp đồng");
+        }
+        if (!"VACANT".equals(room.getStatus()) || room.activeHold(LocalDateTime.now()) != null) {
+            throw conflict("Phòng không trống hoặc đang được giữ chỗ");
+        }
+        String url = saveSignature(c, version, LANDLORD, "REMOTE", image, landlordUserId, null, ip);
+        ContractLifecycle.move(c, "ACTIVE");
+        room.setStatus("RENTED");
+        contracts.record(c, "LANDLORD_SIGNED", "PENDING_LANDLORD_SIGN", url, landlordUserId);
+        contracts.audit(landlordUserId, "LANDLORD_SIGN_CONTRACT", "Ký bên cho thuê hợp đồng " + c.getContractCode(), ip);
+        return contracts.toResponse(c);
+    }
+
+    public ContractResponse cancel(Integer contractId, String reason, Integer actorId, String ip) {
+        RentalContract c = contracts.lock(contractId);
+        if (!ContractLifecycle.PRE_EFFECTIVE.contains(c.getStatus())) {
+            throw conflict("Chỉ được hủy hợp đồng chưa có hiệu lực");
+        }
+        String why = reason == null ? "" : reason.trim();
+        if (why.length() < 10) {
+            throw bad("Cần lý do hủy hợp đồng ít nhất 10 ký tự");
+        }
+        String previous = c.getStatus();
+        ContractLifecycle.move(c, "CANCELLED");
+        contracts.record(c, "CANCELLED", previous, why, actorId);
+        contracts.audit(actorId, "CANCEL_CONTRACT", "Hủy hợp đồng " + c.getContractCode() + " vì " + why, ip);
+        return contracts.toResponse(c);
+    }
+
+    private ContractResponse signTenant(RentalContract c, int version, byte[] image, Integer signerId,
+                                         Integer witnessId, String method, String ip) {
+        String url = saveSignature(c, version, TENANT, method, image, signerId, witnessId, ip);
+        contracts.setTenantSignatureUrl(c, url, witnessId == null ? signerId : witnessId, ip);
+        ContractLifecycle.move(c, "PENDING_LANDLORD_SIGN");
+        return contracts.toResponse(c);
+    }
+
+    private String saveSignature(RentalContract c, int version, String party, String method, byte[] image,
+                                 Integer signerId, Integer witnessId, String ip) {
+        if (hasSignature(c, version, party)) {
+            throw conflict("Bên này đã ký phiên bản hợp đồng hiện tại");
+        }
+        String url = contracts.saveSignature(image);
+        var signature = new ContractSignature();
+        signature.setContract(c);
+        signature.setVersionNo(version);
+        signature.setParty(party);
+        signature.setSignedAt(LocalDateTime.now());
+        signature.setMethod(method);
+        signature.setSignatureUrl(url);
+        signature.setSignerUser(user(signerId));
+        signature.setWitnessUser(user(witnessId));
+        signature.setIp(ip);
+        signatures.save(signature);
+        return url;
+    }
+
+    private boolean hasSignature(RentalContract c, int version, String party) {
+        return signatures.existsByContractContractIdAndVersionNoAndAddendumIdAndParty(
+                c.getContractId(), version, null, party);
+    }
+
+    private int latestVersion(RentalContract c) {
+        return versions.findFirstByContractContractIdOrderByVersionNoDesc(c.getContractId())
+                .map(ContractVersion::getVersionNo)
+                .orElseThrow(() -> conflict("Hợp đồng chưa có phiên bản để ký hoặc yêu cầu sửa"));
+    }
+
+    private void saveVersion(RentalContract c, int versionNo, String reason, Integer actorId) {
+        var version = new ContractVersion();
+        version.setContract(c);
+        version.setVersionNo(versionNo);
+        version.setCreatedBy(user(actorId));
+        version.setCreatedAt(LocalDateTime.now());
+        version.setContentSnapshot(snapshot(c));
+        version.setReason(reason);
+        versions.save(version);
+    }
+
+    private static String snapshot(RentalContract c) {
+        return """
+                Mã hợp đồng: %s
+                Phòng: %s
+                Khách thuê: %s (mã %s)
+                Thời hạn: %s đến %s
+                Giá thuê: %s đồng/tháng
+                Tiền cọc: %s đồng
+                Chu kỳ: %s tháng/lần
+                Hạn thanh toán: ngày %s
+                Phạt trễ hạn: %s đồng/ngày
+                Điều khoản điện: %s
+                Điều khoản nước: %s
+                Điều khoản dịch vụ: %s
+                Điều kiện hoàn cọc: %s
+                Phương thức thanh toán: %s
+                """.formatted(c.getContractCode(), c.getRoom().getRoomCode(), c.getTenant().getFullName(),
+                c.getTenant().getTenantId(), c.getStartDate(), c.getEndDate(), c.getMonthlyRentPrice().toPlainString(),
+                c.getDepositAmount().toPlainString(), c.getPaymentCycleMonths(), c.getPaymentDueDay(),
+                c.getLateFeePerDay() == null ? "0" : c.getLateFeePerDay().toPlainString(),
+                orBlank(c.getElectricTerms()), orBlank(c.getWaterTerms()), orBlank(c.getServiceTerms()),
+                orBlank(c.getDepositRefundConditions()), orBlank(c.getPaymentMethod()));
+    }
+
+    private User user(Integer userId) {
+        return userId == null ? null : em.getReference(User.class, userId);
+    }
+
+    private static String orBlank(String text) {
+        return text == null ? "" : text;
+    }
+
+    private static String requiredText(String text, String label, int max) {
+        String value = orBlank(text).trim();
+        if (value.isEmpty() || value.length() > max) {
+            throw bad(label + " là bắt buộc và tối đa " + max + " ký tự");
+        }
+        return value;
+    }
+
+    private static void requireStatus(RentalContract c, String status) {
+        if (!status.equals(c.getStatus())) {
+            throw conflict("Hợp đồng ở trạng thái " + c.getStatus() + ", không thể thực hiện thao tác này");
+        }
+    }
+
+    private static BusinessException bad(String message) {
+        return new BusinessException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private static BusinessException conflict(String message) {
+        return new BusinessException(HttpStatus.CONFLICT, message);
+    }
+}
