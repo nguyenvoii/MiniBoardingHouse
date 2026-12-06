@@ -479,7 +479,8 @@ CREATE TABLE [payment_transactions] (
     [amount_paid] DECIMAL(18,2) NOT NULL,
     [payment_date] DATETIME2 NOT NULL DEFAULT GETDATE(),
     [received_by_user_id] INT NOT NULL FOREIGN KEY REFERENCES [users]([user_id]),
-    [status] NVARCHAR(20) NOT NULL DEFAULT 'SUCCESS' CHECK ([status] IN ('SUCCESS', 'FAILED', 'REVERSED'))
+    [status] NVARCHAR(20) NOT NULL DEFAULT 'SUCCESS'
+        CONSTRAINT CK_payment_transactions_status CHECK ([status] IN ('SUCCESS', 'PENDING', 'FAILED', 'REVERSED', 'CANCELLED'))
 );
 
 -- 36. Phiếu thu tiền phòng / Đặt cọc / Dịch vụ
@@ -825,6 +826,7 @@ SET QUOTED_IDENTIFIER ON;
 GO
 CREATE UNIQUE INDEX UX_users_email ON [users] ([email]) WHERE [email] IS NOT NULL;
 CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_number] IS NOT NULL;
+CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
 GO
 
 -- 57. Loai phong (UC16)

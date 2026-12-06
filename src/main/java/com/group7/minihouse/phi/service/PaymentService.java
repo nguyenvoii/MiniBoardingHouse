@@ -16,6 +16,7 @@ import com.group7.minihouse.shared.entity.Invoice;
 import com.group7.minihouse.shared.entity.PaymentTransaction;
 import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.util.PaymentStatuses;
 import com.group7.minihouse.toan.repository.InvoiceRepository;
 import com.group7.minihouse.toan.service.InvoiceBalanceCalculator;
 import com.group7.minihouse.toan.service.InvoiceService;
@@ -35,17 +36,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * UC85-88: thanh toan hoa don. Trang thai giao dich trong DB chi co SUCCESS, FAILED, REVERSED nen giao dich dang
- * cho xac nhan (QR/cong dien tu/chuyen khoan) duoc luu o FAILED va chi cong vao hoa don khi chuyen sang SUCCESS.
- * Tien thua (tra nhieu hon con no) khong xu ly o day: dung chuc nang thanh toan du cua Toan.
- * Cap nhat so da tra cua hoa don dung InvoiceBalanceCalculator cua Toan de moi cho tinh trang thai giong nhau.
+ * UC85-88: giao dịch QR, cổng điện tử và chuyển khoản đang chờ được lưu ở PENDING.
+ * Chỉ cộng tiền vào hóa đơn khi giao dịch chuyển sang SUCCESS.
+ * Khoản trả vượt dư nợ được xử lý qua chức năng thanh toán dư.
  */
 @Service
 public class PaymentService {
 
     private static final Set<String> STAFF_METHODS = Set.of("CASH", "BANK_TRANSFER");
-    private static final Set<String> PENDING_METHODS = Set.of("QR_CODE", "GATEWAY", "BANK_TRANSFER");
-    private static final Set<String> STATUSES = Set.of("SUCCESS", "FAILED", "REVERSED");
+    private static final Set<String> STATUSES = Set.of(PaymentStatuses.SUCCESS, PaymentStatuses.PENDING,
+            PaymentStatuses.FAILED, PaymentStatuses.REVERSED, PaymentStatuses.CANCELLED);
 
     private final PaymentTransactionRepository repo;
     private final InvoiceRepository invoiceRepo;
@@ -103,8 +103,8 @@ public class PaymentService {
                 }
             }
         }
-        PaymentTransaction t = newTransaction(inv, method, cleanCode(req.transactionCode()), amount, user(actorId));
-        t.setStatus("SUCCESS");
+        PaymentTransaction t = newTransaction(inv, method, cleanCode(req.transactionCode()), amount, user(actorId),
+                PaymentStatuses.SUCCESS);
         applyToInvoice(t, "Đã nhận " + method);
         audit(actorId, "RECORD_PAYMENT", "Ghi nhan thanh toan " + amount + " cho hoa don " + inv.getInvoiceCode(), ip);
         return toResponse(t);
@@ -112,7 +112,7 @@ public class PaymentService {
 
     // ------------------------------------------------------------------ UC86: QR / cong thanh toan
 
-    /** Tao giao dich cho (FAILED) va tra thong tin tai khoan nhan tien + noi dung chuyen khoan = ma hoa don. */
+    /** Tạo giao dịch chờ và trả thông tin tài khoản nhận tiền cùng mã hóa đơn để chuyển khoản. */
     @Transactional
     public QrInfo createQr(QrRequest req, Integer receiverId, Integer actorId, String ip) {
         if (req == null || req.invoiceId() == null) {
@@ -131,15 +131,14 @@ public class PaymentService {
                         "Khu trọ chưa có tài khoản ngân hàng mặc định (UC119)"));
         // L13: da co giao dich cho cung hoa don, cung cach, cung so tien thi dung lai, khong sinh them giao dich cho moi lan bam
         for (PaymentTransaction pending : repo.findPendingOfInvoice(inv.getInvoiceId())) {
-            if ("FAILED".equals(pending.getStatus()) && method.equals(pending.getPaymentMethod())
+            if (PaymentStatuses.PENDING.equals(pending.getStatus()) && method.equals(pending.getPaymentMethod())
                     && pending.getAmountPaid().compareTo(amount) == 0) {
                 return new QrInfo(toResponse(pending), bank.bankName(), bank.accountNumber(), bank.accountHolder(),
                         qrImage(bank, amount, inv.getInvoiceCode()), inv.getInvoiceCode());
             }
         }
         String code = (method.equals("QR_CODE") ? "QR-" : "GW-") + UUID.randomUUID();
-        PaymentTransaction t = newTransaction(inv, method, code, amount, user(receiverId));
-        t.setStatus("FAILED"); // cho xac nhan
+        PaymentTransaction t = newTransaction(inv, method, code, amount, user(receiverId), PaymentStatuses.PENDING);
         audit(actorId, "CREATE_QR_PAYMENT", "Tao giao dich " + code + " cho hoa don " + inv.getInvoiceCode(), ip);
         return new QrInfo(toResponse(t), bank.bankName(), bank.accountNumber(), bank.accountHolder(),
                 qrImage(bank, amount, inv.getInvoiceCode()), inv.getInvoiceCode());
@@ -224,7 +223,7 @@ public class PaymentService {
             return "Hóa đơn không còn chờ thanh toán";
         }
         for (PaymentTransaction pending : repo.findPendingOfInvoice(inv.getInvoiceId())) {
-            if ("FAILED".equals(pending.getStatus()) && pending.getAmountPaid().compareTo(amount) == 0) {
+            if (PaymentStatuses.PENDING.equals(pending.getStatus()) && pending.getAmountPaid().compareTo(amount) == 0) {
                 ConfirmResult r = confirmWith(pending, amount, "SePay xác nhận chuyển khoản", false);
                 if (r.confirmed()) {
                     pending.setTransactionCode(code); // sau confirmWith (no em.refresh) de khong bi doc de
@@ -235,8 +234,8 @@ public class PaymentService {
         }
         BigDecimal remaining = calculator.remainingOf(inv);
         if (amount.compareTo(remaining) == 0) {
-            PaymentTransaction t = newTransaction(inv, "BANK_TRANSFER", code, amount, user(receiver));
-            t.setStatus("SUCCESS");
+            PaymentTransaction t = newTransaction(inv, "BANK_TRANSFER", code, amount, user(receiver),
+                    PaymentStatuses.SUCCESS);
             applyToInvoice(t, "SePay xác nhận chuyển khoản");
             audit(receiver, "SEPAY_PAYMENT", code + ": cộng " + amount + " VND vào hóa đơn " + inv.getInvoiceCode(), ip);
             return "Đã cộng vào hóa đơn " + inv.getInvoiceCode();
@@ -354,16 +353,17 @@ public class PaymentService {
         return r;
     }
 
-    /** Dong giao dich cho (khach chuyen sai so tien, bo, hoa don duoc thu cach khac): chuyen sang REVERSED, khong dong den tien. */
+    /** Đóng giao dịch đang chờ mà không thay đổi số tiền đã thu. */
     @Transactional
     public PaymentResponse cancelPending(Integer transactionId, Integer actorId, String ip) {
         PaymentTransaction t = load(transactionId);
         invoiceRepo.findByIdForUpdate(t.getInvoice().getInvoiceId());
         em.refresh(t);
-        if (!PENDING_METHODS.contains(t.getPaymentMethod()) || !"FAILED".equals(t.getStatus())) {
+        if (!PaymentStatuses.PENDING_METHODS.contains(t.getPaymentMethod())
+                || !PaymentStatuses.PENDING.equals(t.getStatus())) {
             throw new BusinessException(HttpStatus.CONFLICT, "Chỉ đóng được giao dịch đang chờ xác nhận");
         }
-        t.setStatus("REVERSED");
+        t.setStatus(PaymentStatuses.CANCELLED);
         audit(actorId, "CANCEL_PENDING_PAYMENT", "Dong giao dich cho " + t.getTransactionCode() + " cua hoa don "
                 + t.getInvoice().getInvoiceCode(), ip);
         return toResponse(t);
@@ -375,7 +375,7 @@ public class PaymentService {
     public PageResponse<PaymentResponse> search(Integer invoiceId, String keyword, String status, int page, int size) {
         String st = status == null ? "" : status.trim().toUpperCase();
         if (!st.isEmpty() && !STATUSES.contains(st)) {
-            throw bad("status phải là SUCCESS, FAILED hoặc REVERSED");
+            throw bad("status phải là SUCCESS, PENDING, FAILED, REVERSED hoặc CANCELLED");
         }
         int s = size < 1 ? 20 : Math.min(size, 100);
         PageRequest pageable = PageRequest.of(Math.min(Math.max(page, 0), 100_000), s,
@@ -395,22 +395,22 @@ public class PaymentService {
         if (received == null || received.signum() <= 0) {
             throw bad("Số tiền thực nhận phải lớn hơn 0");
         }
-        if (!PENDING_METHODS.contains(t.getPaymentMethod())) {
+        if (!PaymentStatuses.PENDING_METHODS.contains(t.getPaymentMethod())) {
             throw new BusinessException(HttpStatus.CONFLICT, "Giao dịch tiền mặt không cần xác nhận");
         }
         // khoa hoa don roi doc lai giao dich: hai lan xac nhan dong thoi (callback + nhan vien) khong cong doi
         invoiceRepo.findByIdForUpdate(t.getInvoice().getInvoiceId());
         em.refresh(t);
-        if (replayAllowed && "SUCCESS".equals(t.getStatus()) && received.compareTo(t.getAmountPaid()) == 0) {
+        if (replayAllowed && PaymentStatuses.SUCCESS.equals(t.getStatus()) && received.compareTo(t.getAmountPaid()) == 0) {
             return new ConfirmResult(true, "Giao dịch đã được xác nhận", toResponse(t));
         }
-        if (!"FAILED".equals(t.getStatus())) {
+        if (!PaymentStatuses.PENDING.equals(t.getStatus())) {
             throw new BusinessException(HttpStatus.CONFLICT, "Giao dịch đang ở trạng thái " + t.getStatus()
                     + ", chỉ xác nhận được giao dịch đang chờ");
         }
         String invStatus = t.getInvoice().getPaymentStatus();
         if ("CANCELLED".equals(invStatus) || "PAID".equals(invStatus)) {
-            return new ConfirmResult(false, "Hóa đơn " + t.getInvoice().getInvoiceCode() + " dang o trang thai "
+            return new ConfirmResult(false, "Hóa đơn " + t.getInvoice().getInvoiceCode() + " đang ở trạng thái "
                     + invStatus + ", không cộng tiền vào được. Đóng giao dịch chờ và hoàn tiền cho khách nếu đã chuyển",
                     toResponse(t));
         }
@@ -423,7 +423,7 @@ public class PaymentService {
             return new ConfirmResult(false, "Hóa đơn không còn đủ số phải trả (còn "
                     + calculator.remainingOf(inv) + "), có thể đã thanh toán bằng cách khác", toResponse(t));
         }
-        t.setStatus("SUCCESS");
+        t.setStatus(PaymentStatuses.SUCCESS);
         // L6: giu ngay luc khach tao giao dich/chuyen tien (paymentDate luc tao), khong doi thanh gio xac nhan,
         // de doanh thu khong rot sang thang sau chi vi nhan vien xac nhan tre
         applyToInvoice(t, note);
@@ -435,16 +435,17 @@ public class PaymentService {
         calculator.setPaid(inv, calculator.paidOf(inv).add(t.getAmountPaid()), LocalDate.now(clock));
         if ("PAID".equals(inv.getPaymentStatus())) {
             for (PaymentTransaction other : repo.findPendingOfInvoice(inv.getInvoiceId())) {
-                if (!"FAILED".equals(other.getStatus())) {
+                if (!PaymentStatuses.PENDING.equals(other.getStatus())) {
                     continue;
                 }
-                other.setStatus("REVERSED"); // hoa don da thu du: giao dich cho con lai khong con y nghia
+                other.setStatus(PaymentStatuses.CANCELLED);
             }
         }
         invoiceService.notifyPaymentConfirmed(inv, note + ": " + t.getAmountPaid() + " VND");
     }
 
-    private PaymentTransaction newTransaction(Invoice inv, String method, String code, BigDecimal amount, User by) {
+    private PaymentTransaction newTransaction(Invoice inv, String method, String code, BigDecimal amount, User by,
+                                              String status) {
         if (code != null && repo.existsByTransactionCode(code)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Mã giao dịch " + code + " đã tồn tại");
         }
@@ -455,6 +456,7 @@ public class PaymentService {
         t.setAmountPaid(amount);
         t.setPaymentDate(LocalDateTime.now(clock));
         t.setReceivedByUser(by);
+        t.setStatus(status);
         return repo.save(t);
     }
 

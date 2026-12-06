@@ -21,6 +21,7 @@ import com.group7.minihouse.shared.entity.InvoiceNotification;
 import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.entity.UserActivityLog;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.util.PaymentStatuses;
 import com.group7.minihouse.toan.dto.CancelInvoiceRequest;
 import com.group7.minihouse.toan.dto.CancelInvoiceResponse;
 import com.group7.minihouse.toan.repository.ToanPaymentTransactionRepository;
@@ -187,11 +188,11 @@ public class InvoiceService {
 
         BigDecimal paidAmount = invoice.getPaidAmount() == null ? BigDecimal.ZERO : invoice.getPaidAmount();
         boolean hasSuccessfulTransaction = paymentTransactionRepo
-                .existsByInvoiceInvoiceIdAndStatus(invoiceId, "SUCCESS");
+                .existsByInvoiceInvoiceIdAndStatus(invoiceId, PaymentStatuses.SUCCESS);
         boolean hasPartialCollection = partialPaymentLogRepo
                 .existsByInvoiceInvoiceIdAndAmountGreaterThan(invoiceId, BigDecimal.ZERO);
-        if (paymentTransactionRepo.existsByInvoiceInvoiceIdAndStatusAndPaymentMethodIn(invoiceId, "FAILED",
-                java.util.List.of("QR_CODE", "GATEWAY", "BANK_TRANSFER"))) {
+        if (paymentTransactionRepo.existsByInvoiceInvoiceIdAndStatusAndPaymentMethodIn(invoiceId,
+                PaymentStatuses.PENDING, PaymentStatuses.PENDING_METHODS)) {
             throw new BusinessException(HttpStatus.CONFLICT,
                     "Hóa đơn còn giao dịch chờ xác nhận. Hãy hủy hoặc xác nhận giao dịch chờ trước khi hủy hóa đơn.");
         }

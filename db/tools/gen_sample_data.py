@@ -763,7 +763,7 @@ for m in MONTHS:
                     pay(paid - first, at(due + dt.timedelta(days=1), 16), "CASH", tag="B")
                     partials.add(invoice_id=iid, installment_number=2, amount=paid - first, paid_date=at(due + dt.timedelta(days=1), 16))
             elif exc == "UNPAID" and (code, m.month) == ("H301", 10):
-                pay(total, at(D(2026, 11, 26), 20, 15), "QR_CODE", "FAILED", "F")  # QR khách quét nhưng chưa khớp, chờ xác nhận
+                pay(total, at(D(2026, 11, 26), 20, 15), "QR_CODE", "PENDING", "F")  # QR khách quét nhưng chưa khớp, chờ xác nhận
 
 # ---- tiền cọc: phiếu thu DEPOSIT cho mọi hợp đồng (hợp đồng mới H107 mới thu một nửa)
 for c in CT:
@@ -1069,7 +1069,7 @@ SEP = "-- ======================================================================
 FULL_HEAD = (SEP + "-- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU\n"
              "-- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).\n"
              "--   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)\n"
-             "--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 20 (chạy lại an toàn)\n"
+             "--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 21 (chạy lại an toàn)\n"
              "--   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)\n"
              "--   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống\n"
              "-- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.\n"

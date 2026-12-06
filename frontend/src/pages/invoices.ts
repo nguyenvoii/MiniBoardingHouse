@@ -144,7 +144,7 @@ async function openInvoice(id: number, reload: () => void): Promise<void> {
   const inst = h('div', null);
   d.body.append(h('section', null, h('h3', { style: 'margin-bottom:8px' }, 'Các lần thanh toán'), inst));
   const METHOD: Record<string, string> = { CASH: 'tiền mặt', BANK_TRANSFER: 'chuyển khoản', QR_CODE: 'mã QR', GATEWAY: 'cổng thanh toán' };
-  const STATE: Record<string, string> = { SUCCESS: '', FAILED: ' · chờ xác nhận', CANCELLED: ' · đã hủy', REVERSED: ' · đã hủy' };
+  const STATE: Record<string, string> = { SUCCESS: '', PENDING: ' · chờ xác nhận', FAILED: ' · thất bại', CANCELLED: ' · đã hủy', REVERSED: ' · đã hủy' };
   void api.get<Page<Payment>>(`/api/payments?invoiceId=${id}&size=50`).then((r) => {
     const rows = [...r.items].sort((a, b) => a.paymentDate.localeCompare(b.paymentDate));
     inst.replaceChildren(rows.length ? h('ul', { style: 'margin:0;padding-left:18px' }, ...rows.map((x, n) => h('li', null,

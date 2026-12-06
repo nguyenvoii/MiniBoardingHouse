@@ -103,7 +103,7 @@ class PaymentServiceTest {
         t.setPaymentMethod(method);
         t.setTransactionCode("QR-ABC12345");
         t.setAmountPaid(new BigDecimal(amount));
-        t.setStatus("FAILED");
+        t.setStatus("PENDING");
         when(repo.findById(901)).thenReturn(Optional.of(t));
         when(repo.findByTransactionCode("QR-ABC12345")).thenReturn(Optional.of(t));
         return t;
@@ -160,16 +160,22 @@ class PaymentServiceTest {
     }
 
     @Test
-    void qrNeedsDefaultBankAccountAndReturnsInvoiceCodeAsContent() {
+    void qrNeedsDefaultBankAccount() {
         when(bankAccountService.list(1)).thenReturn(List.of());
         assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.createQr(new QrRequest(50, null, null), 5, 5, "ip")).getStatus());
+    }
 
+    @Test
+    void createQr_luuGiaoDichPENDING() {
         when(bankAccountService.list(1)).thenReturn(List.of(
                 new BankAccountResponse(1, 1, "VCB", "0123456789", "CHU TRO", "/qr/x.png", true, true)));
         var info = service.createQr(new QrRequest(50, null, null), 5, 5, "ip");
         assertEquals("HD202611-P101", info.transferContent());
-        assertEquals("FAILED", info.payment().status()); // cho xac nhan
+        assertEquals("PENDING", info.payment().status());
+        var saved = org.mockito.ArgumentCaptor.forClass(PaymentTransaction.class);
+        verify(repo).save(saved.capture());
+        assertEquals("PENDING", saved.getValue().getStatus());
         assertEquals(0, new BigDecimal("3000000").compareTo(info.payment().amountPaid()));
         assertTrue(info.payment().transactionCode().startsWith("QR-"));
         assertEquals(0, BigDecimal.ZERO.compareTo(invoice.getPaidAmount())); // chua cong vao hoa don
@@ -193,11 +199,27 @@ class PaymentServiceTest {
     }
 
     @Test
+    void confirm_PENDING_thanhSUCCESS_congMotLan() {
+        PaymentTransaction t = pending("GATEWAY", "1000000");
+        ConfirmRequest req = new ConfirmRequest(new BigDecimal("1000000"));
+
+        assertTrue(service.confirm(901, req, 5, "ip").confirmed());
+        assertEquals("SUCCESS", t.getStatus());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
+                () -> service.confirm(901, req, 5, "ip")).getStatus());
+        assertTrue(service.callback(new CallbackRequest(t.getTransactionCode(), req.amountReceived())).confirmed());
+
+        assertEquals(0, new BigDecimal("1000000").compareTo(invoice.getPaidAmount()));
+        assertEquals("PARTIALLY_PAID", invoice.getPaymentStatus());
+        verify(invoiceService).notifyPaymentConfirmed(eq(invoice), any());
+    }
+
+    @Test
     void confirmWithDifferentAmountKeepsPendingAndDoesNotPay() {
         PaymentTransaction t = pending("BANK_TRANSFER", "3000000");
         var r = service.confirm(901, new ConfirmRequest(new BigDecimal("2999000")), 5, "ip");
         assertFalse(r.confirmed());
-        assertEquals("FAILED", t.getStatus());
+        assertEquals("PENDING", t.getStatus());
         assertEquals(0, BigDecimal.ZERO.compareTo(invoice.getPaidAmount()));
     }
 
@@ -208,7 +230,7 @@ class PaymentServiceTest {
         invoice.setPaymentStatus("CANCELLED");
         var r = service.confirm(901, new ConfirmRequest(new BigDecimal("3000000")), 5, "ip");
         assertFalse(r.confirmed());
-        assertEquals("FAILED", t.getStatus());
+        assertEquals("PENDING", t.getStatus());
         assertEquals(0, BigDecimal.ZERO.compareTo(invoice.getPaidAmount()));
         assertEquals("CANCELLED", invoice.getPaymentStatus());
         verify(invoiceService, never()).notifyPaymentConfirmed(any(), any());
@@ -228,22 +250,35 @@ class PaymentServiceTest {
 
     /** M7/M8: hoa don da thu du thi cac giao dich cho con lai duoc dong lai, khong con mo coi. */
     @Test
-    void fullyPaidInvoiceClosesOtherPendingTransactions() {
+    void hoaDonDaThuDu_dongGiaoDichChoConLai_thanhCANCELLED() {
         PaymentTransaction other = pending("QR_CODE", "1000000");
         when(repo.findPendingOfInvoice(50)).thenReturn(List.of(other));
         service.record(new PaymentRequest(50, "CASH", new BigDecimal("3000000"), null), 5, "ip");
         assertEquals("PAID", invoice.getPaymentStatus());
-        assertEquals("REVERSED", other.getStatus());
+        assertEquals("CANCELLED", other.getStatus());
+        assertEquals(0, new BigDecimal("3000000").compareTo(invoice.getPaidAmount()));
     }
 
     /** M8: giao dich cho sai so tien / bi bo co duong dong; chi dong duoc giao dich dang cho. */
     @Test
-    void cancelPendingClosesOnlyWaitingTransaction() {
+    void cancelPending_thanhCANCELLED_khongPhaiREVERSED() {
         PaymentTransaction t = pending("QR_CODE", "3000000");
-        assertEquals("REVERSED", service.cancelPending(901, 5, "ip").status());
-        assertEquals("REVERSED", t.getStatus());
+        assertEquals("CANCELLED", service.cancelPending(901, 5, "ip").status());
+        assertEquals("CANCELLED", t.getStatus());
+        assertEquals(0, BigDecimal.ZERO.compareTo(invoice.getPaidAmount()));
         assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.cancelPending(901, 5, "ip")).getStatus());
+    }
+
+    @Test
+    void cancelPending_giaoDichSUCCESS_nemConflict() {
+        PaymentTransaction t = pending("QR_CODE", "1000000");
+        assertTrue(service.confirm(901, new ConfirmRequest(t.getAmountPaid()), 5, "ip").confirmed());
+
+        assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
+                () -> service.cancelPending(901, 5, "ip")).getStatus());
+        assertEquals("SUCCESS", t.getStatus());
+        assertEquals(0, t.getAmountPaid().compareTo(invoice.getPaidAmount()));
     }
 
     @Test

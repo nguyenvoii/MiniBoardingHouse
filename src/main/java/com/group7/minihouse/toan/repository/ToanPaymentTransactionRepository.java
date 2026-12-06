@@ -8,7 +8,7 @@ public interface ToanPaymentTransactionRepository extends JpaRepository<PaymentT
 
     boolean existsByInvoiceInvoiceIdAndStatus(Integer invoiceId, String status);
 
-    /** Giao dich cho xac nhan (QR / cong thanh toan / chuyen khoan) duoc luu o trang thai FAILED. */
+    /** Kiểm tra giao dịch của hóa đơn theo trạng thái và nhóm phương thức. */
     boolean existsByInvoiceInvoiceIdAndStatusAndPaymentMethodIn(Integer invoiceId, String status,
                                                                 java.util.Collection<String> methods);
 }

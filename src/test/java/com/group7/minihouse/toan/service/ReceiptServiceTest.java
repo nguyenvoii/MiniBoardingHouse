@@ -122,7 +122,7 @@ class ReceiptServiceTest {
 
     @Test
     void chiLapPhieuChoGiaoDichDaThuThanhCong() {
-        tx.setStatus("FAILED");
+        tx.setStatus("PENDING");
         assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.create(req(7, "MONTHLY_RENT", "1000"), 5, "ip")).getStatus());
         tx.setStatus("REVERSED");

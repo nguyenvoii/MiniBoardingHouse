@@ -1,6 +1,7 @@
 package com.group7.minihouse.phi.repository;
 
 import com.group7.minihouse.shared.entity.PaymentTransaction;
+import com.group7.minihouse.shared.util.PaymentStatuses;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -23,8 +24,9 @@ public interface PaymentTransactionRepository extends JpaRepository<PaymentTrans
     Page<PaymentTransaction> search(@Param("invoiceId") Integer invoiceId, @Param("kw") String kw,
                                     @Param("status") String status, Pageable pageable);
 
-    /** Giao dich dang cho xac nhan (luu o FAILED, kenh khong phai tien mat) cua mot hoa don. */
-    @Query("select t from PaymentTransaction t where t.invoice.invoiceId = :invoiceId and t.status = 'FAILED' "
+    /** Giao dịch đang chờ xác nhận của một hóa đơn. */
+    @Query("select t from PaymentTransaction t where t.invoice.invoiceId = :invoiceId and t.status = '"
+            + PaymentStatuses.PENDING + "' "
             + "and t.paymentMethod in ('QR_CODE', 'GATEWAY', 'BANK_TRANSFER') order by t.transactionId")
     List<PaymentTransaction> findPendingOfInvoice(@Param("invoiceId") Integer invoiceId);
 

@@ -9,6 +9,10 @@ import { confirmDialog, emptyState, field, formError, input, openDialog, pageHea
 
 const METHODS: Record<string, string> = { CASH: 'Tiền mặt', BANK_TRANSFER: 'Chuyển khoản', QR_CODE: 'Mã QR', GATEWAY: 'Cổng thanh toán' };
 
+function paymentStatusBadge(status: string): HTMLElement {
+  return statusBadge(status === 'CANCELLED' ? 'CLOSED' : status);
+}
+
 /** Hộp thoại ghi nhận thanh toán cho một hóa đơn (dùng ở màn Hóa đơn và Thanh toán). */
 export function openPaymentDialog(inv: Invoice, done: () => void): void {
   const d = openDialog(`Thu tiền hóa đơn ${inv.invoiceCode}`);
@@ -68,7 +72,8 @@ export async function paymentsPage(view: HTMLElement): Promise<void> {
   const PAGE = 100;
   let loaded: Payment[] = [];
   const holder = h('div');
-  const status = select([['', 'Mọi trạng thái'], ['FAILED', 'Chờ xác nhận'], ['SUCCESS', 'Thành công'], ['REVERSED', 'Đã hủy giao dịch']], '', { 'aria-label': 'Lọc theo trạng thái giao dịch' });
+  const status = select([['', 'Mọi trạng thái'], ['PENDING', 'Chờ xác nhận'], ['SUCCESS', 'Thành công'],
+    ['FAILED', 'Thất bại'], ['REVERSED', 'Đã hủy giao dịch'], ['CANCELLED', 'Đã đóng']], '', { 'aria-label': 'Lọc theo trạng thái giao dịch' });
   const kw = input({ type: 'search', placeholder: 'Mã giao dịch hoặc mã hóa đơn', 'aria-label': 'Tìm giao dịch' });
   const scope = select([['month', monthLabel(month)], ['all', 'Mọi tháng']], 'month', { 'aria-label': 'Chọn tháng của giao dịch' });
   scope.addEventListener('change', () => { state.all = scope.value === 'all'; void load(); });
@@ -87,8 +92,8 @@ export async function paymentsPage(view: HTMLElement): Promise<void> {
       { key: 'c', label: 'Mã giao dịch', render: (p) => p.transactionCode ?? '–' },
       { key: 'a', label: 'Số tiền (₫)', num: true, render: (p) => h('b', null, money(p.amountPaid)) },
       { key: 'u', label: 'Người nhận', render: (p) => p.receivedByName ?? '–' },
-      { key: 's', label: 'Trạng thái', render: (p) => statusBadge(p.status) },
-      { key: 'x', label: '', render: (p) => p.status === 'FAILED' ? confirmBtn(p) : '' },
+      { key: 's', label: 'Trạng thái', render: (p) => paymentStatusBadge(p.status) },
+      { key: 'x', label: '', render: (p) => p.status === 'PENDING' ? confirmBtn(p) : '' },
     ], items, { onRow: (p) => openPayment(p, () => void load()), empty: emptyState(state.all ? 'Chưa có giao dịch' : `Không có giao dịch trong ${monthLabel(month).toLowerCase()}`, state.all ? 'Khi ghi nhận thanh toán hoặc tạo mã QR, giao dịch hiện ở đây.' : 'Đổi tháng ở thanh trên, hoặc chọn «Mọi tháng» ở bộ lọc.') }), ...(hasMore ? [more] : []));
   };
   const confirmBtn = (p: Payment) => {
@@ -207,7 +212,7 @@ function matchDialog(done: () => void): void {
         h('span', { class: 'plate ghost' }, m.invoiceCode), h('div', { class: 'grow' }, h('b', null, m.tenantName), h('span', null, `còn ${money(m.remaining)} ₫`)),
         h('button', { class: 'btn sm', onclick: async () => {
           // ưu tiên xác nhận giao dịch QR đang chờ của hóa đơn này, tránh để lại giao dịch chờ mồ côi
-          const pend = await api.get<Page<Payment>>(`/api/payments?invoiceId=${m.invoiceId}&status=FAILED&size=20`).then((r) => r.items).catch(() => [] as Payment[]);
+          const pend = await api.get<Page<Payment>>(`/api/payments?invoiceId=${m.invoiceId}&status=PENDING&size=20`).then((r) => r.items).catch(() => [] as Payment[]);
           if (!pend) { toast('Không tải được giao dịch đang chờ, thử lại.', 'err'); return; }
           if (pend.length) { d.close(); confirmPayment(pend[0], done); return; }
           const inv = await api.get<Invoice>(`/api/invoices/${m.invoiceId}`);
@@ -224,11 +229,11 @@ void panel;
 function openPayment(p: Payment, reload: () => void): void {
   const d = openDialog(`Giao dịch ${p.transactionCode ?? p.transactionId}`);
   d.body.append(
-    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, h('span', { class: 'plate ghost' }, p.invoiceCode), statusBadge(p.status)),
+    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, h('span', { class: 'plate ghost' }, p.invoiceCode), paymentStatusBadge(p.status)),
     h('dl', { class: 'dl' }, h('dt', null, 'Số tiền'), h('dd', null, `${money(p.amountPaid)} ₫`), h('dt', null, 'Phương thức'), h('dd', null, METHODS[p.method] ?? p.method),
       h('dt', null, 'Thời điểm'), h('dd', null, dateTime(p.paymentDate)), h('dt', null, 'Người nhận'), h('dd', null, p.receivedByName ?? '–')),
   );
-  if (p.status === 'FAILED') {
+  if (p.status === 'PENDING') {
     const close = h('button', { class: 'btn danger' }, 'Đóng giao dịch chờ');
     close.addEventListener('click', async () => {
       if (!(await confirmDialog('Đóng giao dịch chờ', `Giao dịch chờ ${money(p.amountPaid)} ₫ của hóa đơn ${p.invoiceCode} sẽ bị đóng, không cộng vào hóa đơn. Dùng khi khách chuyển sai số tiền hoặc bỏ giữa chừng. Tiếp tục?`, 'Đóng giao dịch', true))) return;

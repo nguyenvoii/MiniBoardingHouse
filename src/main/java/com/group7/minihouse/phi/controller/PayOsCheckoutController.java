@@ -8,6 +8,7 @@ import com.group7.minihouse.shared.dto.ApiResponse;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.security.AuthUser;
 import com.group7.minihouse.shared.security.CurrentUser;
+import com.group7.minihouse.shared.util.PaymentStatuses;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -33,7 +34,7 @@ public class PayOsCheckoutController {
     public ApiResponse<PayOsClient.Checkout> checkout(@PathVariable Integer id,
                                                        @AuthenticationPrincipal AuthUser actor) {
         var payment = payments.gatewayPaymentForTenant(id, CurrentUser.requireTenantId(actor));
-        if (!"FAILED".equals(payment.status())) {
+        if (!PaymentStatuses.PENDING.equals(payment.status())) {
             throw new BusinessException(HttpStatus.CONFLICT, "Giao dịch không còn chờ thanh toán");
         }
         return ApiResponse.ok(client.create(payments.nextGatewayOrder(id, CurrentUser.requireTenantId(actor)), amount(payment)));

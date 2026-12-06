@@ -38,8 +38,28 @@ class PaymentReportServiceTest {
 
         assertEquals(1, report.rows().size());
         assertEquals(2L, report.summary().successfulTransactions());
+        assertEquals(1L, report.summary().failedTransactions());
         assertEquals(new BigDecimal("400000"), report.summary().netCollectedAmount());
         assertEquals(new BigDecimal("0"), report.summary().difference());
+    }
+
+    @Test
+    void giaoDichCho_vaDaDong_khongTinhVaoThatBaiHayHoan() {
+        LocalDate day = LocalDate.of(2026, 11, 16);
+        when(transactions.summarizeStatuses(any(), any())).thenReturn(List.of(
+                new Object[]{"SUCCESS", 1L, new BigDecimal("100000")},
+                new Object[]{"PENDING", 1L, new BigDecimal("50000")},
+                new Object[]{"CANCELLED", 1L, new BigDecimal("70000")},
+                new Object[]{"REVERSED", 1L, new BigDecimal("20000")}));
+
+        PaymentReportService service = new PaymentReportService(transactions, vouchers, exporter);
+        var summary = service.report(day, day).summary();
+
+        assertEquals(0L, summary.failedTransactions());
+        assertEquals(1L, summary.pendingCount());
+        assertEquals(1L, summary.cancelledCount());
+        assertEquals(new BigDecimal("20000"), summary.reversedAmount());
+        assertEquals(new BigDecimal("80000"), summary.netCollectedAmount());
     }
 
     @Test

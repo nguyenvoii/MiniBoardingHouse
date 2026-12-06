@@ -103,7 +103,7 @@ const STATUS: Record<string, StatusDef> = {
   CLOSED: { label: 'Đã đóng', tone: 'off', icon: 'lock' },
   // giao dịch
   SUCCESS: { label: 'Thành công', tone: 'ok', icon: 'check' },
-  FAILED: { label: 'Chờ xác nhận', tone: 'warn', icon: 'clock' },
+  FAILED: { label: 'Thất bại', tone: 'danger', icon: 'alert' },
   REVERSED: { label: 'Đã hủy giao dịch', tone: 'off', icon: 'x' },
   // phòng, tài khoản
   RENTED: { label: 'Đang thuê', tone: 'ok', icon: 'key' },

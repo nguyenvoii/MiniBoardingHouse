@@ -14,6 +14,7 @@ import com.group7.minihouse.shared.entity.PrepaymentDeduction;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.TenantDebt;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.util.PaymentStatuses;
 import com.group7.minihouse.toan.dto.InvoiceDtos.FeeLine;
 import com.group7.minihouse.viet.dto.DebtDtos.DebtDetailResponse;
 import com.group7.minihouse.viet.dto.DebtDtos.DebtResponse;
@@ -220,7 +221,8 @@ public class DebtService {
 
         var payments = new ArrayList<PaymentHistoryItem>();
         em.createQuery("select t from PaymentTransaction t where t.invoice.invoiceId = :invoice and t.invoice.tenant.tenantId = :tenant"
-                        + " and t.status in ('SUCCESS','REVERSED')", PaymentTransaction.class)
+                        + " and t.status in ('" + PaymentStatuses.SUCCESS + "','" + PaymentStatuses.REVERSED + "')",
+                        PaymentTransaction.class)
                 .setParameter("invoice", invoiceId).setParameter("tenant", tenantId).getResultList().forEach(t ->
                         payments.add(new PaymentHistoryItem(t.getTransactionId(), "TRANSACTION",
                                 t.getPaymentMethod(), t.getStatus(), t.getAmountPaid(), t.getPaymentDate())));

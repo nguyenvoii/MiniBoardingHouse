@@ -1,10 +1,9 @@
 package com.group7.minihouse.toan.service;
 
-import com.group7.minihouse.shared.entity.PaymentTransaction;
-import com.group7.minihouse.shared.entity.ReceiptVoucher;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.export.TableData;
 import com.group7.minihouse.shared.export.TableExporter;
+import com.group7.minihouse.shared.util.PaymentStatuses;
 import com.group7.minihouse.toan.dto.PaymentReportDtos.*;
 import com.group7.minihouse.toan.repository.PaymentReportRepository;
 import com.group7.minihouse.toan.repository.ReceiptVoucherRepository;
@@ -41,21 +40,24 @@ public class PaymentReportService {
                 .map(r -> new DailyPaymentRow(toDate(r[0]), ((Number) r[1]).intValue(), (String) r[2],
                         (String) r[3], ((Number) r[4]).longValue(), money(r[5])))
                 .toList();
-        long successCount = 0, reversedCount = 0, failedCount = 0;
+        long successCount = 0, reversedCount = 0, failedCount = 0, pendingCount = 0, cancelledCount = 0;
         BigDecimal successAmount = BigDecimal.ZERO, reversedAmount = BigDecimal.ZERO;
         for (Object[] r : transactions.summarizeStatuses(from, to)) {
             String status = (String) r[0];
             long count = ((Number) r[1]).longValue();
             BigDecimal amount = money(r[2]);
-            if ("SUCCESS".equals(status)) { successCount = count; successAmount = amount; }
-            if ("REVERSED".equals(status)) { reversedCount = count; reversedAmount = amount; }
-            if ("FAILED".equals(status)) failedCount = count;
+            if (PaymentStatuses.SUCCESS.equals(status)) { successCount = count; successAmount = amount; }
+            if (PaymentStatuses.REVERSED.equals(status)) { reversedCount = count; reversedAmount = amount; }
+            if (PaymentStatuses.FAILED.equals(status)) failedCount = count;
+            if (PaymentStatuses.PENDING.equals(status)) pendingCount = count;
+            if (PaymentStatuses.CANCELLED.equals(status)) cancelledCount = count;
         }
         BigDecimal receiptAmount = vouchers.sumSuccessfulReceipts(from, to);
         if (receiptAmount == null) receiptAmount = BigDecimal.ZERO;
         BigDecimal net = successAmount.subtract(reversedAmount);
         DailyPaymentSummary summary = new DailyPaymentSummary(fromDate, toDate, successCount, reversedCount,
-                failedCount, successAmount, reversedAmount, net, receiptAmount, net.subtract(receiptAmount));
+                failedCount, successAmount, reversedAmount, net, receiptAmount, net.subtract(receiptAmount),
+                pendingCount, cancelledCount);
         return new DailyPaymentReport(summary, rows);
     }
 
@@ -69,6 +71,8 @@ public class PaymentReportService {
         DailyPaymentSummary s = report.summary();
         rows.add(List.of("TỔNG KẾT", "Giao dịch thành công", s.successfulTransactions(), "Số tiền", s.successfulAmount()));
         rows.add(List.of("TỔNG KẾT", "Giao dịch đảo", s.reversedTransactions(), "Số tiền", s.reversedAmount()));
+        rows.add(List.of("TỔNG KẾT", "Giao dịch chờ xác nhận", s.pendingCount(), "", ""));
+        rows.add(List.of("TỔNG KẾT", "Giao dịch đã đóng", s.cancelledCount(), "", ""));
         rows.add(List.of("ĐỐI SOÁT", "Tiền thực thu", s.netCollectedAmount(), "Phiếu thu", s.receiptAmount()));
         rows.add(List.of("ĐỐI SOÁT", "Chênh lệch", s.difference(), "", ""));
         return exporter.toExcel(new TableData("Bao cao thu tien", List.of("Ngày", "Người thu", "Phương thức", "Số giao dịch", "Tổng tiền"), rows));

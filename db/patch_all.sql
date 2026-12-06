@@ -28,6 +28,7 @@ GO
 :r patch_18_resident_id_card.sql
 :r patch_19_temp_residence.sql
 :r patch_20_repair_prices.sql
+:r patch_21_payment_pending_cancelled.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -76,7 +77,14 @@ SELECT '04', 'calculated_monthly_fees', 'thieu UQ_period_room_contract_calculate
 WHERE NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UQ_period_room_contract_calculated')
 UNION ALL
 SELECT '15', 'meter_readings', 'thieu UQ_period_room_contract_reading'
-WHERE NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UQ_period_room_contract_reading');
+WHERE NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UQ_period_room_contract_reading')
+UNION ALL
+SELECT '21', 'payment_transactions', 'thieu UX_payment_transactions_code'
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.payment_transactions') AND name = 'UX_payment_transactions_code'
+        AND is_unique = 1 AND has_filter = 1 AND is_disabled = 0
+);
 
 IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua cac patch.';
 ELSE PRINT N'THIEU: xem cac dong o tren, roi bao Phi.';

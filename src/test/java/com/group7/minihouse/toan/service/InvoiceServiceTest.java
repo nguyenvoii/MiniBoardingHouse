@@ -185,7 +185,7 @@ class InvoiceServiceTest {
     void khongChoHuyKhiConGiaoDichChoXacNhan() {
         Invoice invoice = invoice("UNPAID", BigDecimal.ZERO);
         when(invoiceRepo.findByIdForUpdate(10)).thenReturn(Optional.of(invoice));
-        when(paymentTransactionRepo.existsByInvoiceInvoiceIdAndStatusAndPaymentMethodIn(eq(10), eq("FAILED"), any()))
+        when(paymentTransactionRepo.existsByInvoiceInvoiceIdAndStatusAndPaymentMethodIn(eq(10), eq("PENDING"), any()))
                 .thenReturn(true);
 
         BusinessException ex = assertThrows(BusinessException.class,

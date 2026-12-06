@@ -13,6 +13,6 @@ public final class PaymentReportDtos {
                                       Long reversedTransactions, Long failedTransactions,
                                       BigDecimal successfulAmount, BigDecimal reversedAmount,
                                       BigDecimal netCollectedAmount, BigDecimal receiptAmount,
-                                      BigDecimal difference) {}
+                                      BigDecimal difference, Long pendingCount, Long cancelledCount) {}
     public record DailyPaymentReport(DailyPaymentSummary summary, java.util.List<DailyPaymentRow> rows) {}
 }
