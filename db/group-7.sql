@@ -828,6 +828,9 @@ GO
 CREATE UNIQUE INDEX UX_users_email ON [users] ([email]) WHERE [email] IS NOT NULL;
 CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_number] IS NOT NULL;
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
+-- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
+CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
+    ON [rental_contracts] ([room_id]) WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
 GO
 
 -- 57. Loai phong (UC16)

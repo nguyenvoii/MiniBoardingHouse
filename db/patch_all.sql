@@ -30,6 +30,7 @@ GO
 :r patch_20_repair_prices.sql
 :r patch_21_payment_pending_cancelled.sql
 :r patch_22_receipt_contract_link.sql
+:r patch_23_room_one_live_contract.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -92,6 +93,13 @@ SELECT '22', 'receipt_vouchers', 'thieu FK_receipt_vouchers_contract'
 WHERE NOT EXISTS (
     SELECT 1 FROM sys.foreign_keys
     WHERE parent_object_id = OBJECT_ID(N'dbo.receipt_vouchers') AND name = N'FK_receipt_vouchers_contract'
+)
+UNION ALL
+SELECT '23', 'rental_contracts', 'thieu UX_rental_contracts_room_occupying'
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.rental_contracts') AND name = N'UX_rental_contracts_room_occupying'
+        AND is_unique = 1 AND has_filter = 1 AND is_disabled = 0
 );
 
 IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua cac patch.';

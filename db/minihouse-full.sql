@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 22 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 23 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -841,6 +841,9 @@ GO
 CREATE UNIQUE INDEX UX_users_email ON [users] ([email]) WHERE [email] IS NOT NULL;
 CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_number] IS NOT NULL;
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
+-- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
+CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
+    ON [rental_contracts] ([room_id]) WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
 GO
 
 -- 57. Loai phong (UC16)
@@ -904,7 +907,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 22), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 23), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -1423,6 +1426,55 @@ PRINT N'Số phiếu thu cọc còn chưa gắn hợp đồng:';
 SELECT COUNT(*) AS unlinked_deposit_count
 FROM dbo.receipt_vouchers
 WHERE voucher_type = 'DEPOSIT' AND contract_id IS NULL;
+GO
+GO
+
+-- ---- patch_23_room_one_live_contract.sql
+-- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    DECLARE @duplicateRooms TABLE (room_id INT, contract_count INT);
+
+    -- Giữ dữ liệu ổn định từ lúc kiểm tra trùng đến khi tạo chỉ mục.
+    INSERT INTO @duplicateRooms (room_id, contract_count)
+    SELECT room_id, COUNT(*)
+    FROM dbo.rental_contracts WITH (TABLOCKX, HOLDLOCK)
+    WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED')
+    GROUP BY room_id
+    HAVING COUNT(*) > 1;
+
+    IF EXISTS (SELECT 1 FROM @duplicateRooms)
+    BEGIN
+        SELECT room_id, contract_count FROM @duplicateRooms ORDER BY room_id;
+        RAISERROR(N'Có phòng có nhiều hơn một hợp đồng đang chiếm phòng. Xem danh sách room_id ở trên.', 16, 1);
+    END;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM sys.indexes
+        WHERE object_id = OBJECT_ID(N'dbo.rental_contracts') AND name = N'UX_rental_contracts_room_occupying'
+    )
+        CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
+            ON dbo.rental_contracts (room_id)
+            WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
 GO
 GO
 
