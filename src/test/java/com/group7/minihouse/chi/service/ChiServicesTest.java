@@ -2,6 +2,7 @@ package com.group7.minihouse.chi.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -11,6 +12,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -47,15 +49,22 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 
 /** Kiểm tra các lỗi đã sửa khi rà soát code của Chi (dữ liệu vào sai phải bị từ chối bằng lỗi 4xx, không thành lỗi 500). */
 class ChiServicesTest {
+
+    private static final Set<String> OCCUPYING_CONTRACT_STATUSES = Set.of("DRAFT", "PENDING_TENANT_SIGN",
+            "CHANGE_REQUESTED", "PENDING_LANDLORD_SIGN", "ACTIVE", "EXPIRING_SOON", "EXPIRED");
 
     // ------------------------------------------------------------------ helpers
 
@@ -176,6 +185,27 @@ class ChiServicesTest {
     }
 
     @Test
+    void cannotChangeStatusOfVacantRoomReservedByContract() {
+        RoomRepository rooms = mock(RoomRepository.class);
+        EntityManager em = mock(EntityManager.class);
+        Room r = room(1);
+        r.setStatus("VACANT");
+        when(rooms.findById(1)).thenReturn(Optional.of(r));
+        var query = longQuery(em, 1L);
+        var service = roomService(rooms, em);
+
+        for (String status : List.of("RENTED", "REPAIRING")) {
+            var error = assertThrows(BusinessException.class, () -> service.updateRoomStatus(1, status));
+            assertEquals(HttpStatus.CONFLICT, error.getStatus());
+            assertTrue(error.getMessage().contains("hợp đồng chờ ký"));
+        }
+        assertEquals("VACANT", service.updateRoomStatus(1, "VACANT").getStatus());
+        assertEquals("VACANT", r.getStatus());
+        verify(query, times(3)).setParameter("statuses", OCCUPYING_CONTRACT_STATUSES);
+        verify(rooms, never()).save(any(Room.class));
+    }
+
+    @Test
     void cannotMarkRentedWithoutContract() {
         RoomRepository rooms = mock(RoomRepository.class);
         EntityManager em = mock(EntityManager.class);
@@ -285,7 +315,13 @@ class ChiServicesTest {
 
     private BookingRequestService bookingService(BookingRequestRepository repo) {
         when(repo.save(any(BookingRequest.class))).thenAnswer(i -> i.getArgument(0));
-        return new BookingRequestService(repo, mock(RoomRepository.class), mock(TenantRepository.class));
+        Room room = room(1);
+        room.setStatus("VACANT");
+        RoomRepository rooms = mock(RoomRepository.class);
+        when(rooms.lockForBooking(1)).thenReturn(Optional.of(room));
+        EntityManager em = mock(EntityManager.class);
+        longQuery(em, 0L);
+        return new BookingRequestService(repo, rooms, mock(TenantRepository.class), em);
     }
 
     private static BookingRequest booking(String status) {
@@ -307,6 +343,7 @@ class ChiServicesTest {
     void pendingBookingCanBeApprovedThenCancelled() {
         BookingRequestRepository repo = mock(BookingRequestRepository.class);
         BookingRequest b = booking("PENDING");
+        b.setRoom(room(1));
         when(repo.findById(1)).thenReturn(Optional.of(b));
         BookingRequestService s = bookingService(repo);
         assertEquals("APPROVED", s.approve(1).getStatus());
@@ -319,9 +356,13 @@ class ChiServicesTest {
         BookingRequestRepository repo = mock(BookingRequestRepository.class);
         RoomRepository rooms = mock(RoomRepository.class);
         TenantRepository tenants = mock(TenantRepository.class);
-        when(rooms.findById(1)).thenReturn(Optional.of(room(1))); // tối đa 2 người
+        Room r = room(1); // tối đa 2 người
+        r.setStatus("VACANT");
+        when(rooms.lockForBooking(1)).thenReturn(Optional.of(r));
         when(tenants.findById(1)).thenReturn(Optional.of(tenant(1)));
-        BookingRequestService s = new BookingRequestService(repo, rooms, tenants);
+        EntityManager em = mock(EntityManager.class);
+        longQuery(em, 0L);
+        BookingRequestService s = new BookingRequestService(repo, rooms, tenants, em);
 
         BookingRequestDTO.CreateRequest req = new BookingRequestDTO.CreateRequest();
         req.setRoomId(1);
@@ -332,6 +373,74 @@ class ChiServicesTest {
         req.setOccupantsCount(1);
         req.setDepositPaid(new java.math.BigDecimal("-1"));
         assertThrows(BusinessException.class, () -> s.create(req));
+    }
+
+    @Test
+    void availableRoomsExcludeRoomsReservedByContractsAndBookings() {
+        EntityManager em = mock(EntityManager.class);
+        @SuppressWarnings("unchecked")
+        TypedQuery<Room> query = mock(TypedQuery.class);
+        when(em.createQuery(contains("not exists (select 1 from RentalContract c where c.room = r "
+                + "and c.status in :statuses)"), eq(Room.class))).thenReturn(query);
+        when(query.setParameter("statuses", OCCUPYING_CONTRACT_STATUSES)).thenReturn(query);
+        Room free = room(1);
+        free.setStatus("VACANT");
+        Room held = room(2);
+        held.setStatus("VACANT");
+        BookingRequest hold = booking("APPROVED");
+        hold.setHoldUntil(LocalDateTime.now().plusDays(1));
+        held.setHeldBooking(hold);
+        when(query.getResultList()).thenReturn(List.of(free, held));
+        var service = new BookingRequestService(mock(BookingRequestRepository.class), mock(RoomRepository.class),
+                mock(TenantRepository.class), em);
+
+        assertEquals(List.of(new BookingRequestService.AvailableRoom(1, "P1", 2)), service.availableRooms());
+    }
+
+    @Test
+    void bookingWritePathsRejectVacantRoomReservedByContract() {
+        BookingRequestRepository bookings = mock(BookingRequestRepository.class);
+        RoomRepository rooms = mock(RoomRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        EntityManager em = mock(EntityManager.class);
+        Room r = room(1);
+        r.setStatus("VACANT");
+        when(rooms.lockForBooking(1)).thenReturn(Optional.of(r));
+        when(tenants.findById(1)).thenReturn(Optional.of(tenant(1)));
+        var query = longQuery(em, 1L);
+        BookingRequest pending = booking("PENDING");
+        pending.setRoom(r);
+        when(bookings.findById(1)).thenReturn(Optional.of(pending));
+        var service = new BookingRequestService(bookings, rooms, tenants, em);
+
+        LocalDate start = LocalDate.now().plusDays(3);
+        var staffRequest = new BookingRequestDTO.CreateRequest();
+        staffRequest.setRoomId(1);
+        staffRequest.setTenantId(1);
+        staffRequest.setExpectedStartDate(start);
+        var publicRequest = new BookingRequestDTO.PublicCreateRequest();
+        publicRequest.setRoomId(1);
+        publicRequest.setFullName("Nguyễn Văn An");
+        publicRequest.setPhoneNumber("0900000001");
+        publicRequest.setExpectedStartDate(start);
+        List<Executable> bookingActions = List.of(
+                () -> service.create(staffRequest),
+                () -> service.requestAsTenant(1, 1, start, 1),
+                () -> service.createPublicRequest(publicRequest),
+                () -> service.submitGuest(1, "Nguyễn Văn An", "0900000001", start, 1),
+                () -> service.approve(1, LocalDateTime.now().plusDays(1)),
+                () -> service.approve(1));
+
+        for (Executable action : bookingActions) {
+            var error = assertThrows(BusinessException.class, action);
+            assertEquals(HttpStatus.CONFLICT, error.getStatus());
+            assertTrue(error.getMessage().contains("hợp đồng chờ ký"));
+        }
+        assertEquals("PENDING", pending.getStatus());
+        assertNull(r.activeHold(LocalDateTime.now()));
+        verify(rooms, times(6)).lockForBooking(1);
+        verify(query, times(6)).setParameter("statuses", OCCUPYING_CONTRACT_STATUSES);
+        verify(bookings, never()).save(any(BookingRequest.class));
     }
 
     // ------------------------------------------------------------------ RoomEquipmentRequestService

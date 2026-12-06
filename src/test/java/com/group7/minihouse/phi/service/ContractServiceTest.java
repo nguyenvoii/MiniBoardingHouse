@@ -26,6 +26,7 @@ import com.group7.minihouse.phi.repository.RentalContractRepository;
 import com.group7.minihouse.phi.repository.TenantReadRepository;
 import com.group7.minihouse.phi.repository.UserRepository;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
+import com.group7.minihouse.shared.entity.ContractSignature;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.Tenant;
@@ -43,6 +44,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -224,6 +227,25 @@ class ContractServiceTest {
         contractWithStatus("ACTIVE");
         assertThrows(BusinessException.class,
                 () -> service.extend(100, new ExtendRequest(LocalDate.of(2026, 6, 30)), 5, "ip"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DRAFT", "PENDING_TENANT_SIGN", "CHANGE_REQUESTED", "PENDING_LANDLORD_SIGN",
+            "CANCELLED", "TERMINATED"})
+    void extendRejectsContractsOutsideLiveOrExpiredStates(String status) {
+        RentalContract c = contractWithStatus(status);
+        LocalDate originalEnd = c.getEndDate();
+        String originalRoomStatus = room.getStatus();
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.extend(100, new ExtendRequest(originalEnd.plusMonths(1)), 5, "ip"));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        assertTrue(error.getMessage().contains("chỉ gia hạn hợp đồng"));
+        assertEquals(status, c.getStatus());
+        assertEquals(originalEnd, c.getEndDate());
+        assertEquals(originalRoomStatus, room.getStatus());
+        org.mockito.Mockito.verifyNoInteractions(activityLogService);
     }
 
     @Test
@@ -443,9 +465,17 @@ class ContractServiceTest {
     @Test
     void signOnlyOnce() {
         RentalContract c = contractWithStatus("ACTIVE");
+        var legacy = new ContractSignature();
+        legacy.setContract(c);
+        legacy.setParty("TENANT");
+        legacy.setMethod("LEGACY");
+        when(signatures.findFirstByContractContractIdAndPartyAndAddendumIdIsNullOrderByVersionNoDesc(100, "TENANT"))
+                .thenReturn(Optional.of(legacy));
         when(fileStorage.saveImage(any(), any(), anyLong())).thenReturn("a.png");
         service.sign(100, new byte[] {1}, 5, "ip");
         assertEquals("/api/contracts/signatures/a.png", c.getDigitalSignatureUrl());
+        assertEquals(c.getDigitalSignatureUrl(), legacy.getSignatureUrl());
+        assertEquals("LEGACY", legacy.getMethod());
         assertThrows(BusinessException.class, () -> service.sign(100, new byte[] {1}, 5, "ip"));
     }
 

@@ -10,6 +10,8 @@ import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.RoomType;
 import com.group7.minihouse.shared.exception.BusinessException;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.transaction.annotation.Transactional;
@@ -200,8 +202,7 @@ public class RoomService {
     }
 
     /**
-     * Đổi trạng thái phòng. RENTED chỉ do hợp đồng quyết định: phòng đang có hợp đồng hiệu lực thì phải giữ RENTED
-     * (muốn đổi thì chấm dứt hợp đồng), phòng không có hợp đồng thì không thể gán RENTED.
+     * Trạng thái phòng có hợp đồng đang giữ phòng do luồng hợp đồng quyết định.
      */
     @Transactional
     public RoomDTO updateRoomStatus(Integer roomId, String newStatus) {
@@ -211,13 +212,14 @@ public class RoomService {
         String status = newStatus.trim().toUpperCase();
         Room room = roomRepository.findById(roomId)
                 .orElseThrow(() -> BusinessException.notFound("Phòng"));
-        boolean hasActiveContract = em.createQuery("select count(c) from RentalContract c where c.room.roomId = :r "
-                        + "and c.status in ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED')", Long.class)
-                .setParameter("r", roomId).getSingleResult() > 0;
-        if (hasActiveContract && !"RENTED".equals(status)) {
-            throw new BusinessException("Phòng đang có hợp đồng hiệu lực, hãy chấm dứt hợp đồng trước khi đổi trạng thái");
+        em.refresh(room, LockModeType.PESSIMISTIC_WRITE);
+        if (RoomContractOccupancy.hasContract(em, roomId)) {
+            if (!status.equals(room.getStatus())) {
+                throw new BusinessException(HttpStatus.CONFLICT, RoomContractOccupancy.OCCUPIED_MESSAGE);
+            }
+            return toDTO(room);
         }
-        if (!hasActiveContract && "RENTED".equals(status)) {
+        if ("RENTED".equals(status)) {
             throw new BusinessException("Phòng chưa có hợp đồng hiệu lực nên không thể đặt RENTED");
         }
         room.setStatus(status);

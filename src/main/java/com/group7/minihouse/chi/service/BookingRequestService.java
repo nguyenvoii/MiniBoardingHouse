@@ -8,6 +8,7 @@ import com.group7.minihouse.shared.entity.BookingRequest;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.Tenant;
 import com.group7.minihouse.shared.exception.BusinessException;
+import jakarta.persistence.EntityManager;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,13 +25,15 @@ public class BookingRequestService {
     private final BookingRequestRepository bookingRequestRepository;
     private final RoomRepository roomRepository;
     private final TenantRepository tenantRepository;
+    private final EntityManager em;
 
     public BookingRequestService(BookingRequestRepository bookingRequestRepository,
                                  RoomRepository roomRepository,
-                                 TenantRepository tenantRepository) {
+                                 TenantRepository tenantRepository, EntityManager em) {
         this.bookingRequestRepository = bookingRequestRepository;
         this.roomRepository = roomRepository;
         this.tenantRepository = tenantRepository;
+        this.em = em;
     }
 
     @Transactional(readOnly = true)
@@ -46,7 +49,9 @@ public class BookingRequestService {
     @Transactional(readOnly = true)
     public List<AvailableRoom> availableRooms() {
         LocalDateTime now = LocalDateTime.now();
-        return roomRepository.findByStatus("VACANT").stream()
+        return em.createQuery("select r from Room r where r.status = 'VACANT' and not exists "
+                        + "(select 1 from RentalContract c where c.room = r and c.status in :statuses)", Room.class)
+                .setParameter("statuses", RoomContractOccupancy.STATUSES).getResultList().stream()
                 .filter(room -> room.activeHold(now) == null)
                 .map(room -> new AvailableRoom(room.getRoomId(), room.getRoomCode(), room.getMaxOccupants()))
                 .toList();
@@ -56,10 +61,6 @@ public class BookingRequestService {
                                                        java.time.LocalDate startDate, Integer occupants) {
         if (roomId == null || startDate == null || occupants == null) {
             throw new BusinessException("Chọn phòng, ngày thuê và số người ở");
-        }
-        Room room = roomRepository.findById(roomId).orElseThrow(() -> BusinessException.notFound("Phòng"));
-        if (!"VACANT".equals(room.getStatus()) || room.activeHold(LocalDateTime.now()) != null) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Phòng hiện không trống");
         }
         BookingRequestDTO.CreateRequest req = new BookingRequestDTO.CreateRequest();
         req.setTenantId(tenantId);
@@ -81,8 +82,8 @@ public class BookingRequestService {
             throw new BusinessException("Tiền đặt cọc không được âm");
         }
 
-        Room room = roomRepository.findById(req.getRoomId())
-                .orElseThrow(() -> BusinessException.notFound("Phòng"));
+        Room room = lockRoom(req.getRoomId());
+        requireBookable(room, LocalDateTime.now());
         Tenant tenant = tenantRepository.findById(req.getTenantId())
                 .orElseThrow(() -> BusinessException.notFound("Khách thuê"));
         if (req.getOccupantsCount() != null && room.getMaxOccupants() != null
@@ -109,12 +110,8 @@ public class BookingRequestService {
         if (req.getPhoneNumber() == null || req.getPhoneNumber().isBlank()) throw new BusinessException("Vui lòng nhập số điện thoại");
         if (req.getExpectedStartDate() == null) throw new BusinessException("Vui lòng chọn ngày dự kiến dọn vào ở");
 
-        Room room = roomRepository.findById(req.getRoomId())
-                .orElseThrow(() -> BusinessException.notFound("Phòng"));
-
-        if (!"VACANT".equals(room.getStatus()) || room.activeHold(LocalDateTime.now()) != null) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Phòng hiện không trống");
-        }
+        Room room = lockRoom(req.getRoomId());
+        requireBookable(room, LocalDateTime.now());
         if (req.getExpectedStartDate().isBefore(java.time.LocalDate.now())) {
             throw new BusinessException("Ngày dự kiến thuê không được trước hôm nay");
         }
@@ -166,10 +163,8 @@ public class BookingRequestService {
                 || start.isBefore(java.time.LocalDate.now()) || people == null || people < 1) {
             throw new BusinessException("Kiểm tra phòng, họ tên, số điện thoại, ngày thuê và số người");
         }
-        Room room = roomRepository.lockForBooking(roomId).orElseThrow(() -> BusinessException.notFound("Phòng"));
-        if (!"VACANT".equals(room.getStatus()) || room.activeHold(LocalDateTime.now()) != null) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Phòng hiện không nhận yêu cầu mới");
-        }
+        Room room = lockRoom(roomId);
+        requireBookable(room, LocalDateTime.now());
         if (people > room.getMaxOccupants()) throw new BusinessException("Số người vượt sức chứa của phòng");
         if (bookingRequestRepository.existsByRoom_RoomIdAndGuestPhoneAndExpectedStartDateAndStatus(roomId, number, start, "PENDING")) {
             return;
@@ -191,12 +186,9 @@ public class BookingRequestService {
                 .orElseThrow(() -> BusinessException.notFound("Yêu cầu đặt phòng"));
         LocalDateTime now = LocalDateTime.now();
         if (holdUntil == null || !holdUntil.isAfter(now)) throw new BusinessException("Chọn thời điểm hết hạn trong tương lai");
-        Room room = roomRepository.lockForBooking(booking.getRoom().getRoomId())
-                .orElseThrow(() -> BusinessException.notFound("Phòng"));
         requireStatus(booking, "duyệt", "PENDING");
-        if (!"VACANT".equals(room.getStatus()) || room.activeHold(now) != null) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Phòng không trống hoặc đang được giữ chỗ");
-        }
+        Room room = lockRoom(booking.getRoom().getRoomId());
+        requireBookable(room, now);
         if (booking.getTenant() == null) {
             Tenant tenant = tenantRepository.findByPhoneNumber(booking.getGuestPhone()).orElseGet(() -> {
                 Tenant guest = new Tenant();
@@ -220,6 +212,8 @@ public class BookingRequestService {
                 .orElseThrow(() -> BusinessException.notFound("Yêu cầu đặt phòng"));
         requireStatus(b, "duyệt", "PENDING");
         if (b.getGuestPhone() != null && b.getTenant() == null) throw new BusinessException("Yêu cầu của khách cần thời điểm hết hạn giữ chỗ");
+        Room room = lockRoom(b.getRoom().getRoomId());
+        requireBookable(room, LocalDateTime.now());
         b.setStatus("APPROVED");
         return toResponse(bookingRequestRepository.save(b));
     }
@@ -255,6 +249,19 @@ public class BookingRequestService {
         requireStatus(b, "hủy", "PENDING", "APPROVED");
         b.setStatus("CANCELLED");
         return toResponse(bookingRequestRepository.save(b));
+    }
+
+    private Room lockRoom(Integer roomId) {
+        return roomRepository.lockForBooking(roomId).orElseThrow(() -> BusinessException.notFound("Phòng"));
+    }
+
+    private void requireBookable(Room room, LocalDateTime now) {
+        if (RoomContractOccupancy.hasContract(em, room.getRoomId())) {
+            throw new BusinessException(HttpStatus.CONFLICT, RoomContractOccupancy.OCCUPIED_MESSAGE);
+        }
+        if (!"VACANT".equals(room.getStatus()) || room.activeHold(now) != null) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Phòng không trống hoặc đang được giữ chỗ");
+        }
     }
 
     /** Chỉ cho phép chuyển trạng thái khi yêu cầu đang ở một trong các trạng thái hợp lệ. */

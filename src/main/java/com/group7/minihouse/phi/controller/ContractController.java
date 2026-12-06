@@ -52,7 +52,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class ContractController {
 
     private static final String STAFF = "hasAnyRole('LANDLORD','MANAGER')";
-    private static final String WORKFLOW_STAFF = "hasAnyRole('LANDLORD','MANAGER','CASHIER','METER_READER')";
+    private static final String SIGNING_STAFF = "hasAnyRole('LANDLORD','MANAGER','CASHIER')";
 
     private final ContractService service;
     private final ContractWorkflowService workflow;
@@ -126,21 +126,21 @@ public class ContractController {
     }
 
     @PostMapping("/api/contracts/{id}/submit")
-    @PreAuthorize(WORKFLOW_STAFF)
+    @PreAuthorize(SIGNING_STAFF)
     public ApiResponse<SubmitResponse> submit(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user,
                                              HttpServletRequest http) {
         return ApiResponse.ok(workflow.submit(id, actor(user), http.getRemoteAddr()));
     }
 
     @PutMapping("/api/contracts/{id}/revise")
-    @PreAuthorize(WORKFLOW_STAFF)
+    @PreAuthorize(STAFF)
     public ApiResponse<ContractResponse> revise(@PathVariable Integer id, @RequestBody ReviseRequest req,
                                                 @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
         return ApiResponse.ok(workflow.revise(id, req, actor(user), http.getRemoteAddr()));
     }
 
     @PostMapping(value = "/api/contracts/{id}/sign-in-person", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize(WORKFLOW_STAFF)
+    @PreAuthorize(SIGNING_STAFF)
     public ApiResponse<ContractResponse> signInPerson(@PathVariable Integer id, @RequestParam("image") MultipartFile image,
                                                       @AuthenticationPrincipal AuthUser user, HttpServletRequest http)
             throws IOException {

@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
@@ -62,6 +63,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -133,7 +136,9 @@ class ContractWorkflowServiceTest {
         });
         when(repo.findById(ID)).thenAnswer(call -> Optional.ofNullable(contract));
         when(em.find(RentalContract.class, ID)).thenAnswer(call -> contract);
-        when(repo.findByTenantTenantIdOrderByStartDateDesc(TENANT_ID)).thenAnswer(call -> List.of(contract));
+        when(repo.findByTenantTenantIdOrderByStartDateDesc(anyInt())).thenAnswer(call ->
+                contract != null && contract.getTenant().getTenantId().equals(call.getArgument(0))
+                        ? List.of(contract) : List.of());
         when(storage.saveImage(eq(ContractService.SIGNATURE_FOLDER), any(), anyLong())).thenReturn("chu-ky.png");
         when(em.getReference(eq(User.class), anyInt())).thenAnswer(call -> {
             var user = new User();
@@ -166,6 +171,11 @@ class ContractWorkflowServiceTest {
                 .thenAnswer(call -> savedSignatures.stream().anyMatch(signature ->
                         signature.getVersionNo().equals(call.getArgument(1))
                                 && signature.getParty().equals(call.getArgument(3))));
+        when(signatures.findFirstByContractContractIdAndPartyAndAddendumIdIsNullOrderByVersionNoDesc(eq(ID), anyString()))
+                .thenAnswer(call -> savedSignatures.stream()
+                        .filter(signature -> signature.getAddendumId() == null
+                                && signature.getParty().equals(call.getArgument(1)))
+                        .max(Comparator.comparing(ContractSignature::getVersionNo)));
         when(signatures.findLatestContractSignatures(List.of(ID))).thenAnswer(call -> latestVersion().stream()
                 .flatMap(version -> savedSignatures.stream()
                         .filter(signature -> signature.getVersionNo().equals(version.getVersionNo())))
@@ -223,6 +233,17 @@ class ContractWorkflowServiceTest {
     }
 
     @Test
+    void guiHopDongHaiLan_lanHaiTra409() {
+        createAndSubmit();
+
+        fails(HttpStatus.CONFLICT, () -> workflow.submit(ID, STAFF_USER, IP));
+
+        assertEquals("PENDING_TENANT_SIGN", contract.getStatus());
+        assertEquals(1, savedVersions.size());
+        verify(em).persist(any(UserNotification.class));
+    }
+
+    @Test
     void khachYeuCauSua_taoPhienBan2_vaChuKyBanCuKhongApSang() {
         createAndSubmit();
         fails(HttpStatus.BAD_REQUEST, () -> workflow.requestChange(ID, TENANT_ID, " ", "Cần sửa"));
@@ -235,7 +256,7 @@ class ContractWorkflowServiceTest {
         assertEquals(1, requested.openChangeRequest().versionNo());
         assertEquals(TENANT_USER, savedRequests.get(0).getRequestedBy().getUserId());
 
-        stubNoDepositCollected();
+        stubCollectedDeposit(BigDecimal.ZERO);
         var revised = workflow.revise(ID, revision(), STAFF_USER, IP);
         assertEquals(2, revised.version());
         assertEquals("PENDING_TENANT_SIGN", revised.status());
@@ -274,7 +295,7 @@ class ContractWorkflowServiceTest {
     void khachKyBanCuSauKhiDaSua_ném409() {
         createAndSubmit();
         workflow.requestChange(ID, TENANT_ID, "Tiền thuê", "Điều chỉnh giá đã trao đổi");
-        stubNoDepositCollected();
+        stubCollectedDeposit(BigDecimal.ZERO);
         workflow.revise(ID, revision(), STAFF_USER, IP);
         fails(HttpStatus.CONFLICT, () -> workflow.signByTenant(ID, TENANT_ID, IMAGE, TENANT_USER, 1, IP));
         fails(HttpStatus.CONFLICT, () -> workflow.signByTenant(ID, TENANT_ID, IMAGE, TENANT_USER, null, IP));
@@ -336,6 +357,7 @@ class ContractWorkflowServiceTest {
         createAndSubmit();
         workflow.signAsTenant(ID, TENANT_ID, IMAGE, IP);
         fails(HttpStatus.BAD_REQUEST, () -> workflow.cancel(ID, "ngắn", STAFF_USER, IP));
+        stubCollectedDeposit(BigDecimal.ZERO);
         assertEquals("CANCELLED", workflow.cancel(ID, "Khách đổi kế hoạch thuê", STAFF_USER, IP).status());
         assertEquals("VACANT", room.getStatus());
         fails(HttpStatus.CONFLICT, () -> workflow.signAsLandlord(ID, IMAGE, STAFF_USER, IP));
@@ -343,6 +365,40 @@ class ContractWorkflowServiceTest {
         verify(em, org.mockito.Mockito.atLeastOnce()).persist(history.capture());
         assertTrue(history.getAllValues().stream().anyMatch(row -> "CANCELLED".equals(row.getAdjustmentType())
                 && "Khách đổi kế hoạch thuê".equals(row.getNewValue())));
+        assertFalse(history.getAllValues().stream().anyMatch(row -> "DEPOSIT_HELD".equals(row.getAdjustmentType())));
+    }
+
+    @Test
+    void huyHopDongDaThuCoc_ghiSoTienChuaHoan() {
+        createAndSubmit();
+        stubCollectedDeposit(new BigDecimal("1000000.00"));
+        String depositNote = "Đã thu cọc 1000000 đồng chưa hoàn khi hủy hợp đồng";
+
+        assertEquals("CANCELLED", workflow.cancel(ID, "Khách đổi kế hoạch thuê", STAFF_USER, IP).status());
+
+        var history = ArgumentCaptor.forClass(ContractAdjustment.class);
+        verify(em, org.mockito.Mockito.atLeastOnce()).persist(history.capture());
+        var depositEntries = history.getAllValues().stream()
+                .filter(row -> "DEPOSIT_HELD".equals(row.getAdjustmentType())).toList();
+        assertEquals(1, depositEntries.size());
+        assertEquals("1000000.00", depositEntries.get(0).getOldValue());
+        assertEquals(depositNote, depositEntries.get(0).getNewValue());
+        verify(activity).log(eq(STAFF_USER), eq("CANCEL_CONTRACT"), contains(depositNote), eq(IP));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DRAFT", "PENDING_TENANT_SIGN", "CHANGE_REQUESTED", "PENDING_LANDLORD_SIGN"})
+    void huyTuMoiTrangThaiTruocHieuLuc(String status) {
+        contracts.create(createRequest(null), STAFF_USER, IP);
+        contract.setStatus(status);
+        stubCollectedDeposit(BigDecimal.ZERO);
+
+        assertEquals("CANCELLED", workflow.cancel(ID, "Khách đổi kế hoạch thuê", STAFF_USER, IP).status());
+        assertEquals("VACANT", room.getStatus());
+        var history = ArgumentCaptor.forClass(ContractAdjustment.class);
+        verify(em).persist(history.capture());
+        assertEquals("CANCELLED", history.getValue().getAdjustmentType());
+        assertEquals(status, history.getValue().getOldValue());
     }
 
     @Test
@@ -381,10 +437,6 @@ class ContractWorkflowServiceTest {
         savedVersions.add(version);
         var tenantSignature = signature("TENANT", "LEGACY", 1);
         savedSignatures.addAll(List.of(tenantSignature, signature("LANDLORD", "LEGACY", 1)));
-        when(signatures
-                .findFirstByContractContractIdAndPartyAndMethodAndAddendumIdIsNullAndSignatureUrlIsNullOrderByVersionNoDesc(
-                        ID, "TENANT", "LEGACY")).thenReturn(Optional.of(tenantSignature));
-
         var listed = contracts.mine(TENANT_ID).get(0);
         assertEquals("ACTIVE", listed.status());
         assertEquals(2, listed.signatures().size());
@@ -402,11 +454,72 @@ class ContractWorkflowServiceTest {
         fails(HttpStatus.CONFLICT, () -> workflow.signByTenant(ID, TENANT_ID, IMAGE, TENANT_USER, null, IP));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"LEGACY", "IN_PERSON"})
+    void doiNguoiDungTen_khachMoiKyBu(String previousMethod) {
+        contracts.create(createRequest(null), STAFF_USER, IP);
+        contract.setStatus("ACTIVE");
+        room.setStatus("RENTED");
+        contract.setDigitalSignatureUrl("/anh-ky-cu.png");
+        var earlierSignature = signature("TENANT", "REMOTE", 1);
+        earlierSignature.setSignatureUrl("/anh-ban-truoc.png");
+        var currentSignature = signature("TENANT", previousMethod, 2);
+        var previousSigner = new User();
+        previousSigner.setUserId(TENANT_USER);
+        currentSignature.setSignatureUrl(contract.getDigitalSignatureUrl());
+        currentSignature.setSignerUser(previousSigner);
+        if ("IN_PERSON".equals(previousMethod)) {
+            var witness = new User();
+            witness.setUserId(STAFF_USER);
+            currentSignature.setWitnessUser(witness);
+        }
+        var landlordSignature = signature("LANDLORD", "REMOTE", 2);
+        landlordSignature.setSignatureUrl("/anh-chu-tro.png");
+        savedSignatures.addAll(List.of(earlierSignature, currentSignature, landlordSignature));
+
+        int newTenantId = 8;
+        int newSignerId = 18;
+        Tenant newTenant = new Tenant();
+        newTenant.setTenantId(newTenantId);
+        newTenant.setFullName("Trần Văn Bình");
+        when(tenants.findById(newTenantId)).thenReturn(Optional.of(newTenant));
+
+        var adjusted = contracts.adjust(ID, new AdjustRequest(null, newTenantId), STAFF_USER, IP);
+        assertEquals(newTenantId, adjusted.tenantId());
+        assertNull(adjusted.digitalSignatureUrl());
+        assertNull(currentSignature.getSignerUser());
+        assertNull(currentSignature.getSignatureUrl());
+        assertNull(currentSignature.getWitnessUser());
+        assertEquals(previousMethod, currentSignature.getMethod());
+        assertTrue(contracts.mine(TENANT_ID).isEmpty());
+        fails(HttpStatus.NOT_FOUND, () -> contracts.detailOfTenant(ID, TENANT_ID));
+        fails(HttpStatus.NOT_FOUND, () -> workflow.signByTenant(ID, TENANT_ID, IMAGE, TENANT_USER, null, IP));
+
+        var signed = workflow.signByTenant(ID, newTenantId, IMAGE, newSignerId, null, IP);
+        assertEquals("ACTIVE", signed.status());
+        assertEquals("RENTED", room.getStatus());
+        assertEquals("/api/contracts/signatures/chu-ky.png", signed.digitalSignatureUrl());
+        assertEquals(signed.digitalSignatureUrl(), currentSignature.getSignatureUrl());
+        assertEquals(newSignerId, currentSignature.getSignerUser().getUserId());
+        assertEquals("LEGACY".equals(previousMethod) ? "LEGACY" : "REMOTE", currentSignature.getMethod());
+        assertEquals("/anh-ban-truoc.png", earlierSignature.getSignatureUrl());
+        assertEquals("/anh-chu-tro.png", landlordSignature.getSignatureUrl());
+        assertEquals(3, savedSignatures.size());
+        var history = ArgumentCaptor.forClass(ContractAdjustment.class);
+        verify(em, org.mockito.Mockito.atLeastOnce()).persist(history.capture());
+        assertTrue(history.getAllValues().stream().anyMatch(row -> "TENANT_CHANGE".equals(row.getAdjustmentType())
+                && String.valueOf(TENANT_ID).equals(row.getOldValue())
+                && String.valueOf(newTenantId).equals(row.getNewValue())));
+    }
+
     @Test
     void khachKhongThayDRAFT() {
         contracts.create(createRequest(null), STAFF_USER, IP);
         assertTrue(contracts.mine(TENANT_ID).isEmpty());
         fails(HttpStatus.NOT_FOUND, () -> contracts.detailOfTenant(ID, TENANT_ID));
+        fails(HttpStatus.NOT_FOUND, () -> workflow.requestChange(ID, TENANT_ID, "Tiền thuê", "Cần sửa giá"));
+        fails(HttpStatus.NOT_FOUND, () -> workflow.signAsTenant(ID, TENANT_ID, IMAGE, IP));
+        fails(HttpStatus.NOT_FOUND, () -> workflow.signByTenant(ID, TENANT_ID, IMAGE, TENANT_USER, null, IP));
         assertEquals("DRAFT", contracts.detail(ID).contract().status());
         workflow.submit(ID, STAFF_USER, IP);
         assertFalse(contracts.mine(TENANT_ID).isEmpty());
@@ -423,10 +536,10 @@ class ContractWorkflowServiceTest {
         return new CreateContractRequest(1, TENANT_ID, null, START, END, null, null, null, null, null, bookingId);
     }
 
-    private void stubNoDepositCollected() {
+    private void stubCollectedDeposit(BigDecimal collected) {
         when(em.createQuery(anyString())).thenReturn(query);
         when(query.setParameter("contractId", ID)).thenReturn(query);
-        when(query.getSingleResult()).thenReturn(BigDecimal.ZERO);
+        when(query.getSingleResult()).thenReturn(collected);
     }
 
     private static ReviseRequest revision() {

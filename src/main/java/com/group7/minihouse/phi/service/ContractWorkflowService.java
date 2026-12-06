@@ -16,8 +16,10 @@ import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.util.DepositLedger;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Set;
@@ -203,9 +205,17 @@ public class ContractWorkflowService {
             throw bad("Cần lý do hủy hợp đồng ít nhất 10 ký tự");
         }
         String previous = c.getStatus();
+        BigDecimal held = DepositLedger.collected(em, contractId);
         ContractLifecycle.move(c, "CANCELLED");
         contracts.record(c, "CANCELLED", previous, why, actorId);
-        contracts.audit(actorId, "CANCEL_CONTRACT", "Hủy hợp đồng " + c.getContractCode() + " vì " + why, ip);
+        String description = "Hủy hợp đồng " + c.getContractCode() + " vì " + why;
+        if (held.signum() > 0) {
+            String depositNote = "Đã thu cọc " + held.stripTrailingZeros().toPlainString()
+                    + " đồng chưa hoàn khi hủy hợp đồng";
+            contracts.record(c, "DEPOSIT_HELD", held.toPlainString(), depositNote, actorId);
+            description += ". " + depositNote;
+        }
+        contracts.audit(actorId, "CANCEL_CONTRACT", description, ip);
         return contracts.toResponse(c);
     }
 

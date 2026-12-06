@@ -23,6 +23,7 @@ import com.group7.minihouse.phi.repository.UserRepository;
 import com.group7.minihouse.shared.dto.PageResponse;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
 import com.group7.minihouse.shared.entity.ContractChangeRequest;
+import com.group7.minihouse.shared.entity.ContractSignature;
 import com.group7.minihouse.shared.entity.ContractTemplate;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.Room;
@@ -45,6 +46,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -434,7 +436,19 @@ public class ContractService {
         if (c.getDigitalSignatureUrl() != null) {
             throw conflict("Hợp đồng đã được ký");
         }
-        setTenantSignatureUrl(c, saveSignature(image), actorId, ip);
+        String url = saveSignature(image);
+        latestTenantSignature(id)
+                .filter(signature -> "LEGACY".equals(signature.getMethod()) || isAwaitingTenantImage(signature))
+                .ifPresent(signature -> {
+                    signature.setSignatureUrl(url);
+                    if (!"LEGACY".equals(signature.getMethod())) {
+                        signature.setMethod("IN_PERSON");
+                        signature.setWitnessUser(actorId == null ? null : em.getReference(User.class, actorId));
+                        signature.setSignedAt(LocalDateTime.now());
+                        signature.setIp(ip);
+                    }
+                });
+        setTenantSignatureUrl(c, url, actorId, ip);
         return toResponse(c);
     }
 
@@ -470,14 +484,28 @@ public class ContractService {
         if (c.getDigitalSignatureUrl() != null) {
             throw conflict("Hợp đồng đã được ký");
         }
-        var legacy = signatures
-                .findFirstByContractContractIdAndPartyAndMethodAndAddendumIdIsNullAndSignatureUrlIsNullOrderByVersionNoDesc(
-                        c.getContractId(), "TENANT", "LEGACY")
+        var signature = latestTenantSignature(c.getContractId())
+                .filter(ContractService::isAwaitingTenantImage)
                 .orElseThrow(() -> conflict("Hợp đồng không ở trạng thái chờ khách thuê ký"));
         String url = saveSignature(image);
-        legacy.setSignatureUrl(url);
+        signature.setSignatureUrl(url);
+        signature.setSignerUser(actorId == null ? null : em.getReference(User.class, actorId));
+        if (!"LEGACY".equals(signature.getMethod())) {
+            signature.setMethod("REMOTE");
+            signature.setSignedAt(LocalDateTime.now());
+            signature.setIp(ip);
+        }
         setTenantSignatureUrl(c, url, actorId, ip);
         return toResponse(c);
+    }
+
+    private Optional<ContractSignature> latestTenantSignature(Integer id) {
+        return signatures.findFirstByContractContractIdAndPartyAndAddendumIdIsNullOrderByVersionNoDesc(id, "TENANT");
+    }
+
+    private static boolean isAwaitingTenantImage(ContractSignature signature) {
+        return signature.getSignatureUrl() == null
+                && ("LEGACY".equals(signature.getMethod()) || signature.getSignerUser() == null);
     }
 
     // ------------------------------------------------------------------ UC48-49: gia han, dieu chinh
@@ -485,9 +513,7 @@ public class ContractService {
     @Transactional
     public ContractResponse extend(Integer id, ExtendRequest req, Integer actorId, String ip) {
         RentalContract c = lock(id);
-        if ("TERMINATED".equals(c.getStatus())) {
-            throw conflict("Hợp đồng đã chấm dứt, không gia hạn được");
-        }
+        requireExtendable(c);
         if (req == null || req.newEndDate() == null || !req.newEndDate().isAfter(c.getEndDate())) {
             throw bad("Ngày hết hạn mới phải sau ngày hết hạn hiện tại (" + c.getEndDate() + ")");
         }
@@ -536,7 +562,12 @@ public class ContractService {
                     String.valueOf(newTenant.getTenantId()), actorId);
             c.setTenant(newTenant);
             resetTempResidence(c, LocalDate.now());
-            c.setDigitalSignatureUrl(null); // doi nguoi thi phai ky lai
+            c.setDigitalSignatureUrl(null);
+            latestTenantSignature(id).ifPresent(signature -> {
+                signature.setSignatureUrl(null);
+                signature.setSignerUser(null);
+                signature.setWitnessUser(null);
+            });
         }
         audit(actorId, "ADJUST_CONTRACT", "Dieu chinh hop dong " + c.getContractCode(), ip);
         return toResponse(c);
@@ -692,7 +723,7 @@ public class ContractService {
 
     RentalContract lockOfTenant(Integer id, Integer tenantId) {
         RentalContract c = lock(id);
-        if (!c.getTenant().getTenantId().equals(tenantId)) {
+        if ("DRAFT".equals(c.getStatus()) || !c.getTenant().getTenantId().equals(tenantId)) {
             throw BusinessException.notFound("Hợp đồng " + id);
         }
         return c;
@@ -701,6 +732,13 @@ public class ContractService {
     private static void requireLive(RentalContract c) {
         if (!LIVE.contains(c.getStatus())) {
             throw conflict("Hợp đồng ở trạng thái " + c.getStatus() + ", không còn hiệu lực để thao tác");
+        }
+    }
+
+    private static void requireExtendable(RentalContract c) {
+        if (!OCCUPYING.contains(c.getStatus())) {
+            throw conflict("Hợp đồng ở trạng thái " + c.getStatus()
+                    + ", chỉ gia hạn hợp đồng đang hiệu lực, sắp hết hạn hoặc đã hết hạn");
         }
     }
 

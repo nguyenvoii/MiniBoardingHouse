@@ -13,8 +13,8 @@ public interface ContractSignatureRepository extends JpaRepository<ContractSigna
     boolean existsByContractContractIdAndVersionNoAndAddendumIdAndParty(
             Integer contractId, Integer versionNo, Integer addendumId, String party);
 
-    Optional<ContractSignature> findFirstByContractContractIdAndPartyAndMethodAndAddendumIdIsNullAndSignatureUrlIsNullOrderByVersionNoDesc(
-            Integer contractId, String party, String method);
+    Optional<ContractSignature> findFirstByContractContractIdAndPartyAndAddendumIdIsNullOrderByVersionNoDesc(
+            Integer contractId, String party);
 
     @Query("select s from ContractSignature s where s.contract.contractId in :ids and s.addendumId is null "
             + "and s.versionNo = (select max(v.versionNo) from ContractVersion v where v.contract = s.contract) "
