@@ -223,7 +223,8 @@ function residentDialog(roomId: number, r: Resident | null, done: () => void): v
   const ok = h('button', { class: 'btn' }, 'Lưu');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
-    const body = { fullName: name.value, relationship: rel.value, phoneNumber: phone.value, identityNumber: idn.value, startDate: since.value || null,
+    const startDate = r && since.value === r.startDate ? undefined : since.value || null;
+    const body = { fullName: name.value, relationship: rel.value, phoneNumber: phone.value, identityNumber: idn.value, startDate,
       dateOfBirth: dob.value || null, permanentAddress: addr.value, tempResidenceRegisteredOn: temp.value || null };
     try { await (r ? api.put(`/api/residents/${r.residentId}`, body) : api.post(`/api/rooms/${roomId}/residents`, body)); d.close(); toast('Đã lưu'); done(); }
     catch (e) { err.replaceChildren(formError(errText(e))); }

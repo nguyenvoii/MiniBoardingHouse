@@ -32,6 +32,7 @@ GO
 :r patch_22_receipt_contract_link.sql
 :r patch_23_room_one_live_contract.sql
 :r patch_24_contract_workflow.sql
+:r patch_25_contract_addenda.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -80,7 +81,8 @@ FROM (VALUES
     ('24', 'properties', 'house_rules'),
     ('24', 'contract_versions', NULL),
     ('24', 'contract_signatures', NULL),
-    ('24', 'contract_change_requests', NULL)
+    ('24', 'contract_change_requests', NULL),
+    ('25', 'contract_addenda', NULL)
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)
@@ -139,6 +141,25 @@ FROM (VALUES
 WHERE NOT EXISTS (
     SELECT 1 FROM sys.indexes
     WHERE object_id = OBJECT_ID('dbo.' + x.tbl) AND name = x.index_name
+        AND is_unique = 1 AND has_filter = 0 AND is_disabled = 0
+)
+UNION ALL
+SELECT '25', x.tbl, 'thieu ' + x.fk_name
+FROM (VALUES
+    ('contract_addenda', 'rental_contracts', 'FK_contract_addenda_contract'),
+    ('contract_addenda', 'users', 'FK_contract_addenda_created_by'),
+    ('contract_signatures', 'contract_addenda', 'FK_contract_signatures_addendum')
+) AS x(tbl, target_tbl, fk_name)
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.foreign_keys
+    WHERE parent_object_id = OBJECT_ID('dbo.' + x.tbl) AND referenced_object_id = OBJECT_ID('dbo.' + x.target_tbl)
+        AND name = x.fk_name AND is_disabled = 0 AND is_not_trusted = 0
+)
+UNION ALL
+SELECT '25', 'contract_addenda', 'thieu UQ_contract_addenda_contract_no'
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.contract_addenda') AND name = N'UQ_contract_addenda_contract_no'
         AND is_unique = 1 AND has_filter = 0 AND is_disabled = 0
 );
 

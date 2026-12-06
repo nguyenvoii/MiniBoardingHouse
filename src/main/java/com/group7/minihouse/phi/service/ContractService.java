@@ -5,7 +5,6 @@ import com.group7.minihouse.phi.dto.ContractDtos.AdjustmentResponse;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractDetail;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
 import com.group7.minihouse.phi.dto.ContractDtos.CreateContractRequest;
-import com.group7.minihouse.phi.dto.ContractDtos.ExtendRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PaymentTermsRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TerminateRequest;
@@ -575,30 +574,7 @@ public class ContractService {
                 && ("LEGACY".equals(signature.getMethod()) || signature.getSignerUser() == null);
     }
 
-    // ------------------------------------------------------------------ UC48-49: gia han, dieu chinh
-
-    @Transactional
-    public ContractResponse extend(Integer id, ExtendRequest req, Integer actorId, String ip) {
-        RentalContract c = lock(id);
-        requireExtendable(c);
-        if (req == null || req.newEndDate() == null || !req.newEndDate().isAfter(c.getEndDate())) {
-            throw bad("Ngày hết hạn mới phải sau ngày hết hạn hiện tại (" + c.getEndDate() + ")");
-        }
-        if ("EXPIRED".equals(c.getStatus())) {
-            // hop dong da het han: chi gia han lai neu phong chua cho ai thue
-            String roomStatus = c.getRoom().getStatus();
-            if (repo.countLiveByRoom(c.getRoom().getRoomId(), c.getContractId()) > 0
-                    || !("VACANT".equals(roomStatus) || "RENTED".equals(roomStatus))) {
-                throw conflict("Phòng đã có hợp đồng khác, không gia hạn được");
-            }
-            c.getRoom().setStatus("RENTED");
-        }
-        record(c, "EXTENSION", c.getEndDate().toString(), req.newEndDate().toString(), actorId);
-        c.setEndDate(req.newEndDate());
-        ContractLifecycle.move(c, "ACTIVE");
-        audit(actorId, "EXTEND_CONTRACT", "Gia han hop dong " + c.getContractCode() + " den " + req.newEndDate(), ip);
-        return toResponse(c);
-    }
+    // ------------------------------------------------------------------ UC49: điều chỉnh hợp đồng
 
     @Transactional
     public ContractResponse adjust(Integer id, AdjustRequest req, Integer actorId, String ip) {
@@ -799,13 +775,6 @@ public class ContractService {
     private static void requireLive(RentalContract c) {
         if (!LIVE.contains(c.getStatus())) {
             throw conflict("Hợp đồng ở trạng thái " + c.getStatus() + ", không còn hiệu lực để thao tác");
-        }
-    }
-
-    private static void requireExtendable(RentalContract c) {
-        if (!OCCUPYING.contains(c.getStatus())) {
-            throw conflict("Hợp đồng ở trạng thái " + c.getStatus()
-                    + ", chỉ gia hạn hợp đồng đang hiệu lực, sắp hết hạn hoặc đã hết hạn");
         }
     }
 

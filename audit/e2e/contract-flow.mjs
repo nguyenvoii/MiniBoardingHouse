@@ -1,4 +1,5 @@
-// E2E thật UC40-UC49, UC51: mẫu hợp đồng, lập hợp đồng (wizard), điều khoản, PDF, ký, tra cứu, gia hạn, đổi người đứng tên, chấm dứt.
+// E2E thật UC40-UC47, UC49, UC51: mẫu hợp đồng, lập hợp đồng (wizard), điều khoản, PDF, ký, tra cứu, đổi người đứng tên, chấm dứt.
+// UC48 kiểm hai chữ ký phụ lục trong contract-workflow-api.mjs; giao diện phụ lục thuộc Task 10.
 import { start, assert, tag, log, base, tenantToken, openAs } from './lib.mjs';
 
 const s = await start();
@@ -104,32 +105,10 @@ await tu.page.getByText(room.roomCode).first().waitFor();
 const signed = await s.raw('POST', `/api/me/contracts/${c.contractId}/sign`, undefined, tTok).catch(() => null);
 log('UC46 gửi hợp đồng, khách thấy hợp đồng OK');
 
-// ---------- UC48 gia hạn (lỗi: không lùi ngày)
+// ---------- UC49 đổi người đứng tên, giá hợp đồng có hiệu lực đổi qua phụ lục
 await page.keyboard.press('Escape');
 await goto('/contracts'); await goto(`/contracts?open=${c.contractId}`);
-dlg = page.getByRole('dialog').last();
-await page.waitForTimeout(1000);
-await dlg.getByRole('button', { name: 'Gia hạn' }).click({ timeout: 8000 }).catch(async (e) => { await page.screenshot({ path: 'screens/dbg-extend.png' }); console.log(await page.getByRole('dialog').allInnerTexts()); throw e; });
-let ex = page.getByRole('dialog').last();
-await ex.locator('input[type=date]').fill(c.startDate);
-await ex.getByRole('button', { name: 'Gia hạn', exact: true }).click();
-await ex.locator('.form-error, [role=alert]').first().waitFor();
-const newEnd = `${Number(c.endDate.slice(0, 4)) + 1}${c.endDate.slice(4)}`;
-await ex.locator('input[type=date]').fill(newEnd);
-await ex.getByRole('button', { name: 'Gia hạn', exact: true }).click();
-await toast('Đã gia hạn');
-assert.equal(((await api('GET', `/api/contracts/${c.contractId}`)).contract ?? {}).endDate ?? (await api('GET', `/api/contracts/${c.contractId}`)).endDate, newEnd);
-log('UC48 gia hạn OK');
-
-// ---------- UC49 đổi giá + đổi người đứng tên
-dlg = page.getByRole('dialog').last();
-await dlg.getByRole('button', { name: 'Sửa điều khoản' }).click();
-te = page.getByRole('dialog').last();
-await te.getByLabel('Giá thuê (₫)').fill('2900000');
-await te.getByRole('button', { name: 'Lưu', exact: true }).click();
-await toast('Đã lưu điều khoản');
-await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
-await goto('/contracts'); await goto(`/contracts?open=${c.contractId}`);
+assert.equal(await status(await s.token(), 'PUT', `/api/contracts/${c.contractId}/pricing`, { monthlyRentPrice: 2900000 }), 409);
 dlg = page.getByRole('dialog').last();
 await page.waitForTimeout(800);
 await page.evaluate(() => [...document.querySelectorAll('dialog[open]')].slice(0, -1).forEach((d) => d.close())); // chỉ giữ ngăn chi tiết trên cùng
@@ -142,8 +121,8 @@ await toast('Đã đổi người đứng tên');
 const after = await api('GET', `/api/contracts/${c.contractId}`);
 const a = after.contract ?? after;
 assert.equal(a.tenantId, t2.tenantId);
-assert.equal(a.monthlyRentPrice, 2900000);
-log('UC49 đổi giá + đổi người đứng tên OK');
+assert.equal(a.monthlyRentPrice, c.monthlyRentPrice);
+log('UC49 đổi người đứng tên, giá hợp đồng được giữ nguyên');
 
 // ---------- UC51 chấm dứt hợp đồng (lỗi: gõ sai mã phòng)
 await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));

@@ -8,6 +8,7 @@
 -- giao dịch bị hoàn tác và giao dịch chờ xác nhận), công nợ (bình thường, quá hạn, nợ kéo dài, đã xong), nhắc nợ, cấn trừ trả trước,
 -- sự cố, yêu cầu thiết bị + phụ phí, đặt phòng và giữ chỗ, yêu cầu trả phòng đủ 4 trạng thái, người ở cùng (đã/chưa khai tạm trú),
 -- biên bản nhận phòng, chi phí vận hành, thông báo, nhật ký. Mỗi hợp đồng có một phiên bản và hai chữ ký LEGACY.
+-- Hợp đồng mẫu chưa có phụ lục; chữ ký LEGACY có addendum_id NULL.
 --
 -- TÀI KHOẢN (mật khẩu chung Admin@123):
 --   admin@minihouse.local   Chủ nhà (toàn quyền)

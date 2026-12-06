@@ -81,16 +81,18 @@ public class BillingService {
     private final EntityManager em;
     private final ActivityLogService activityLogService;
     private final Clock clock;
+    private final ContractPricing pricing;
 
     public BillingService(BillingPeriodRepository periodRepo, CalculatedFeeRepository feeRepo,
                           FeeItemRepository itemRepo, EntityManager em, ActivityLogService activityLogService,
-                          Clock clock) {
+                          Clock clock, ContractPricing pricing) {
         this.periodRepo = periodRepo;
         this.feeRepo = feeRepo;
         this.itemRepo = itemRepo;
         this.em = em;
         this.activityLogService = activityLogService;
         this.clock = clock;
+        this.pricing = pricing;
     }
 
     // ------------------------------------------------------------------ UC66: tao ky
@@ -272,7 +274,8 @@ public class BillingService {
                 d.shared = shared;
                 d.primary = k == list.size() - 1;
                 d.days = days;
-                d.add(ITEM_RENT, BigDecimal.ONE, prorateRent(c.getMonthlyRentPrice(), days, ym.lengthOfMonth()));
+                BigDecimal monthlyRent = pricing.rentOn(c, ym.atDay(1));
+                d.add(ITEM_RENT, BigDecimal.ONE, prorateRent(monthlyRent, days, ym.lengthOfMonth()));
                 if (d.primary) {
                     MeterReading current = readingPeriod == null ? null : reading(roomId, readingPeriod.getPeriodId());
                     if (!readingAppliesTo(current, c)) {

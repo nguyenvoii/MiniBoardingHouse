@@ -93,8 +93,14 @@ Nhân viên (LANDLORD, MANAGER) quản lý; người thuê xem và ký hợp đ�
 | `POST /api/contracts/{id}/send` | UC46: gửi thông báo trong app cho khách (cần khách đã có tài khoản UC10) |
 | `POST /api/contracts/{id}/sign` | UC46: nhân viên ký thay (form-data `file` là ảnh chữ ký); chỉ ký 1 lần |
 | `POST /api/me/contracts/{id}/sign` | UC46: người thuê tự ký |
-| `PUT /api/contracts/{id}/extend` | UC48: gia hạn (ngày mới phải sau ngày hết hạn hiện tại) |
-| `PATCH /api/contracts/{id}` | UC49: đổi giá thuê hoặc đổi người đứng tên (đổi người thì chữ ký bị xóa, phải ký lại) |
+| `PUT /api/contracts/{id}/extend` | UC48: nhận `newEndDate`, trả phụ lục `EXTENSION` ở trạng thái `PENDING_TENANT_SIGN` |
+| `POST /api/contracts/{id}/addenda` | Tạo phụ lục `EXTENSION`, `PRICE` hoặc `OTHER`; giá mới dùng `newMonthlyRent` và `effectiveFrom` (ngày 1 của một tháng) |
+| `GET /api/contracts/{id}/addenda`, `GET /api/me/contracts/{id}/addenda` | Danh sách phụ lục, trạng thái và thời điểm ký của từng bên |
+| `POST /api/me/contracts/{id}/addenda/{no}/sign` | Khách ký từ xa, ảnh trong trường multipart `file` |
+| `POST /api/contracts/{id}/addenda/{no}/sign-in-person` | Khách ký tại quầy với nhân viên làm chứng, ảnh trong trường multipart `image` |
+| `POST /api/contracts/{id}/addenda/{no}/landlord-sign` | Chủ trọ hoặc quản lý ký sau khách, ảnh trong trường multipart `image`. Gia hạn hoặc đổi giá được áp dụng khi đủ hai chữ ký |
+| `POST /api/contracts/{id}/addenda/{no}/cancel` | Hủy phụ lục chưa ký đủ, `reason` có ít nhất 10 ký tự |
+| `PATCH /api/contracts/{id}` | UC49: sửa giá trực tiếp khi `DRAFT` hoặc `CHANGE_REQUESTED`; đổi người đứng tên khi đang hiệu lực |
 | `POST /api/contracts/{id}/transfer` | UC50: chuyển phòng; gửi thêm `periodId`, `closingElectric`, `closingWater` để chốt chỉ số phòng cũ |
 | `POST /api/contracts/{id}/terminate` | UC51: chấm dứt kèm lý do, phòng về VACANT, ghi lịch sử lưu trú |
 | `GET /api/me/contracts`, `GET /api/me/contracts/{id}` | UC37: người thuê xem hợp đồng của mình |

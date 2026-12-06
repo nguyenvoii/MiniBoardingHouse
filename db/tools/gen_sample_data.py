@@ -1018,6 +1018,7 @@ header = f"""-- ================================================================
 -- giao dịch bị hoàn tác và giao dịch chờ xác nhận), công nợ (bình thường, quá hạn, nợ kéo dài, đã xong), nhắc nợ, cấn trừ trả trước,
 -- sự cố, yêu cầu thiết bị + phụ phí, đặt phòng và giữ chỗ, yêu cầu trả phòng đủ 4 trạng thái, người ở cùng (đã/chưa khai tạm trú),
 -- biên bản nhận phòng, chi phí vận hành, thông báo, nhật ký. Mỗi hợp đồng có một phiên bản và hai chữ ký LEGACY.
+-- Hợp đồng mẫu chưa có phụ lục; chữ ký LEGACY có addendum_id NULL.
 --
 -- TÀI KHOẢN (mật khẩu chung Admin@123):
 --   admin@minihouse.local   Chủ nhà (toàn quyền)
@@ -1073,7 +1074,7 @@ open(os.path.join(DB, "sample-data-test.sql"), "w", encoding="utf-8-sig", newlin
 
 # ------------------------------------------------------------------ ghép minihouse-full.sql
 SEP = "-- ============================================================================\n"
-# Nhúng nguyên thứ tự patch. Patch 24 nâng cấp chỉ mục chiếm phòng từ patch 23.
+# PATCHES tự nhận patch 25; patch này chạy sau khi patch 24 đã tạo contract_signatures.
 PATCHES = sorted(f for f in os.listdir(DB) if f.startswith("patch_") and f[6:8].isdigit() and f != "patch_all.sql")
 PATCH_RANGE = f"{PATCHES[0][6:8]} đến {PATCHES[-1][6:8]}"
 FULL_HEAD = (SEP + "-- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU\n"

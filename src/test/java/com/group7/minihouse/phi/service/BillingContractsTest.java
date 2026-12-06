@@ -13,6 +13,7 @@ import com.group7.minihouse.phi.dto.BillingDtos.CalculationResult;
 import com.group7.minihouse.phi.dto.BillingDtos.SharedAllocation;
 import com.group7.minihouse.phi.repository.BillingPeriodRepository;
 import com.group7.minihouse.phi.repository.CalculatedFeeRepository;
+import com.group7.minihouse.phi.repository.ContractAddendumRepository;
 import com.group7.minihouse.phi.repository.FeeItemRepository;
 import com.group7.minihouse.shared.entity.CalculatedMonthlyFee;
 import com.group7.minihouse.shared.entity.FeeItemDetail;
@@ -62,7 +63,8 @@ class BillingContractsTest {
     void setUp() {
         // hom nay = 18/11/2026
         Clock clock = Clock.fixed(Instant.parse("2026-11-18T03:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh"));
-        service = new BillingService(periodRepo, feeRepo, itemRepo, em, mock(ActivityLogService.class), clock);
+        service = new BillingService(periodRepo, feeRepo, itemRepo, em, mock(ActivityLogService.class), clock,
+                new ContractPricing(mock(ContractAddendumRepository.class)));
         property = new Property();
         property.setPropertyId(1);
         period = new MonthlyBillingPeriod();

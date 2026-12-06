@@ -16,6 +16,10 @@ public interface ContractSignatureRepository extends JpaRepository<ContractSigna
     Optional<ContractSignature> findFirstByContractContractIdAndPartyAndAddendumIdIsNullOrderByVersionNoDesc(
             Integer contractId, String party);
 
+    List<ContractSignature> findByContractContractIdAndAddendumId(Integer contractId, Integer addendumId);
+
+    List<ContractSignature> findByContractContractIdAndAddendumIdIsNotNull(Integer contractId);
+
     @Query("select s from ContractSignature s where s.contract.contractId in :ids and s.addendumId is null "
             + "and s.versionNo = (select max(v.versionNo) from ContractVersion v where v.contract = s.contract) "
             + "order by s.signedAt, s.signatureId")

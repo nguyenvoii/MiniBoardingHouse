@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 24 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 25 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -322,6 +322,27 @@ CREATE TABLE [contract_signatures] (
     CONSTRAINT UQ_contract_signatures_contract_version_addendum_party
         UNIQUE ([contract_id], [version_no], [addendum_id], [party])
 );
+
+-- Phụ lục gia hạn, đổi giá hoặc ghi chú có chữ ký hai bên
+CREATE TABLE [contract_addenda] (
+    [addendum_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [contract_id] INT NOT NULL CONSTRAINT FK_contract_addenda_contract REFERENCES [rental_contracts]([contract_id]),
+    [addendum_no] INT NOT NULL,
+    [type] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_addenda_type CHECK ([type] IN ('EXTENSION', 'PRICE', 'OTHER')),
+    [new_end_date] DATE NULL,
+    [new_monthly_rent] DECIMAL(18,2) NULL,
+    [effective_from] DATE NULL,
+    [note] NVARCHAR(500) NULL,
+    [status] VARCHAR(25) NOT NULL CONSTRAINT CK_contract_addenda_status CHECK ([status] IN (
+        'DRAFT', 'PENDING_TENANT_SIGN', 'PENDING_LANDLORD_SIGN', 'SIGNED', 'CANCELLED')),
+    [created_by] INT NULL CONSTRAINT FK_contract_addenda_created_by REFERENCES [users]([user_id]),
+    [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
+    [signed_at] DATETIME2 NULL,
+    CONSTRAINT UQ_contract_addenda_contract_no UNIQUE ([contract_id], [addendum_no])
+);
+
+ALTER TABLE [contract_signatures] WITH CHECK ADD CONSTRAINT FK_contract_signatures_addendum
+    FOREIGN KEY ([addendum_id]) REFERENCES [contract_addenda]([addendum_id]);
 
 -- Yêu cầu sửa điều khoản của một phiên bản
 CREATE TABLE [contract_change_requests] (
@@ -962,7 +983,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 24), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 25), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -1678,6 +1699,43 @@ END CATCH;
 GO
 GO
 
+-- ---- patch_25_contract_addenda.sql
+-- Phụ lục gia hạn, đổi giá hoặc ghi chú có chữ ký hai bên.
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+
+IF OBJECT_ID(N'dbo.contract_addenda', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.contract_addenda (
+        addendum_id INT IDENTITY(1,1) PRIMARY KEY,
+        contract_id INT NOT NULL CONSTRAINT FK_contract_addenda_contract REFERENCES dbo.rental_contracts(contract_id),
+        addendum_no INT NOT NULL,
+        [type] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_addenda_type CHECK ([type] IN ('EXTENSION', 'PRICE', 'OTHER')),
+        new_end_date DATE NULL,
+        new_monthly_rent DECIMAL(18,2) NULL,
+        effective_from DATE NULL,
+        note NVARCHAR(500) NULL,
+        [status] VARCHAR(25) NOT NULL CONSTRAINT CK_contract_addenda_status CHECK ([status] IN (
+            'DRAFT', 'PENDING_TENANT_SIGN', 'PENDING_LANDLORD_SIGN', 'SIGNED', 'CANCELLED')),
+        created_by INT NULL CONSTRAINT FK_contract_addenda_created_by REFERENCES dbo.users(user_id),
+        created_at DATETIME2 NOT NULL DEFAULT GETDATE(),
+        signed_at DATETIME2 NULL,
+        CONSTRAINT UQ_contract_addenda_contract_no UNIQUE (contract_id, addendum_no)
+    );
+END;
+
+IF NOT EXISTS (
+    SELECT 1 FROM sys.foreign_keys
+    WHERE parent_object_id = OBJECT_ID(N'dbo.contract_signatures') AND name = N'FK_contract_signatures_addendum'
+)
+BEGIN
+    ALTER TABLE dbo.contract_signatures WITH CHECK ADD CONSTRAINT FK_contract_signatures_addendum
+        FOREIGN KEY (addendum_id) REFERENCES dbo.contract_addenda(addendum_id);
+END;
+
+COMMIT;
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -1783,6 +1841,7 @@ GO
 -- giao dịch bị hoàn tác và giao dịch chờ xác nhận), công nợ (bình thường, quá hạn, nợ kéo dài, đã xong), nhắc nợ, cấn trừ trả trước,
 -- sự cố, yêu cầu thiết bị + phụ phí, đặt phòng và giữ chỗ, yêu cầu trả phòng đủ 4 trạng thái, người ở cùng (đã/chưa khai tạm trú),
 -- biên bản nhận phòng, chi phí vận hành, thông báo, nhật ký. Mỗi hợp đồng có một phiên bản và hai chữ ký LEGACY.
+-- Hợp đồng mẫu chưa có phụ lục; chữ ký LEGACY có addendum_id NULL.
 --
 -- TÀI KHOẢN (mật khẩu chung Admin@123):
 --   admin@minihouse.local   Chủ nhà (toàn quyền)

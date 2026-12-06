@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.group7.minihouse.phi.service.AddendumService;
 import com.group7.minihouse.phi.service.ContractService;
 import com.group7.minihouse.phi.service.ContractWorkflowService;
 import com.group7.minihouse.shared.config.MethodSecurityConfig;
@@ -43,6 +44,7 @@ class ContractControllerSecurityTest {
     @Autowired JwtService jwt;
     @MockBean ContractService service;
     @MockBean ContractWorkflowService workflow;
+    @MockBean AddendumService addenda;
     @MockBean FileStorage fileStorage;
     @MockBean UserStatusChecker statusChecker;
 
@@ -61,6 +63,23 @@ class ContractControllerSecurityTest {
                 .andExpect(status().isOk());
         verify(workflow).signAsLandlord(eq(11), aryEq(bytes), eq(2), any());
         verify(workflow).signAsLandlord(eq(11), aryEq(bytes), eq(3), any());
+    }
+
+    @Test
+    void cashierKhongKyDuocPhuLucBenChoThue_managerVaLandlordThiDuoc() throws Exception {
+        byte[] bytes = {1, 2};
+        var image = new MockMultipartFile("image", "signature.png", "image/png", bytes);
+        String path = "/api/contracts/11/addenda/2/landlord-sign";
+        mvc.perform(multipart(path).file(image).header("Authorization", bearer(1, "CASHIER")))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(addenda);
+
+        mvc.perform(multipart(path).file(image).header("Authorization", bearer(2, "MANAGER")))
+                .andExpect(status().isOk());
+        mvc.perform(multipart(path).file(image).header("Authorization", bearer(3, "LANDLORD")))
+                .andExpect(status().isOk());
+        verify(addenda).signAsLandlord(eq(11), eq(2), aryEq(bytes), eq(2), any());
+        verify(addenda).signAsLandlord(eq(11), eq(2), aryEq(bytes), eq(3), any());
     }
 
     @Test

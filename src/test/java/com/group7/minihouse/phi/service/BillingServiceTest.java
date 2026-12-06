@@ -5,29 +5,38 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.group7.minihouse.phi.dto.BillingDtos.CreatePeriodRequest;
 import com.group7.minihouse.phi.dto.BillingDtos.UpdateItemRequest;
 import com.group7.minihouse.phi.repository.BillingPeriodRepository;
 import com.group7.minihouse.phi.repository.CalculatedFeeRepository;
+import com.group7.minihouse.phi.repository.ContractAddendumRepository;
 import com.group7.minihouse.phi.repository.FeeItemRepository;
 import com.group7.minihouse.shared.entity.CalculatedMonthlyFee;
+import com.group7.minihouse.shared.entity.ContractAddendum;
 import com.group7.minihouse.shared.entity.FeeItemDetail;
 import com.group7.minihouse.shared.entity.MonthlyBillingPeriod;
 import com.group7.minihouse.shared.entity.Property;
+import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.exception.BusinessException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -44,7 +53,10 @@ class BillingServiceTest {
     @Mock FeeItemRepository itemRepo;
     @Mock EntityManager em;
     @Mock ActivityLogService activityLogService;
+    @Mock ContractAddendumRepository addenda;
     @Mock TypedQuery<Object> emptyQuery;
+    @Mock TypedQuery<Long> countQuery;
+    @Mock TypedQuery<RentalContract> contractQuery;
 
     BillingService service;
     Property property;
@@ -52,7 +64,8 @@ class BillingServiceTest {
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-11-16T03:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh"));
-        service = new BillingService(periodRepo, feeRepo, itemRepo, em, activityLogService, clock);
+        service = new BillingService(periodRepo, feeRepo, itemRepo, em, activityLogService, clock,
+                new ContractPricing(addenda));
         property = new Property();
         property.setPropertyId(1);
         when(em.createQuery(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.<Class<Object>>any())).thenReturn(emptyQuery);
@@ -96,6 +109,52 @@ class BillingServiceTest {
         assertEquals(new BigDecimal("1000000"), BillingService.prorateRent(new BigDecimal("3000000"), 10, 30));
         // 10/31 cua 3.000.000 = 967741.93... lam tron len 967742
         assertEquals(new BigDecimal("967742"), BillingService.prorateRent(new BigDecimal("3000000"), 10, 31));
+    }
+
+    @Test
+    void kyDRAFT_tinhGiaTheoNgayHieuLuc_khongKeoNguocKyCu() {
+        MonthlyBillingPeriod november = period("DRAFT");
+        var october = new MonthlyBillingPeriod();
+        october.setBillingPeriodId(9);
+        october.setProperty(property);
+        october.setMonthYear("2026-10");
+        october.setStatus("DRAFT");
+        when(periodRepo.findById(9)).thenReturn(Optional.of(october));
+        when(em.getReference(MonthlyBillingPeriod.class, 9)).thenReturn(october);
+        when(em.getReference(MonthlyBillingPeriod.class, 10)).thenReturn(november);
+        var c = ContractFixtures.completeContract();
+        c.setContractId(100);
+        c.setStatus("ACTIVE");
+        c.setStartDate(LocalDate.of(2026, 10, 1));
+        c.setDepositAmount(BigDecimal.ZERO);
+        c.getRoom().setProperty(property);
+        when(em.createQuery(anyString(), eq(RentalContract.class))).thenReturn(contractQuery);
+        when(contractQuery.setParameter(anyString(), any())).thenReturn(contractQuery);
+        when(contractQuery.getResultList()).thenReturn(List.of(c));
+        when(em.createQuery(anyString(), eq(Long.class))).thenReturn(countQuery);
+        when(countQuery.setParameter(anyString(), any())).thenReturn(countQuery);
+        when(countQuery.getSingleResult()).thenReturn(0L);
+        when(feeRepo.save(any(CalculatedMonthlyFee.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(itemRepo.save(any(FeeItemDetail.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.calculate(9, null, "ip");
+
+        var price = new ContractAddendum();
+        price.setType("PRICE");
+        price.setStatus("SIGNED");
+        price.setEffectiveFrom(LocalDate.of(2026, 11, 1));
+        price.setNewMonthlyRent(new BigDecimal("3500000"));
+        when(addenda.findFirstByContractContractIdAndTypeAndStatusAndEffectiveFromLessThanEqualOrderByEffectiveFromDescAddendumNoDesc(
+                100, "PRICE", "SIGNED", price.getEffectiveFrom())).thenReturn(Optional.of(price));
+        service.calculate(10, null, "ip");
+        service.calculate(9, null, "ip");
+
+        var fees = ArgumentCaptor.forClass(CalculatedMonthlyFee.class);
+        verify(feeRepo, times(3)).save(fees.capture());
+        assertEquals(List.of(9, 10, 9), fees.getAllValues().stream()
+                .map(f -> f.getBillingPeriod().getBillingPeriodId()).toList());
+        assertEquals(List.of("3000000", "3500000", "3000000"), fees.getAllValues().stream()
+                .map(f -> f.getRentAmount().stripTrailingZeros().toPlainString()).toList());
     }
 
     @Test

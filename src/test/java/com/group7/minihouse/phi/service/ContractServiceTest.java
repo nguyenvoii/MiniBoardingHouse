@@ -14,7 +14,6 @@ import static org.mockito.Mockito.when;
 import com.group7.minihouse.phi.dto.ContractDtos.AdjustRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
 import com.group7.minihouse.phi.dto.ContractDtos.CreateContractRequest;
-import com.group7.minihouse.phi.dto.ContractDtos.ExtendRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TerminateRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TransferRequest;
@@ -223,50 +222,6 @@ class ContractServiceTest {
     }
 
     @Test
-    void extendMovesEndDateAndReactivates() {
-        RentalContract c = contractWithStatus("EXPIRING_SOON");
-        ContractResponse r = service.extend(100, new ExtendRequest(LocalDate.of(2027, 6, 30)), 5, "ip");
-        assertEquals(LocalDate.of(2027, 6, 30), r.endDate());
-        assertEquals("ACTIVE", c.getStatus());
-    }
-
-    @Test
-    void extendRejectsEarlierDate() {
-        contractWithStatus("ACTIVE");
-        assertThrows(BusinessException.class,
-                () -> service.extend(100, new ExtendRequest(LocalDate.of(2026, 6, 30)), 5, "ip"));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"DRAFT", "PENDING_TENANT_SIGN", "CHANGE_REQUESTED", "PENDING_LANDLORD_SIGN",
-            "CANCELLED", "TERMINATED"})
-    void extendRejectsContractsOutsideLiveOrExpiredStates(String status) {
-        RentalContract c = contractWithStatus(status);
-        LocalDate originalEnd = c.getEndDate();
-        String originalRoomStatus = room.getStatus();
-
-        var error = assertThrows(BusinessException.class,
-                () -> service.extend(100, new ExtendRequest(originalEnd.plusMonths(1)), 5, "ip"));
-
-        assertEquals(HttpStatus.CONFLICT, error.getStatus());
-        assertTrue(error.getMessage().contains("chỉ gia hạn hợp đồng"));
-        assertEquals(status, c.getStatus());
-        assertEquals(originalEnd, c.getEndDate());
-        assertEquals(originalRoomStatus, room.getStatus());
-        org.mockito.Mockito.verifyNoInteractions(activityLogService);
-    }
-
-    @Test
-    void extendExpiredContractFailsWhenRoomTakenByAnother() {
-        RentalContract c = contractWithStatus("EXPIRED");
-        room.setStatus("RENTED");
-        when(repo.countLiveByRoom(1, 100)).thenReturn(1L);
-        assertThrows(BusinessException.class,
-                () -> service.extend(100, new ExtendRequest(LocalDate.of(2027, 6, 30)), 5, "ip"));
-        assertEquals("EXPIRED", c.getStatus());
-    }
-
-    @Test
     void adjustChangesTenantAndClearsSignatureForLiveContract() {
         RentalContract c = contractWithStatus("ACTIVE");
         c.setDigitalSignatureUrl("/x");
@@ -280,11 +235,28 @@ class ContractServiceTest {
         assertEquals(null, c.getDigitalSignatureUrl());
     }
 
-    @Test
-    void adjustChangesPriceForDraft() {
-        RentalContract c = contractWithStatus("DRAFT");
+    @ParameterizedTest
+    @ValueSource(strings = {"DRAFT", "CHANGE_REQUESTED"})
+    void adjustChangesPriceOnlyForEditableContract(String status) {
+        RentalContract c = contractWithStatus(status);
         service.adjust(100, new AdjustRequest(new BigDecimal("3200000"), null), 5, "ip");
         assertEquals(new BigDecimal("3200000"), c.getMonthlyRentPrice());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "EXPIRING_SOON", "EXPIRED"})
+    void directPriceChangesRequireAddendumAfterActivation(String status) {
+        RentalContract c = contractWithStatus(status);
+        var price = new BigDecimal("3200000");
+        var pricing = assertThrows(BusinessException.class,
+                () -> service.updatePricing(100, new PricingRequest(price, null, null, null), 5, "ip"));
+        var adjustment = assertThrows(BusinessException.class,
+                () -> service.adjust(100, new AdjustRequest(price, null), 5, "ip"));
+        assertEquals(HttpStatus.CONFLICT, pricing.getStatus());
+        assertEquals(HttpStatus.CONFLICT, adjustment.getStatus());
+        assertTrue(pricing.getMessage().contains("dùng phụ lục"));
+        assertTrue(adjustment.getMessage().contains("dùng phụ lục"));
+        assertEquals(new BigDecimal("3000000"), c.getMonthlyRentPrice());
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.group7.minihouse.phi.controller;
 
+import com.group7.minihouse.phi.dto.ContractAddendumDtos.AddendumResponse;
+import com.group7.minihouse.phi.dto.ContractAddendumDtos.CreateAddendumRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.AdjustRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractDetail;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
@@ -14,6 +16,7 @@ import com.group7.minihouse.phi.dto.ContractWorkflowDtos.CancelRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ChangeRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ReviseRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SubmitResponse;
+import com.group7.minihouse.phi.service.AddendumService;
 import com.group7.minihouse.phi.service.ContractService;
 import com.group7.minihouse.phi.service.ContractWorkflowService;
 import com.group7.minihouse.shared.dto.ApiResponse;
@@ -56,11 +59,14 @@ public class ContractController {
 
     private final ContractService service;
     private final ContractWorkflowService workflow;
+    private final AddendumService addenda;
     private final FileStorage fileStorage;
 
-    public ContractController(ContractService service, ContractWorkflowService workflow, FileStorage fileStorage) {
+    public ContractController(ContractService service, ContractWorkflowService workflow, AddendumService addenda,
+                              FileStorage fileStorage) {
         this.service = service;
         this.workflow = workflow;
+        this.addenda = addenda;
         this.fileStorage = fileStorage;
     }
 
@@ -173,9 +179,49 @@ public class ContractController {
 
     @PutMapping("/api/contracts/{id}/extend")
     @PreAuthorize(STAFF)
-    public ApiResponse<ContractResponse> extend(@PathVariable Integer id, @RequestBody ExtendRequest req,
+    public ApiResponse<AddendumResponse> extend(@PathVariable Integer id, @RequestBody ExtendRequest req,
                                                 @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
-        return ApiResponse.ok(service.extend(id, req, actor(user), http.getRemoteAddr()));
+        var addendum = new CreateAddendumRequest("EXTENSION", req.newEndDate(), null, null, null);
+        return ApiResponse.ok(addenda.create(id, addendum, actor(user), http.getRemoteAddr()));
+    }
+
+    @PostMapping("/api/contracts/{id}/addenda")
+    @PreAuthorize(SIGNING_STAFF)
+    public ApiResponse<AddendumResponse> createAddendum(@PathVariable Integer id, @RequestBody CreateAddendumRequest req,
+                                                       @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
+        return ApiResponse.ok(addenda.create(id, req, actor(user), http.getRemoteAddr()));
+    }
+
+    @GetMapping("/api/contracts/{id}/addenda")
+    @PreAuthorize(SIGNING_STAFF)
+    public ApiResponse<List<AddendumResponse>> listAddenda(@PathVariable Integer id) {
+        return ApiResponse.ok(addenda.list(id));
+    }
+
+    @PostMapping(value = "/api/contracts/{id}/addenda/{no}/sign-in-person", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize(SIGNING_STAFF)
+    public ApiResponse<AddendumResponse> signAddendumInPerson(@PathVariable Integer id, @PathVariable Integer no,
+                                                              @RequestParam("image") MultipartFile image,
+                                                              @AuthenticationPrincipal AuthUser user,
+                                                              HttpServletRequest http) throws IOException {
+        return ApiResponse.ok(addenda.signInPerson(id, no, image.getBytes(), actor(user), http.getRemoteAddr()));
+    }
+
+    @PostMapping(value = "/api/contracts/{id}/addenda/{no}/landlord-sign", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize(STAFF)
+    public ApiResponse<AddendumResponse> landlordSignAddendum(@PathVariable Integer id, @PathVariable Integer no,
+                                                              @RequestParam("image") MultipartFile image,
+                                                              @AuthenticationPrincipal AuthUser user,
+                                                              HttpServletRequest http) throws IOException {
+        return ApiResponse.ok(addenda.signAsLandlord(id, no, image.getBytes(), actor(user), http.getRemoteAddr()));
+    }
+
+    @PostMapping("/api/contracts/{id}/addenda/{no}/cancel")
+    @PreAuthorize(STAFF)
+    public ApiResponse<AddendumResponse> cancelAddendum(@PathVariable Integer id, @PathVariable Integer no,
+                                                        @RequestBody CancelRequest req,
+                                                        @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
+        return ApiResponse.ok(addenda.cancel(id, no, req.reason(), actor(user), http.getRemoteAddr()));
     }
 
     @PatchMapping("/api/contracts/{id}")
@@ -221,6 +267,22 @@ public class ContractController {
     @GetMapping("/api/me/contracts/{id}")
     public ApiResponse<ContractDetail> mineDetail(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user) {
         return ApiResponse.ok(service.detailOfTenant(id, CurrentUser.requireTenantId(user)));
+    }
+
+    @GetMapping("/api/me/contracts/{id}/addenda")
+    @PreAuthorize("hasRole('TENANT')")
+    public ApiResponse<List<AddendumResponse>> mineAddenda(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user) {
+        return ApiResponse.ok(addenda.listOfTenant(id, CurrentUser.requireTenantId(user)));
+    }
+
+    @PostMapping(value = "/api/me/contracts/{id}/addenda/{no}/sign", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasRole('TENANT')")
+    public ApiResponse<AddendumResponse> mineSignAddendum(@PathVariable Integer id, @PathVariable Integer no,
+                                                          @RequestParam("file") MultipartFile file,
+                                                          @AuthenticationPrincipal AuthUser user,
+                                                          HttpServletRequest http) throws IOException {
+        return ApiResponse.ok(addenda.signAsTenant(id, no, CurrentUser.requireTenantId(user), file.getBytes(),
+                CurrentUser.requireUserId(user), http.getRemoteAddr()));
     }
 
     @PostMapping("/api/me/contracts/{id}/change-request")

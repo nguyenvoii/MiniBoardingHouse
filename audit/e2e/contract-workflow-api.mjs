@@ -93,11 +93,41 @@ assert.equal((await ok('POST', `/api/contracts/${cB.contractId}/landlord-sign`, 
 assert.equal(await roomStatus(roomB.roomId), 'RENTED');
 log('B. luồng từ xa OK: yêu cầu sửa -> phiên bản 2 -> khách ký bản 2 (bản 1 bị chặn) -> chủ trọ ký -> ACTIVE');
 
+// ---------- UC48. Gia hạn qua phụ lục, dùng chữ ký của phiên bản hợp đồng mới nhất
+const contractPath = `/api/contracts/${cB.contractId}`;
+const myContractPath = `/api/me/contracts/${cB.contractId}`;
+const newEndDate = day(500);
+assert.equal((await call('PUT', `${contractPath}/extend`, { ...A, json: { newEndDate: cB.endDate } })).status, 400);
+const addendum = await ok('PUT', `${contractPath}/extend`, { ...A, json: { newEndDate } });
+assert.equal(addendum.type, 'EXTENSION');
+assert.equal(addendum.status, 'PENDING_TENANT_SIGN');
+assert.equal(addendum.tenantSigned, false);
+const path = `${contractPath}/addenda/${addendum.addendumNo}`;
+assert.equal((await call('PUT', `${contractPath}/extend`, { ...A, json: { newEndDate } })).status, 409);
+assert.equal((await call('POST', `${path}/landlord-sign`, { ...A, form: image() })).status, 409);
+assert.equal((await call('GET', `/api/me/contracts/${cA.contractId}/addenda`, T)).status, 404);
+assert.equal((await call('POST', `/api/me/contracts/${cA.contractId}/addenda/1/sign`, { ...T, form: image('file') })).status, 404);
+assert.equal((await ok('GET', contractPath, A)).contract.endDate, cB.endDate);
+const aTenant = await ok('POST', `${myContractPath}/addenda/${addendum.addendumNo}/sign`, { ...T, form: image('file') });
+assert.equal(aTenant.status, 'PENDING_LANDLORD_SIGN');
+assert.ok(aTenant.tenantSignedAt);
+assert.equal((await ok('GET', contractPath, A)).contract.endDate, cB.endDate);
+const aSigned = await ok('POST', `${path}/landlord-sign`, { ...A, form: image() });
+assert.equal(aSigned.status, 'SIGNED');
+assert.equal(aSigned.landlordSignedAt, aSigned.signedAt);
+assert.equal((await ok('GET', contractPath, A)).contract.endDate, newEndDate);
+assert.deepEqual(await ok('GET', `${myContractPath}/addenda`, T), [aSigned]);
+assert.deepEqual(await ok('GET', `${contractPath}/addenda`, A), [aSigned]);
+assert.equal((await call('POST', `${path}/landlord-sign`, { ...A, form: image() })).status, 409);
+assert.equal(sql(`SELECT COUNT(*) FROM contract_signatures WHERE addendum_id=${addendum.addendumId} AND version_no=2`), '2');
+log('UC48. gia hạn chỉ áp dụng sau hai chữ ký phụ lục, hai dòng chữ ký gắn với phiên bản 2');
+
 // ---------- C. Khách không thấy hợp đồng nháp; D. hủy
 const roomC = await newRoom('C');
 const cC = await newContract(roomC, tenB);
 assert.ok(!(await ok('GET', '/api/me/contracts', T)).some((c) => c.contractId === cC.contractId), 'hợp đồng nháp không hiện cho khách');
 assert.equal((await call('GET', `/api/me/contracts/${cC.contractId}`, T)).status, 404, 'chi tiết hợp đồng nháp: 404 cho khách');
+assert.equal((await call('GET', `/api/me/contracts/${cC.contractId}/addenda`, T)).status, 404, 'phụ lục hợp đồng nháp: 404 cho khách');
 assert.equal((await call('POST', `/api/contracts/${cC.contractId}/cancel`, { ...A, json: { reason: 'ngắn' } })).status, 400, 'lý do hủy tối thiểu 10 ký tự');
 assert.equal((await ok('POST', `/api/contracts/${cC.contractId}/cancel`, { ...A, json: { reason: 'Khách đổi ý trước khi ký' } })).status, 'CANCELLED');
 assert.notEqual(await roomStatus(roomC.roomId), 'RENTED');
@@ -150,6 +180,40 @@ assert.equal(term.status, 'TERMINATED');
 assert.equal(sql(`SELECT CONVERT(varchar(10), actual_end_date, 23) FROM rental_contracts WHERE contract_id=${cA.contractId}`), day(0), 'actual_end_date ghi khi chấm dứt (hôm nay, không trước ngày nhận phòng)');
 assert.equal(sql(`SELECT COUNT(*) FROM room_residents WHERE room_id=${roomA.roomId} AND is_active=1`), '0', 'chấm dứt thì người ở cùng được đóng');
 log('G. mốc ngày OK: nhận phòng trước ngày bắt đầu bị chặn, handover_date/actual_end_date ghi đúng, người ở ngoài khoảng bị chặn, chấm dứt đóng người ở cùng');
+
+// ---------- H. Phụ lục (Task 9): gia hạn và đổi giá chỉ có hiệu lực khi đủ 2 chữ ký; không sửa đè hợp đồng gốc
+const endOf = (id) => sql(`SELECT CONVERT(varchar(10), end_date, 23) FROM rental_contracts WHERE contract_id=${id}`);
+const rentOf = (id) => sql(`SELECT CAST(monthly_rent_price AS BIGINT) FROM rental_contracts WHERE contract_id=${id}`);
+const baseEnd = endOf(cB.contractId); const plus = (n) => { const d = new Date(baseEnd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const ex1 = await ok('PUT', `/api/contracts/${cB.contractId}/extend`, { ...A, json: { newEndDate: plus(100) } });
+assert.equal(ex1.status, 'PENDING_TENANT_SIGN'); assert.equal(endOf(cB.contractId), baseEnd, 'tạo phụ lục chưa đổi ngày hết hạn');
+assert.equal((await call('POST', `/api/contracts/${cB.contractId}/addenda/${ex1.addendumNo}/landlord-sign`, { ...A, form: image() })).status, 409, 'chủ trọ không ký phụ lục trước khách');
+const tsg = await ok('POST', `/api/me/contracts/${cB.contractId}/addenda/${ex1.addendumNo}/sign`, { ...T, form: image('file') });
+assert.equal(tsg.status, 'PENDING_LANDLORD_SIGN'); assert.equal(endOf(cB.contractId), baseEnd, 'mới một chữ ký thì chưa đổi ngày hết hạn');
+assert.equal((await ok('POST', `/api/contracts/${cB.contractId}/addenda/${ex1.addendumNo}/landlord-sign`, { ...A, form: image() })).status, 'SIGNED');
+assert.equal(endOf(cB.contractId), plus(100), 'đủ 2 chữ ký thì ngày hết hạn đổi');
+assert.equal((await call('POST', `/api/contracts/${cB.contractId}/addenda/${ex1.addendumNo}/landlord-sign`, { ...A, form: image() })).status, 409, 'ký lần hai bị chặn');
+const ex2 = await ok('PUT', `/api/contracts/${cB.contractId}/extend`, { ...A, json: { newEndDate: plus(200) } });
+assert.equal((await call('PUT', `/api/contracts/${cB.contractId}/extend`, { ...A, json: { newEndDate: plus(300) } })).status, 409, 'mỗi loại chỉ một phụ lục đang chờ ký');
+assert.equal((await call('POST', `/api/contracts/${cB.contractId}/addenda/${ex2.addendumNo}/cancel`, { ...A, json: { reason: 'ngắn' } })).status, 400);
+assert.equal((await ok('POST', `/api/contracts/${cB.contractId}/addenda/${ex2.addendumNo}/cancel`, { ...A, json: { reason: 'Hai bên thống nhất không gia hạn nữa' } })).status, 'CANCELLED');
+const lastBilled = sql("SELECT CONVERT(varchar(7), MAX(month_year)) FROM monthly_billing_periods WHERE status<>'DRAFT'"); // YYYY-MM hoặc NULL
+const [ly, lm] = (lastBilled && lastBilled !== 'NULL' ? lastBilled : '2020-01').split('-').map(Number);
+const nextFirst = new Date(Date.UTC(ly, lm, 1)).toISOString().slice(0, 10); // ngày 1 của tháng kế tiếp sau kỳ đã duyệt
+const badDay = nextFirst.slice(0, 8) + '15';
+assert.equal((await call('POST', `/api/contracts/${cB.contractId}/addenda`, { ...A, json: { type: 'PRICE', newMonthlyRent: 3200000, effectiveFrom: badDay } })).status, 400, 'ngày hiệu lực không phải ngày 1 bị chặn');
+assert.equal((await call('POST', `/api/contracts/${cB.contractId}/addenda`, { ...A, json: { type: 'PRICE', newMonthlyRent: 3200000, effectiveFrom: '2020-01-01' } })).status, 400, 'ngày hiệu lực trong kỳ đã duyệt bị chặn');
+const pr = await ok('POST', `/api/contracts/${cB.contractId}/addenda`, { ...A, json: { type: 'PRICE', newMonthlyRent: 3200000, effectiveFrom: nextFirst, note: 'Tăng giá theo thỏa thuận' } });
+assert.equal((await ok('POST', `/api/contracts/${cB.contractId}/addenda/${pr.addendumNo}/sign-in-person`, { ...A, form: image() })).status, 'PENDING_LANDLORD_SIGN');
+assert.equal((await ok('POST', `/api/contracts/${cB.contractId}/addenda/${pr.addendumNo}/landlord-sign`, { ...A, form: image() })).status, 'SIGNED');
+assert.equal(rentOf(cB.contractId), '2800000', 'phụ lục đổi giá KHÔNG sửa đè giá gốc của hợp đồng');
+assert.ok(Number(sql(`SELECT COUNT(*) FROM contract_adjustments WHERE contract_id=${cB.contractId} AND adjustment_type IN ('PRICE_CHANGE','EXTENSION')`)) >= 2, 'lịch sử ghi gia hạn và đổi giá');
+const list = await ok('GET', `/api/contracts/${cB.contractId}/addenda`, A);
+assert.ok(list.filter((x) => x.status === 'SIGNED').length >= 2 && list.some((x) => x.status === 'CANCELLED'), 'danh sách phụ lục đủ trạng thái');
+const mineAd = await ok('GET', `/api/me/contracts/${cB.contractId}/addenda`, T);
+assert.equal(mineAd.length, list.length, 'khách thấy phụ lục của mình');
+assert.equal((await call('PUT', `/api/contracts/${cC.contractId}/extend`, { ...A, json: { newEndDate: day(900) } })).status, 409, 'hợp đồng đã hủy không có phụ lục');
+log('H. phụ lục OK: gia hạn cần đủ 2 chữ ký, giá gốc không bị sửa đè, ngày hiệu lực đổi giá phải là ngày 1 sau kỳ đã duyệt, hủy phụ lục, khách xem được');
 
 // ---------- E. Tìm kiếm theo trạng thái mới
 const drafts = await ok('GET', '/api/contracts?status=DRAFT&size=100', A);
