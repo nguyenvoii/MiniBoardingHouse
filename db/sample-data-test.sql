@@ -7,7 +7,7 @@
 -- (ACTIVE / EXPIRING_SOON / EXPIRED / TERMINATED), 150 hóa đơn đủ trạng thái (đã trả, trả một phần, quá hạn, hủy, trả muộn,
 -- giao dịch bị hoàn tác và giao dịch chờ xác nhận), công nợ (bình thường, quá hạn, nợ kéo dài, đã xong), nhắc nợ, cấn trừ trả trước,
 -- sự cố, yêu cầu thiết bị + phụ phí, đặt phòng và giữ chỗ, yêu cầu trả phòng đủ 4 trạng thái, người ở cùng (đã/chưa khai tạm trú),
--- biên bản nhận phòng, chi phí vận hành, thông báo, nhật ký.
+-- biên bản nhận phòng, chi phí vận hành, thông báo, nhật ký. Mỗi hợp đồng có một phiên bản và hai chữ ký LEGACY.
 --
 -- TÀI KHOẢN (mật khẩu chung Admin@123):
 --   admin@minihouse.local   Chủ nhà (toàn quyền)
@@ -23,7 +23,7 @@
 --   H301: hóa đơn có giao dịch QR chờ xác nhận.   H102: cấn trừ tiền trả trước.   H206: hóa đơn tháng 9 đã hủy.
 --   H303: vừa trả phòng xong (hoàn cọc đã chi, phòng trống).   H306: đang kiểm tra trả phòng.   H203: chờ xác nhận trả phòng.
 --   H101, B101: hợp đồng hết hạn khách vẫn ở.   H102, H201, H208, H305, B202: sắp hết hạn.   người ở cùng quá hạn khai tạm trú: H108, H201, H204, H306; sắp tới hạn: H304.
---   H107, H302, B205: hợp đồng chưa ký.   H107: mới thu một nửa tiền cọc.   H308, H207: đang giữ chỗ.   H206 đang sửa chữa, B203 tạm ngưng.
+--   H107, H302, B205: hợp đồng hiện hành thiếu ảnh chữ ký khách.   H107: mới thu một nửa tiền cọc.   H308, H207: đang giữ chỗ.   H206 đang sửa chữa, B203 tạm ngưng.
 -- ============================================================================
 SET QUOTED_IDENTIFIER ON;
 GO
@@ -3178,6 +3178,29 @@ BEGIN
     UPDATE [rooms] SET [held_booking_id] = 8 WHERE [room_id] = 15;
     -- chỗ phòng đang cho thuê để khớp với hợp đồng hiện hành
     UPDATE [rooms] SET [status] = 'RENTED' WHERE [room_id] IN (SELECT [room_id] FROM [rental_contracts] WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED'));
+    -- phiên bản và chữ ký LEGACY, dùng chung khối backfill với patch 24
+    DECLARE @legacyContracts TABLE (contract_id INT PRIMARY KEY);
+
+    INSERT INTO dbo.contract_versions (contract_id, version_no, content_snapshot, created_at, reason)
+    OUTPUT inserted.contract_id INTO @legacyContracts (contract_id)
+    SELECT c.contract_id, 1,
+        CONCAT(N'Hợp đồng ', c.contract_code, N', phòng số ', c.room_id, N', khách thuê số ', c.tenant_id,
+            N', thời hạn ', CONVERT(CHAR(10), c.start_date, 23), N' đến ', CONVERT(CHAR(10), c.end_date, 23),
+            N', giá thuê ', c.monthly_rent_price, N' đồng/tháng, tiền cọc ', c.deposit_amount, N' đồng.'),
+        c.created_at, N'Dữ liệu cũ'
+    FROM dbo.rental_contracts AS c
+    WHERE c.[status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')
+        AND NOT EXISTS (
+            SELECT 1 FROM dbo.contract_versions AS v WITH (UPDLOCK, HOLDLOCK)
+            WHERE v.contract_id = c.contract_id
+        );
+
+    INSERT INTO dbo.contract_signatures (contract_id, version_no, party, signed_at, signature_url, method)
+    SELECT c.contract_id, 1, p.party, c.created_at,
+        CASE WHEN p.party = 'TENANT' THEN c.digital_signature_url END, 'LEGACY'
+    FROM @legacyContracts AS l
+    JOIN dbo.rental_contracts AS c ON c.contract_id = l.contract_id
+    CROSS JOIN (VALUES ('TENANT'), ('LANDLORD')) AS p(party);
     COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, 36 phòng, 46 khách, 36 hợp đồng, 150 hóa đơn.';
 END

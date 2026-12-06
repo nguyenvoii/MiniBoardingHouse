@@ -3,6 +3,7 @@ package com.group7.minihouse.shared.entity;
 import java.time.LocalDateTime;
 import jakarta.persistence.*;
 import org.hibernate.annotations.DynamicInsert;
+import org.hibernate.annotations.Nationalized;
 
 /** Bang `properties`. */
 @DynamicInsert
@@ -31,6 +32,24 @@ public class Property {
     @Column(name = "support_phone", length = 20)
     private String supportPhone;
 
+    @Nationalized
+    @Column(name = "landlord_name", length = 100)
+    private String landlordName;
+
+    @Nationalized
+    @Column(name = "landlord_address", length = 255)
+    private String landlordAddress;
+
+    @Column(name = "landlord_identity_number", length = 20)
+    private String landlordIdentityNumber;
+
+    @Column(name = "landlord_phone", length = 20)
+    private String landlordPhone;
+
+    @Nationalized
+    @Column(name = "house_rules", columnDefinition = "NVARCHAR(MAX)")
+    private String houseRules;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -53,6 +72,16 @@ public class Property {
 
     public String getSupportPhone() { return supportPhone; }
     public void setSupportPhone(String supportPhone) { this.supportPhone = supportPhone; }
+    public String getLandlordName() { return landlordName; }
+    public void setLandlordName(String landlordName) { this.landlordName = landlordName; }
+    public String getLandlordAddress() { return landlordAddress; }
+    public void setLandlordAddress(String landlordAddress) { this.landlordAddress = landlordAddress; }
+    public String getLandlordIdentityNumber() { return landlordIdentityNumber; }
+    public void setLandlordIdentityNumber(String landlordIdentityNumber) { this.landlordIdentityNumber = landlordIdentityNumber; }
+    public String getLandlordPhone() { return landlordPhone; }
+    public void setLandlordPhone(String landlordPhone) { this.landlordPhone = landlordPhone; }
+    public String getHouseRules() { return houseRules; }
+    public void setHouseRules(String houseRules) { this.houseRules = houseRules; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }

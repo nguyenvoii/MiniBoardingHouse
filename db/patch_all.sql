@@ -31,6 +31,7 @@ GO
 :r patch_21_payment_pending_cancelled.sql
 :r patch_22_receipt_contract_link.sql
 :r patch_23_room_one_live_contract.sql
+:r patch_24_contract_workflow.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -68,7 +69,18 @@ FROM (VALUES
     ('19', 'room_residents', 'temp_residence_note'),
     ('20', 'repair_prices', NULL),
     ('20', 'maintenance_requests', 'priced_items'),
-    ('22', 'receipt_vouchers', 'contract_id')
+    ('22', 'receipt_vouchers', 'contract_id'),
+    ('24', 'rental_contracts', 'handover_date'),
+    ('24', 'rental_contracts', 'actual_end_date'),
+    ('24', 'rental_contracts', 'payment_method'),
+    ('24', 'properties', 'landlord_name'),
+    ('24', 'properties', 'landlord_address'),
+    ('24', 'properties', 'landlord_identity_number'),
+    ('24', 'properties', 'landlord_phone'),
+    ('24', 'properties', 'house_rules'),
+    ('24', 'contract_versions', NULL),
+    ('24', 'contract_signatures', NULL),
+    ('24', 'contract_change_requests', NULL)
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)
@@ -95,11 +107,39 @@ WHERE NOT EXISTS (
     WHERE parent_object_id = OBJECT_ID(N'dbo.receipt_vouchers') AND name = N'FK_receipt_vouchers_contract'
 )
 UNION ALL
-SELECT '23', 'rental_contracts', 'thieu UX_rental_contracts_room_occupying'
+SELECT '24', 'rental_contracts', 'thieu status NVARCHAR(21) hoac CK_rental_contracts_status'
+WHERE ISNULL(COL_LENGTH(N'dbo.rental_contracts', N'status'), 0) < 42
+    OR NOT EXISTS (
+        SELECT 1 FROM sys.check_constraints
+        WHERE parent_object_id = OBJECT_ID(N'dbo.rental_contracts') AND name = N'CK_rental_contracts_status'
+            AND is_disabled = 0 AND is_not_trusted = 0
+    )
+UNION ALL
+SELECT '24', 'rental_contracts', 'thieu UX_rental_contracts_room_occupying voi du 7 trang thai chiem phong'
 WHERE NOT EXISTS (
     SELECT 1 FROM sys.indexes
     WHERE object_id = OBJECT_ID(N'dbo.rental_contracts') AND name = N'UX_rental_contracts_room_occupying'
         AND is_unique = 1 AND has_filter = 1 AND is_disabled = 0
+        AND filter_definition LIKE N'%''DRAFT''%'
+        AND filter_definition LIKE N'%''PENDING_TENANT_SIGN''%'
+        AND filter_definition LIKE N'%''CHANGE_REQUESTED''%'
+        AND filter_definition LIKE N'%''PENDING_LANDLORD_SIGN''%'
+        AND filter_definition LIKE N'%''ACTIVE''%'
+        AND filter_definition LIKE N'%''EXPIRING_SOON''%'
+        AND filter_definition LIKE N'%''EXPIRED''%'
+        AND filter_definition NOT LIKE N'%''TERMINATED''%'
+        AND filter_definition NOT LIKE N'%''CANCELLED''%'
+)
+UNION ALL
+SELECT '24', x.tbl, 'thieu ' + x.index_name
+FROM (VALUES
+    ('contract_versions', 'UQ_contract_versions_contract_version'),
+    ('contract_signatures', 'UQ_contract_signatures_contract_version_addendum_party')
+) AS x(tbl, index_name)
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE object_id = OBJECT_ID('dbo.' + x.tbl) AND name = x.index_name
+        AND is_unique = 1 AND has_filter = 0 AND is_disabled = 0
 );
 
 IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua cac patch.';

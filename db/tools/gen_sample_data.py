@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 Sinh db/sample-data-test.sql: bộ dữ liệu giả định DÀY để test toàn bộ luồng của Stayly,
-rồi ghép db/minihouse-full.sql = group-7.sql + seed.sql + sample-data-test.sql.
+rồi ghép db/minihouse-full.sql = group-7.sql + các patch + seed.sql + sample-data-test.sql.
 
 Chạy:  python db/tools/gen_sample_data.py
 Dữ liệu cố định (random có hạt giống), mốc "hôm nay" là 2026-11-27, nên chạy lại ra đúng file cũ.
@@ -986,6 +986,14 @@ for i in range(40):
 HELD_SQL = "\n".join(f"UPDATE [rooms] SET [held_booking_id] = {b} WHERE [room_id] = {r};" for r, b in HELD.items())
 
 # ================================================================== phát SQL
+def rd(name):
+    return open(os.path.join(DB, name), encoding="utf-8-sig", newline="").read().replace("\r\n", "\n").rstrip("\n") + "\n"
+
+
+# Dùng chung SQL của patch để hợp đồng mẫu được backfill trong giao dịch nạp dữ liệu.
+_, legacy_backfill = rd("patch_24_contract_workflow.sql").split("    -- BEGIN LEGACY BACKFILL\n")
+legacy_backfill, _ = legacy_backfill.split("    -- END LEGACY BACKFILL\n")
+
 ORDER = [users, properties, floors, room_types, rooms, furn, templates, tenants, bookings, contracts, adjustments, c_notifs, residents, stays, vehicles,
          checkins, plans, svc_rates, rate_hist, custom_rates, rperiods, readings, meter_adj, anomalies, bperiods, fees, items, invoices, inv_notifs, txns,
          vouchers, partials, prepay, prepay_ded, debts, penalties, reminders, proc_logs, checkouts, co_insp, refunds, tickets, m_logs, eq_req, addons,
@@ -1009,7 +1017,7 @@ header = f"""-- ================================================================
 -- (ACTIVE / EXPIRING_SOON / EXPIRED / TERMINATED), {len(invoices.rows)} hóa đơn đủ trạng thái (đã trả, trả một phần, quá hạn, hủy, trả muộn,
 -- giao dịch bị hoàn tác và giao dịch chờ xác nhận), công nợ (bình thường, quá hạn, nợ kéo dài, đã xong), nhắc nợ, cấn trừ trả trước,
 -- sự cố, yêu cầu thiết bị + phụ phí, đặt phòng và giữ chỗ, yêu cầu trả phòng đủ 4 trạng thái, người ở cùng (đã/chưa khai tạm trú),
--- biên bản nhận phòng, chi phí vận hành, thông báo, nhật ký.
+-- biên bản nhận phòng, chi phí vận hành, thông báo, nhật ký. Mỗi hợp đồng có một phiên bản và hai chữ ký LEGACY.
 --
 -- TÀI KHOẢN (mật khẩu chung Admin@123):
 --   admin@minihouse.local   Chủ nhà (toàn quyền)
@@ -1025,7 +1033,7 @@ header = f"""-- ================================================================
 --   H301: hóa đơn có giao dịch QR chờ xác nhận.   H102: cấn trừ tiền trả trước.   H206: hóa đơn tháng 9 đã hủy.
 --   H303: vừa trả phòng xong (hoàn cọc đã chi, phòng trống).   H306: đang kiểm tra trả phòng.   H203: chờ xác nhận trả phòng.
 --   H101, B101: hợp đồng hết hạn khách vẫn ở.   H102, H201, H208, H305, B202: sắp hết hạn.   người ở cùng quá hạn khai tạm trú: H108, H201, H204, H306; sắp tới hạn: H304.
---   H107, H302, B205: hợp đồng chưa ký.   H107: mới thu một nửa tiền cọc.   H308, H207: đang giữ chỗ.   H206 đang sửa chữa, B203 tạm ngưng.
+--   H107, H302, B205: hợp đồng hiện hành thiếu ảnh chữ ký khách.   H107: mới thu một nửa tiền cọc.   H308, H207: đang giữ chỗ.   H206 đang sửa chữa, B203 tạm ngưng.
 -- ============================================================================
 SET QUOTED_IDENTIFIER ON;
 GO
@@ -1054,7 +1062,8 @@ footer = f"""
     {HELD_SQL.replace(chr(10), chr(10) + '    ')}
     -- chỗ phòng đang cho thuê để khớp với hợp đồng hiện hành
     UPDATE [rooms] SET [status] = 'RENTED' WHERE [room_id] IN (SELECT [room_id] FROM [rental_contracts] WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED'));
-    COMMIT;
+    -- phiên bản và chữ ký LEGACY, dùng chung khối backfill với patch 24
+{legacy_backfill}    COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, {len(ROOM)} phòng, {len(tenants.rows)} khách, {len(contracts.rows)} hợp đồng, {len(invoices.rows)} hóa đơn.';
 END
 GO
@@ -1063,11 +1072,8 @@ sample = header + "\n".join(body) + footer
 open(os.path.join(DB, "sample-data-test.sql"), "w", encoding="utf-8-sig", newline="\n").write(sample.replace("\n", "\r\n"))
 
 # ------------------------------------------------------------------ ghép minihouse-full.sql
-def rd(name):
-    return open(os.path.join(DB, name), encoding="utf-8-sig", newline="").read().replace("\r\n", "\n").rstrip("\n") + "\n"
-
-
 SEP = "-- ============================================================================\n"
+# Nhúng nguyên thứ tự patch. Patch 24 nâng cấp chỉ mục chiếm phòng từ patch 23.
 PATCHES = sorted(f for f in os.listdir(DB) if f.startswith("patch_") and f[6:8].isdigit() and f != "patch_all.sql")
 PATCH_RANGE = f"{PATCHES[0][6:8]} đến {PATCHES[-1][6:8]}"
 FULL_HEAD = (SEP + "-- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU\n"

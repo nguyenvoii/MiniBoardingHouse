@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import jakarta.persistence.*;
 import org.hibernate.annotations.DynamicInsert;
+import org.hibernate.annotations.Nationalized;
 
 /** Bang `rental_contracts`. */
 @DynamicInsert
@@ -60,6 +61,12 @@ public class RentalContract {
     @Column(name = "end_date", nullable = false)
     private LocalDate endDate;
 
+    @Column(name = "handover_date")
+    private LocalDate handoverDate;
+
+    @Column(name = "actual_end_date")
+    private LocalDate actualEndDate;
+
     @Column(name = "monthly_rent_price", nullable = false, precision = 18, scale = 2)
     private BigDecimal monthlyRentPrice;
 
@@ -71,6 +78,9 @@ public class RentalContract {
 
     @Column(name = "payment_due_day", nullable = false)
     private Integer paymentDueDay;
+
+    @Column(name = "payment_method", length = 20)
+    private String paymentMethod;
 
     @Column(name = "late_fee_per_day", precision = 18, scale = 2)
     private BigDecimal lateFeePerDay;
@@ -93,7 +103,8 @@ public class RentalContract {
     @Column(name = "pdf_contract_url", length = 500)
     private String pdfContractUrl;
 
-    @Column(name = "status", nullable = false, length = 20)
+    @Nationalized
+    @Column(name = "status", nullable = false, length = 21)
     private String status;
 
     @Column(name = "created_at", nullable = false)
@@ -121,6 +132,10 @@ public class RentalContract {
 
     public LocalDate getEndDate() { return endDate; }
     public void setEndDate(LocalDate endDate) { this.endDate = endDate; }
+    public LocalDate getHandoverDate() { return handoverDate; }
+    public void setHandoverDate(LocalDate handoverDate) { this.handoverDate = handoverDate; }
+    public LocalDate getActualEndDate() { return actualEndDate; }
+    public void setActualEndDate(LocalDate actualEndDate) { this.actualEndDate = actualEndDate; }
 
     public BigDecimal getMonthlyRentPrice() { return monthlyRentPrice; }
     public void setMonthlyRentPrice(BigDecimal monthlyRentPrice) { this.monthlyRentPrice = monthlyRentPrice; }
@@ -133,6 +148,8 @@ public class RentalContract {
 
     public Integer getPaymentDueDay() { return paymentDueDay; }
     public void setPaymentDueDay(Integer paymentDueDay) { this.paymentDueDay = paymentDueDay; }
+    public String getPaymentMethod() { return paymentMethod; }
+    public void setPaymentMethod(String paymentMethod) { this.paymentMethod = paymentMethod; }
 
     public BigDecimal getLateFeePerDay() { return lateFeePerDay; }
     public void setLateFeePerDay(BigDecimal lateFeePerDay) { this.lateFeePerDay = lateFeePerDay; }

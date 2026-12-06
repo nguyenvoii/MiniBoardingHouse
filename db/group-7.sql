@@ -93,6 +93,11 @@ CREATE TABLE [properties] (
     [address] NVARCHAR(255) NOT NULL,
     [total_floors] INT DEFAULT 1,
     [support_phone] VARCHAR(20) NULL,
+    [landlord_name] NVARCHAR(100) NULL,
+    [landlord_address] NVARCHAR(255) NULL,
+    [landlord_identity_number] VARCHAR(20) NULL,
+    [landlord_phone] VARCHAR(20) NULL,
+    [house_rules] NVARCHAR(MAX) NULL,
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
 
@@ -207,7 +212,7 @@ CREATE TABLE [resident_stay_histories] (
 );
 
 -- ============================================================================
--- PHÂN HỆ 4: TIẾP NHẬN YÊU CẦU & HỢP ĐỒNG THUÊ TRỌ (CONTRACTS) - 5 BẢNG
+-- PHÂN HỆ 4: TIẾP NHẬN YÊU CẦU & HỢP ĐỒNG THUÊ TRỌ (CONTRACTS) - 8 BẢNG
 -- ============================================================================
 
 -- 16. Yêu cầu đặt giữ chỗ / Thuê phòng
@@ -255,10 +260,14 @@ CREATE TABLE [rental_contracts] (
     [template_id] INT NULL FOREIGN KEY REFERENCES [contract_templates]([template_id]),
     [start_date] DATE NOT NULL,
     [end_date] DATE NOT NULL,
+    [handover_date] DATE NULL,
+    [actual_end_date] DATE NULL,
     [monthly_rent_price] DECIMAL(18,2) NOT NULL,
     [deposit_amount] DECIMAL(18,2) NOT NULL,
     [payment_cycle_months] INT NOT NULL DEFAULT 1, -- 1 tháng/lần, 3 tháng/lần...
     [payment_due_day] INT NOT NULL DEFAULT 5, -- Ngày hết hạn thanh toán hàng tháng (e.g., ngày 5)
+    [payment_method] VARCHAR(20) NULL
+        CONSTRAINT CK_rental_contracts_payment_method CHECK ([payment_method] IN ('TRANSFER', 'CASH', 'BOTH')),
     [late_fee_per_day] DECIMAL(18,2) DEFAULT 0,
     [electric_terms] NVARCHAR(255) NULL,
     [water_terms] NVARCHAR(255) NULL,
@@ -266,9 +275,53 @@ CREATE TABLE [rental_contracts] (
     [deposit_refund_conditions] NVARCHAR(MAX) NULL,
     [digital_signature_url] NVARCHAR(500) NULL,
     [pdf_contract_url] NVARCHAR(500) NULL,
-    [status] NVARCHAR(20) NOT NULL DEFAULT 'ACTIVE' 
-        CHECK ([status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')),
+    [status] NVARCHAR(21) NOT NULL DEFAULT 'ACTIVE'
+        CONSTRAINT CK_rental_contracts_status CHECK ([status] IN ('DRAFT', 'PENDING_TENANT_SIGN',
+            'CHANGE_REQUESTED', 'PENDING_LANDLORD_SIGN', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED', 'CANCELLED')),
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
+);
+
+-- Phiên bản nội dung hợp đồng
+CREATE TABLE [contract_versions] (
+    [version_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [contract_id] INT NOT NULL FOREIGN KEY REFERENCES [rental_contracts]([contract_id]),
+    [version_no] INT NOT NULL,
+    [content_snapshot] NVARCHAR(MAX) NOT NULL,
+    [created_by] INT NULL FOREIGN KEY REFERENCES [users]([user_id]),
+    [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
+    [reason] NVARCHAR(255) NULL,
+    CONSTRAINT UQ_contract_versions_contract_version UNIQUE ([contract_id], [version_no])
+);
+
+-- Chữ ký theo phiên bản hoặc phụ lục
+CREATE TABLE [contract_signatures] (
+    [signature_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [contract_id] INT NOT NULL FOREIGN KEY REFERENCES [rental_contracts]([contract_id]),
+    [version_no] INT NOT NULL,
+    [addendum_id] INT NULL,
+    [party] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_party CHECK ([party] IN ('TENANT', 'LANDLORD')),
+    [signer_user_id] INT NULL FOREIGN KEY REFERENCES [users]([user_id]),
+    [signed_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
+    [ip] VARCHAR(45) NULL,
+    [signature_url] NVARCHAR(500) NULL,
+    [method] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_method CHECK ([method] IN ('REMOTE', 'IN_PERSON', 'LEGACY')),
+    [witness_user_id] INT NULL FOREIGN KEY REFERENCES [users]([user_id]),
+    CONSTRAINT UQ_contract_signatures_contract_version_addendum_party
+        UNIQUE ([contract_id], [version_no], [addendum_id], [party])
+);
+
+-- Yêu cầu sửa điều khoản của một phiên bản
+CREATE TABLE [contract_change_requests] (
+    [request_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [contract_id] INT NOT NULL FOREIGN KEY REFERENCES [rental_contracts]([contract_id]),
+    [version_no] INT NOT NULL,
+    [requested_by] INT NOT NULL FOREIGN KEY REFERENCES [users]([user_id]),
+    [clause_text] NVARCHAR(1000) NOT NULL,
+    [reason] NVARCHAR(500) NOT NULL,
+    [status] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_change_requests_status CHECK ([status] IN ('OPEN', 'RESOLVED')),
+    [resolved_in_version_no] INT NULL,
+    [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
+    [resolved_at] DATETIME2 NULL
 );
 
 -- 19. Lịch sử điều chỉnh hợp đồng (Đổi giá, Đổi người...)
@@ -830,7 +883,9 @@ CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_numb
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
 -- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
 CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
-    ON [rental_contracts] ([room_id]) WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
+    ON [rental_contracts] ([room_id])
+    WHERE [status] IN ('DRAFT', 'PENDING_TENANT_SIGN', 'CHANGE_REQUESTED', 'PENDING_LANDLORD_SIGN',
+        'ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
 GO
 
 -- 57. Loai phong (UC16)

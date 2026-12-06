@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 23 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 24 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -106,6 +106,11 @@ CREATE TABLE [properties] (
     [address] NVARCHAR(255) NOT NULL,
     [total_floors] INT DEFAULT 1,
     [support_phone] VARCHAR(20) NULL,
+    [landlord_name] NVARCHAR(100) NULL,
+    [landlord_address] NVARCHAR(255) NULL,
+    [landlord_identity_number] VARCHAR(20) NULL,
+    [landlord_phone] VARCHAR(20) NULL,
+    [house_rules] NVARCHAR(MAX) NULL,
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
 
@@ -220,7 +225,7 @@ CREATE TABLE [resident_stay_histories] (
 );
 
 -- ============================================================================
--- PHÂN HỆ 4: TIẾP NHẬN YÊU CẦU & HỢP ĐỒNG THUÊ TRỌ (CONTRACTS) - 5 BẢNG
+-- PHÂN HỆ 4: TIẾP NHẬN YÊU CẦU & HỢP ĐỒNG THUÊ TRỌ (CONTRACTS) - 8 BẢNG
 -- ============================================================================
 
 -- 16. Yêu cầu đặt giữ chỗ / Thuê phòng
@@ -268,10 +273,14 @@ CREATE TABLE [rental_contracts] (
     [template_id] INT NULL FOREIGN KEY REFERENCES [contract_templates]([template_id]),
     [start_date] DATE NOT NULL,
     [end_date] DATE NOT NULL,
+    [handover_date] DATE NULL,
+    [actual_end_date] DATE NULL,
     [monthly_rent_price] DECIMAL(18,2) NOT NULL,
     [deposit_amount] DECIMAL(18,2) NOT NULL,
     [payment_cycle_months] INT NOT NULL DEFAULT 1, -- 1 tháng/lần, 3 tháng/lần...
     [payment_due_day] INT NOT NULL DEFAULT 5, -- Ngày hết hạn thanh toán hàng tháng (e.g., ngày 5)
+    [payment_method] VARCHAR(20) NULL
+        CONSTRAINT CK_rental_contracts_payment_method CHECK ([payment_method] IN ('TRANSFER', 'CASH', 'BOTH')),
     [late_fee_per_day] DECIMAL(18,2) DEFAULT 0,
     [electric_terms] NVARCHAR(255) NULL,
     [water_terms] NVARCHAR(255) NULL,
@@ -279,9 +288,53 @@ CREATE TABLE [rental_contracts] (
     [deposit_refund_conditions] NVARCHAR(MAX) NULL,
     [digital_signature_url] NVARCHAR(500) NULL,
     [pdf_contract_url] NVARCHAR(500) NULL,
-    [status] NVARCHAR(20) NOT NULL DEFAULT 'ACTIVE' 
-        CHECK ([status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')),
+    [status] NVARCHAR(21) NOT NULL DEFAULT 'ACTIVE'
+        CONSTRAINT CK_rental_contracts_status CHECK ([status] IN ('DRAFT', 'PENDING_TENANT_SIGN',
+            'CHANGE_REQUESTED', 'PENDING_LANDLORD_SIGN', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED', 'CANCELLED')),
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
+);
+
+-- Phiên bản nội dung hợp đồng
+CREATE TABLE [contract_versions] (
+    [version_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [contract_id] INT NOT NULL FOREIGN KEY REFERENCES [rental_contracts]([contract_id]),
+    [version_no] INT NOT NULL,
+    [content_snapshot] NVARCHAR(MAX) NOT NULL,
+    [created_by] INT NULL FOREIGN KEY REFERENCES [users]([user_id]),
+    [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
+    [reason] NVARCHAR(255) NULL,
+    CONSTRAINT UQ_contract_versions_contract_version UNIQUE ([contract_id], [version_no])
+);
+
+-- Chữ ký theo phiên bản hoặc phụ lục
+CREATE TABLE [contract_signatures] (
+    [signature_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [contract_id] INT NOT NULL FOREIGN KEY REFERENCES [rental_contracts]([contract_id]),
+    [version_no] INT NOT NULL,
+    [addendum_id] INT NULL,
+    [party] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_party CHECK ([party] IN ('TENANT', 'LANDLORD')),
+    [signer_user_id] INT NULL FOREIGN KEY REFERENCES [users]([user_id]),
+    [signed_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
+    [ip] VARCHAR(45) NULL,
+    [signature_url] NVARCHAR(500) NULL,
+    [method] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_method CHECK ([method] IN ('REMOTE', 'IN_PERSON', 'LEGACY')),
+    [witness_user_id] INT NULL FOREIGN KEY REFERENCES [users]([user_id]),
+    CONSTRAINT UQ_contract_signatures_contract_version_addendum_party
+        UNIQUE ([contract_id], [version_no], [addendum_id], [party])
+);
+
+-- Yêu cầu sửa điều khoản của một phiên bản
+CREATE TABLE [contract_change_requests] (
+    [request_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [contract_id] INT NOT NULL FOREIGN KEY REFERENCES [rental_contracts]([contract_id]),
+    [version_no] INT NOT NULL,
+    [requested_by] INT NOT NULL FOREIGN KEY REFERENCES [users]([user_id]),
+    [clause_text] NVARCHAR(1000) NOT NULL,
+    [reason] NVARCHAR(500) NOT NULL,
+    [status] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_change_requests_status CHECK ([status] IN ('OPEN', 'RESOLVED')),
+    [resolved_in_version_no] INT NULL,
+    [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
+    [resolved_at] DATETIME2 NULL
 );
 
 -- 19. Lịch sử điều chỉnh hợp đồng (Đổi giá, Đổi người...)
@@ -843,7 +896,9 @@ CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_numb
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
 -- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
 CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
-    ON [rental_contracts] ([room_id]) WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
+    ON [rental_contracts] ([room_id])
+    WHERE [status] IN ('DRAFT', 'PENDING_TENANT_SIGN', 'CHANGE_REQUESTED', 'PENDING_LANDLORD_SIGN',
+        'ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
 GO
 
 -- 57. Loai phong (UC16)
@@ -907,7 +962,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 23), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 24), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -1478,6 +1533,151 @@ END CATCH;
 GO
 GO
 
+-- ---- patch_24_contract_workflow.sql
+-- Thêm cấu trúc vòng đời hợp đồng hai bên và ghi nhận chữ ký cho hợp đồng cũ.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    IF COL_LENGTH(N'dbo.rental_contracts', N'handover_date') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD handover_date DATE NULL;
+    IF COL_LENGTH(N'dbo.rental_contracts', N'actual_end_date') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD actual_end_date DATE NULL;
+    IF COL_LENGTH(N'dbo.rental_contracts', N'payment_method') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD payment_method VARCHAR(20) NULL
+            CONSTRAINT CK_rental_contracts_payment_method CHECK (payment_method IN ('TRANSFER', 'CASH', 'BOTH'));
+
+    IF COL_LENGTH(N'dbo.properties', N'landlord_name') IS NULL
+        ALTER TABLE dbo.properties ADD landlord_name NVARCHAR(100) NULL;
+    IF COL_LENGTH(N'dbo.properties', N'landlord_address') IS NULL
+        ALTER TABLE dbo.properties ADD landlord_address NVARCHAR(255) NULL;
+    IF COL_LENGTH(N'dbo.properties', N'landlord_identity_number') IS NULL
+        ALTER TABLE dbo.properties ADD landlord_identity_number VARCHAR(20) NULL;
+    IF COL_LENGTH(N'dbo.properties', N'landlord_phone') IS NULL
+        ALTER TABLE dbo.properties ADD landlord_phone VARCHAR(20) NULL;
+    IF COL_LENGTH(N'dbo.properties', N'house_rules') IS NULL
+        ALTER TABLE dbo.properties ADD house_rules NVARCHAR(MAX) NULL;
+
+    IF OBJECT_ID(N'dbo.contract_versions', N'U') IS NULL
+        CREATE TABLE dbo.contract_versions (
+            version_id INT IDENTITY(1,1) PRIMARY KEY,
+            contract_id INT NOT NULL FOREIGN KEY REFERENCES dbo.rental_contracts (contract_id),
+            version_no INT NOT NULL,
+            content_snapshot NVARCHAR(MAX) NOT NULL,
+            created_by INT NULL FOREIGN KEY REFERENCES dbo.users (user_id),
+            created_at DATETIME2 NOT NULL DEFAULT GETDATE(),
+            reason NVARCHAR(255) NULL,
+            CONSTRAINT UQ_contract_versions_contract_version UNIQUE (contract_id, version_no)
+        );
+
+    IF OBJECT_ID(N'dbo.contract_signatures', N'U') IS NULL
+        CREATE TABLE dbo.contract_signatures (
+            signature_id INT IDENTITY(1,1) PRIMARY KEY,
+            contract_id INT NOT NULL FOREIGN KEY REFERENCES dbo.rental_contracts (contract_id),
+            version_no INT NOT NULL,
+            addendum_id INT NULL,
+            party VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_party CHECK (party IN ('TENANT', 'LANDLORD')),
+            signer_user_id INT NULL FOREIGN KEY REFERENCES dbo.users (user_id),
+            signed_at DATETIME2 NOT NULL DEFAULT GETDATE(),
+            ip VARCHAR(45) NULL,
+            signature_url NVARCHAR(500) NULL,
+            method VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_method CHECK (method IN ('REMOTE', 'IN_PERSON', 'LEGACY')),
+            witness_user_id INT NULL FOREIGN KEY REFERENCES dbo.users (user_id),
+            CONSTRAINT UQ_contract_signatures_contract_version_addendum_party
+                UNIQUE (contract_id, version_no, addendum_id, party)
+        );
+
+    IF OBJECT_ID(N'dbo.contract_change_requests', N'U') IS NULL
+        CREATE TABLE dbo.contract_change_requests (
+            request_id INT IDENTITY(1,1) PRIMARY KEY,
+            contract_id INT NOT NULL FOREIGN KEY REFERENCES dbo.rental_contracts (contract_id),
+            version_no INT NOT NULL,
+            requested_by INT NOT NULL FOREIGN KEY REFERENCES dbo.users (user_id),
+            clause_text NVARCHAR(1000) NOT NULL,
+            reason NVARCHAR(500) NOT NULL,
+            status VARCHAR(10) NOT NULL CONSTRAINT CK_contract_change_requests_status CHECK (status IN ('OPEN', 'RESOLVED')),
+            resolved_in_version_no INT NULL,
+            created_at DATETIME2 NOT NULL DEFAULT GETDATE(),
+            resolved_at DATETIME2 NULL
+        );
+
+    DROP INDEX IF EXISTS UX_rental_contracts_room_occupying ON dbo.rental_contracts;
+
+    DECLARE @contractTable INT = OBJECT_ID(N'dbo.rental_contracts', N'U');
+    IF NOT EXISTS (
+        SELECT 1 FROM sys.check_constraints
+        WHERE parent_object_id = @contractTable AND name = N'CK_rental_contracts_status'
+    )
+    BEGIN
+        DECLARE @dropChecks NVARCHAR(MAX) = N'';
+        SELECT @dropChecks += N'ALTER TABLE dbo.rental_contracts DROP CONSTRAINT ' + QUOTENAME(name) + N';'
+        FROM sys.check_constraints
+        WHERE parent_object_id = @contractTable
+            AND (parent_column_id = COLUMNPROPERTY(@contractTable, N'status', 'ColumnId')
+                OR (parent_column_id = 0 AND definition LIKE N'%[[]status[]]%'
+                    AND definition LIKE N'%''ACTIVE''%' AND definition LIKE N'%''EXPIRED''%'
+                    AND definition LIKE N'%''TERMINATED''%'));
+        IF @dropChecks <> N''
+            EXEC sys.sp_executesql @dropChecks;
+
+        -- PENDING_LANDLORD_SIGN có 21 ký tự và COL_LENGTH trả số byte.
+        IF COL_LENGTH(N'dbo.rental_contracts', N'status') < 42
+            ALTER TABLE dbo.rental_contracts ALTER COLUMN [status] NVARCHAR(21) NOT NULL;
+
+        EXEC sys.sp_executesql N'ALTER TABLE dbo.rental_contracts WITH CHECK
+            ADD CONSTRAINT CK_rental_contracts_status
+            CHECK ([status] IN (''DRAFT'', ''PENDING_TENANT_SIGN'', ''CHANGE_REQUESTED'', ''PENDING_LANDLORD_SIGN'',
+                ''ACTIVE'', ''EXPIRING_SOON'', ''EXPIRED'', ''TERMINATED'', ''CANCELLED''));';
+    END;
+
+    CREATE UNIQUE INDEX UX_rental_contracts_room_occupying ON dbo.rental_contracts (room_id)
+        WHERE [status] IN ('DRAFT', 'PENDING_TENANT_SIGN', 'CHANGE_REQUESTED', 'PENDING_LANDLORD_SIGN',
+            'ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
+
+    -- BEGIN LEGACY BACKFILL
+    DECLARE @legacyContracts TABLE (contract_id INT PRIMARY KEY);
+
+    INSERT INTO dbo.contract_versions (contract_id, version_no, content_snapshot, created_at, reason)
+    OUTPUT inserted.contract_id INTO @legacyContracts (contract_id)
+    SELECT c.contract_id, 1,
+        CONCAT(N'Hợp đồng ', c.contract_code, N', phòng số ', c.room_id, N', khách thuê số ', c.tenant_id,
+            N', thời hạn ', CONVERT(CHAR(10), c.start_date, 23), N' đến ', CONVERT(CHAR(10), c.end_date, 23),
+            N', giá thuê ', c.monthly_rent_price, N' đồng/tháng, tiền cọc ', c.deposit_amount, N' đồng.'),
+        c.created_at, N'Dữ liệu cũ'
+    FROM dbo.rental_contracts AS c
+    WHERE c.[status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')
+        AND NOT EXISTS (
+            SELECT 1 FROM dbo.contract_versions AS v WITH (UPDLOCK, HOLDLOCK)
+            WHERE v.contract_id = c.contract_id
+        );
+
+    INSERT INTO dbo.contract_signatures (contract_id, version_no, party, signed_at, signature_url, method)
+    SELECT c.contract_id, 1, p.party, c.created_at,
+        CASE WHEN p.party = 'TENANT' THEN c.digital_signature_url END, 'LEGACY'
+    FROM @legacyContracts AS l
+    JOIN dbo.rental_contracts AS c ON c.contract_id = l.contract_id
+    CROSS JOIN (VALUES ('TENANT'), ('LANDLORD')) AS p(party);
+    -- END LEGACY BACKFILL
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -1582,7 +1782,7 @@ GO
 -- (ACTIVE / EXPIRING_SOON / EXPIRED / TERMINATED), 150 hóa đơn đủ trạng thái (đã trả, trả một phần, quá hạn, hủy, trả muộn,
 -- giao dịch bị hoàn tác và giao dịch chờ xác nhận), công nợ (bình thường, quá hạn, nợ kéo dài, đã xong), nhắc nợ, cấn trừ trả trước,
 -- sự cố, yêu cầu thiết bị + phụ phí, đặt phòng và giữ chỗ, yêu cầu trả phòng đủ 4 trạng thái, người ở cùng (đã/chưa khai tạm trú),
--- biên bản nhận phòng, chi phí vận hành, thông báo, nhật ký.
+-- biên bản nhận phòng, chi phí vận hành, thông báo, nhật ký. Mỗi hợp đồng có một phiên bản và hai chữ ký LEGACY.
 --
 -- TÀI KHOẢN (mật khẩu chung Admin@123):
 --   admin@minihouse.local   Chủ nhà (toàn quyền)
@@ -1598,7 +1798,7 @@ GO
 --   H301: hóa đơn có giao dịch QR chờ xác nhận.   H102: cấn trừ tiền trả trước.   H206: hóa đơn tháng 9 đã hủy.
 --   H303: vừa trả phòng xong (hoàn cọc đã chi, phòng trống).   H306: đang kiểm tra trả phòng.   H203: chờ xác nhận trả phòng.
 --   H101, B101: hợp đồng hết hạn khách vẫn ở.   H102, H201, H208, H305, B202: sắp hết hạn.   người ở cùng quá hạn khai tạm trú: H108, H201, H204, H306; sắp tới hạn: H304.
---   H107, H302, B205: hợp đồng chưa ký.   H107: mới thu một nửa tiền cọc.   H308, H207: đang giữ chỗ.   H206 đang sửa chữa, B203 tạm ngưng.
+--   H107, H302, B205: hợp đồng hiện hành thiếu ảnh chữ ký khách.   H107: mới thu một nửa tiền cọc.   H308, H207: đang giữ chỗ.   H206 đang sửa chữa, B203 tạm ngưng.
 -- ============================================================================
 SET QUOTED_IDENTIFIER ON;
 GO
@@ -4753,6 +4953,29 @@ BEGIN
     UPDATE [rooms] SET [held_booking_id] = 8 WHERE [room_id] = 15;
     -- chỗ phòng đang cho thuê để khớp với hợp đồng hiện hành
     UPDATE [rooms] SET [status] = 'RENTED' WHERE [room_id] IN (SELECT [room_id] FROM [rental_contracts] WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED'));
+    -- phiên bản và chữ ký LEGACY, dùng chung khối backfill với patch 24
+    DECLARE @legacyContracts TABLE (contract_id INT PRIMARY KEY);
+
+    INSERT INTO dbo.contract_versions (contract_id, version_no, content_snapshot, created_at, reason)
+    OUTPUT inserted.contract_id INTO @legacyContracts (contract_id)
+    SELECT c.contract_id, 1,
+        CONCAT(N'Hợp đồng ', c.contract_code, N', phòng số ', c.room_id, N', khách thuê số ', c.tenant_id,
+            N', thời hạn ', CONVERT(CHAR(10), c.start_date, 23), N' đến ', CONVERT(CHAR(10), c.end_date, 23),
+            N', giá thuê ', c.monthly_rent_price, N' đồng/tháng, tiền cọc ', c.deposit_amount, N' đồng.'),
+        c.created_at, N'Dữ liệu cũ'
+    FROM dbo.rental_contracts AS c
+    WHERE c.[status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')
+        AND NOT EXISTS (
+            SELECT 1 FROM dbo.contract_versions AS v WITH (UPDLOCK, HOLDLOCK)
+            WHERE v.contract_id = c.contract_id
+        );
+
+    INSERT INTO dbo.contract_signatures (contract_id, version_no, party, signed_at, signature_url, method)
+    SELECT c.contract_id, 1, p.party, c.created_at,
+        CASE WHEN p.party = 'TENANT' THEN c.digital_signature_url END, 'LEGACY'
+    FROM @legacyContracts AS l
+    JOIN dbo.rental_contracts AS c ON c.contract_id = l.contract_id
+    CROSS JOIN (VALUES ('TENANT'), ('LANDLORD')) AS p(party);
     COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, 36 phòng, 46 khách, 36 hợp đồng, 150 hóa đơn.';
 END
