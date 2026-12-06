@@ -421,7 +421,7 @@ public class ContractService {
         }
         record(c, "EXTENSION", c.getEndDate().toString(), req.newEndDate().toString(), actorId);
         c.setEndDate(req.newEndDate());
-        c.setStatus("ACTIVE");
+        ContractLifecycle.move(c, "ACTIVE");
         audit(actorId, "EXTEND_CONTRACT", "Gia han hop dong " + c.getContractCode() + " den " + req.newEndDate(), ip);
         return toResponse(c);
     }

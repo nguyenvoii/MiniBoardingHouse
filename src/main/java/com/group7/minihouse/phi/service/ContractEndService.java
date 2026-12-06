@@ -25,7 +25,7 @@ public class ContractEndService {
     public void end(RentalContract c, LocalDate endDate, String reason, Integer actorId, Integer finalElectric,
                     Integer finalWater) {
         String previous = c.getStatus();
-        c.setStatus("TERMINATED");
+        ContractLifecycle.move(c, "TERMINATED");
         c.getRoom().setStatus("VACANT");
         events.publishEvent(new ContractEndedEvent(c.getContractId(), c.getRoom().getRoomId(),
                 c.getRoom().getProperty() == null ? null : c.getRoom().getProperty().getPropertyId(), endDate,

@@ -1,5 +1,6 @@
 package com.group7.minihouse.viet.service;
 
+import com.group7.minihouse.phi.service.ContractLifecycle;
 import com.group7.minihouse.shared.entity.ContractNotification;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.viet.dto.ContractDtos.ExpiringContract;
@@ -61,7 +62,7 @@ public class ContractExpiryService {
                 + " where c.status in ('ACTIVE','EXPIRING_SOON') and c.endDate is not null and c.endDate < :today order by c.contractId",
                 RentalContract.class).setParameter("today", today).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
         for (RentalContract c : toExpire) {
-            c.setStatus("EXPIRED");
+            ContractLifecycle.move(c, "EXPIRED");
             notifyContract(c, TYPE_EXPIRED, "CONTRACT_EXPIRED", "Hợp đồng đã hết hạn",
                     "Hợp đồng {{contract}} phòng {{room}} đã hết hạn ngày {{endDate}}. Vui lòng liên hệ chủ trọ để gia hạn hoặc làm thủ tục trả phòng.");
         }
@@ -70,7 +71,7 @@ public class ContractExpiryService {
                 .setParameter("today", today).setParameter("limit", today.plusDays(DEFAULT_DAYS))
                 .setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
         for (RentalContract c : toWarn) {
-            c.setStatus("EXPIRING_SOON");
+            ContractLifecycle.move(c, "EXPIRING_SOON");
             notifyContract(c, TYPE_EXPIRING, "CONTRACT_EXPIRING", "Hợp đồng sắp hết hạn",
                     "Hợp đồng {{contract}} phòng {{room}} sẽ hết hạn ngày {{endDate}}. Vui lòng liên hệ chủ trọ nếu muốn gia hạn.");
         }
