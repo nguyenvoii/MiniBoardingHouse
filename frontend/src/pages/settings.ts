@@ -321,15 +321,29 @@ function propertyDialog(property: PropertyInfo | null): void {
   const name = input({ value: property?.propertyName ?? '', required: true, placeholder: 'Ví dụ: Khu trọ Bình An' });
   const address = input({ value: property?.address ?? '', required: true });
   const phone = input({ type: 'tel', value: property?.supportPhone ?? '' });
+  const landlordName = input({ value: property?.landlordName ?? '', maxlength: 100 });
+  const landlordAddress = input({ value: property?.landlordAddress ?? '', maxlength: 255 });
+  const landlordIdentity = input({ value: property?.landlordIdentityNumber ?? '', inputmode: 'numeric', maxlength: 20 });
+  const landlordPhone = input({ type: 'tel', value: property?.landlordPhone ?? '', maxlength: 20 });
+  const houseRules = h('textarea', { class: 'textarea', maxlength: 4000, rows: 4 }, property?.houseRules ?? '') as HTMLTextAreaElement;
   const save = h('button', { class: 'btn' }, property ? 'Lưu thông tin' : 'Thêm khu trọ');
-  d.body.append(error, field('Tên khu trọ', name), field('Địa chỉ', address), field('Số điện thoại hỗ trợ', phone));
+  d.body.append(error, field('Tên khu trọ', name), field('Địa chỉ khu trọ', address), field('Số điện thoại hỗ trợ', phone),
+    field('Họ tên chủ trọ đứng tên hợp đồng', landlordName), field('Địa chỉ bên cho thuê', landlordAddress),
+    h('div', { class: 'form-grid' },
+      field('CCCD bên cho thuê', landlordIdentity, '9 hoặc 12 chữ số'), field('Số điện thoại bên cho thuê', landlordPhone)),
+    field('Nội quy', houseRules));
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), save);
   save.addEventListener('click', () => busy(save, async () => {
     if (!name.value.trim() || !address.value.trim()) {
       error.replaceChildren(formError('Nhập tên và địa chỉ khu trọ.'));
       return;
     }
-    const body = { propertyName: name.value.trim(), address: address.value.trim(), supportPhone: phone.value.trim() };
+    const body = {
+      propertyName: name.value.trim(), address: address.value.trim(), supportPhone: phone.value.trim(),
+      landlordName: landlordName.value.trim(), landlordAddress: landlordAddress.value.trim(),
+      landlordIdentityNumber: landlordIdentity.value.trim(), landlordPhone: landlordPhone.value.trim(),
+      houseRules: houseRules.value.trim(),
+    };
     try {
       if (property) await api.put('/api/chi/properties/' + property.propertyId, body);
       else setProperty((await api.post<PropertyInfo>('/api/chi/properties', body)).propertyId); // chuyển sang khu vừa thêm

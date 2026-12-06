@@ -43,8 +43,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -72,6 +74,7 @@ public class ContractService {
     private static final Set<String> OCCUPYING = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED");
     private static final Set<String> STATUSES = ContractLifecycle.ALLOWED.keySet();
     private static final Set<String> EDITABLE = Set.of("DRAFT", "CHANGE_REQUESTED");
+    private static final Set<String> PAYMENT_METHODS = Set.of("CASH", "TRANSFER", "BOTH");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter CODE_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
 
@@ -136,14 +139,7 @@ public class ContractService {
         if (repo.countLiveByRoom(room.getRoomId(), 0) > 0) {
             throw conflict("Phòng đã có hợp đồng đang giữ chỗ hoặc còn ghi nhận khách ở");
         }
-        ContractTemplate template = null;
-        if (req.templateId() != null) {
-            template = em.find(ContractTemplate.class, req.templateId());
-            if (template == null) {
-                throw BusinessException.notFound("Mẫu hợp đồng " + req.templateId());
-            }
-            em.refresh(template, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        }
+        ContractTemplate template = req.templateId() == null ? defaultTemplate() : requireTemplate(req.templateId());
         BigDecimal rent = req.monthlyRentPrice() != null ? req.monthlyRentPrice() : room.getBaseRentPrice();
         BigDecimal deposit = req.depositAmount() != null ? req.depositAmount() : room.getDepositAmount();
         int cycle = req.paymentCycleMonths() != null ? req.paymentCycleMonths() : 1;
@@ -165,6 +161,7 @@ public class ContractService {
         c.setDepositAmount(deposit);
         c.setPaymentCycleMonths(cycle);
         c.setPaymentDueDay(dueDay);
+        c.setPaymentMethod(checkedPaymentMethod(req.paymentMethod()));
         c.setLateFeePerDay(req.lateFeePerDay() != null ? req.lateFeePerDay() : BigDecimal.ZERO);
         c.setStatus("DRAFT");
         c.setCreatedAt(LocalDateTime.now());
@@ -175,6 +172,22 @@ public class ContractService {
         }
         saved.setPdfContractUrl("/api/contracts/" + saved.getContractId() + "/pdf");
         return toResponse(saved);
+    }
+
+    private ContractTemplate defaultTemplate() {
+        return em.createQuery("select t from ContractTemplate t where t.isDefault = true order by t.templateId asc",
+                        ContractTemplate.class)
+                .setMaxResults(1)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList().stream().findFirst().orElse(null);
+    }
+
+    private ContractTemplate requireTemplate(Integer templateId) {
+        ContractTemplate template = em.find(ContractTemplate.class, templateId, LockModeType.PESSIMISTIC_WRITE);
+        if (template == null) {
+            throw BusinessException.notFound("Mẫu hợp đồng " + templateId);
+        }
+        return template;
     }
 
     /**
@@ -312,6 +325,10 @@ public class ContractService {
         if (req == null) {
             throw bad("Thiếu điều khoản thanh toán");
         }
+        String paymentMethod = checkedPaymentMethod(req.paymentMethod());
+        Integer oldTemplateId = c.getTemplate() == null ? null : c.getTemplate().getTemplateId();
+        ContractTemplate template = req.templateId() != null && !req.templateId().equals(oldTemplateId)
+                ? requireTemplate(req.templateId()) : null;
         if (req.lateFeePerDay() != null) {
             if (req.lateFeePerDay().signum() < 0) {
                 throw bad("Tiền phạt trễ hạn mỗi ngày không được âm");
@@ -322,6 +339,24 @@ public class ContractService {
         if (req.depositRefundConditions() != null) {
             c.setDepositRefundConditions(req.depositRefundConditions().trim());
         }
+        if (paymentMethod != null && !paymentMethod.equals(c.getPaymentMethod())) {
+            record(c, "PAYMENT_TERMS", c.getPaymentMethod(), paymentMethod, actorId);
+            c.setPaymentMethod(paymentMethod);
+        }
+        if (template != null) {
+            record(c, "TEMPLATE_CHANGE", oldTemplateId == null ? null : oldTemplateId.toString(),
+                    template.getTemplateId().toString(), actorId);
+            c.setTemplate(template);
+        }
+    }
+
+    static String checkedPaymentMethod(String value) {
+        if (value == null) return null;
+        String method = value.trim();
+        if (!PAYMENT_METHODS.contains(method)) {
+            throw bad("Phương thức thanh toán chỉ nhận CASH, TRANSFER hoặc BOTH");
+        }
+        return method;
     }
 
     @Transactional
@@ -367,37 +402,69 @@ public class ContractService {
     /** Tao noi dung PDF theo mau (khong luu file; moi lan tai se dung lai du lieu moi nhat). */
     @Transactional(readOnly = true) // SRS 13#11: GET khong ghi DB; pdf_contract_url duoc dat luc lap hop dong
     public byte[] pdf(Integer id, Integer actorId) {
-        RentalContract c = load(id);
-        return exporter.toTextPdf("HOP DONG THUE PHONG TRO", pdfLines(c));
+        List<String> lines = pdfLines(load(id));
+        return exporter.toTextPdf(lines.get(0), lines.subList(1, lines.size()));
     }
 
     List<String> pdfLines(RentalContract c) {
         Tenant t = c.getTenant();
+        Room room = c.getRoom();
+        var property = room.getProperty();
+        LocalDate handover = c.getHandoverDate() == null ? c.getStartDate() : c.getHandoverDate();
         List<String> l = new ArrayList<>();
-        l.add("So hop dong: " + c.getContractCode());
+        l.add("HỢP ĐỒNG THUÊ PHÒNG TRỌ");
+        l.add("Số hợp đồng: " + c.getContractCode());
         l.add("");
-        l.add("BEN CHO THUE (Chu tro) va BEN THUE:");
-        l.add("Ben thue: " + t.getFullName() + " - CMND/CCCD: " + t.getIdentityNumber());
-        l.add("Dia chi thuong tru: " + nz(t.getPermanentAddress()) + " - SDT: " + t.getPhoneNumber());
+        l.add("Họ tên bên cho thuê: " + (property == null ? "" : nz(property.getLandlordName())));
+        l.add("Địa chỉ bên cho thuê: " + (property == null ? "" : nz(property.getLandlordAddress())));
+        l.add("CCCD bên cho thuê: " + (property == null ? "" : nz(property.getLandlordIdentityNumber())));
+        if (property != null && property.getLandlordPhone() != null) {
+            l.add("Số điện thoại bên cho thuê: " + property.getLandlordPhone());
+        }
+        l.add("Họ tên bên thuê: " + nz(t.getFullName()));
+        l.add("CCCD bên thuê: " + nz(t.getIdentityNumber()));
+        l.add("Địa chỉ thường trú bên thuê: " + nz(t.getPermanentAddress()));
+        l.add("Số điện thoại bên thuê: " + nz(t.getPhoneNumber()));
         l.add("");
-        l.add("Phong thue: " + c.getRoom().getRoomCode());
-        l.add("Thoi han: tu " + c.getStartDate().format(DATE) + " den " + c.getEndDate().format(DATE));
-        l.add("Gia thue: " + money(c.getMonthlyRentPrice()) + " VND/thang");
-        l.add("Tien coc: " + money(c.getDepositAmount()) + " VND");
-        l.add("Thanh toan: " + c.getPaymentCycleMonths() + " thang/lan, han ngay " + c.getPaymentDueDay()
-                + " hang ky");
-        l.add("Phat tre han: " + money(c.getLateFeePerDay()) + " VND/ngay");
-        if (c.getElectricTerms() != null) l.add("Dieu khoan dien: " + c.getElectricTerms());
-        if (c.getWaterTerms() != null) l.add("Dieu khoan nuoc: " + c.getWaterTerms());
-        if (c.getServiceTerms() != null) l.add("Dieu khoan dich vu chung: " + c.getServiceTerms());
-        if (c.getDepositRefundConditions() != null) l.add("Dieu kien hoan coc: " + c.getDepositRefundConditions());
-        if (c.getTemplate() != null) {
-            l.add("");
-            l.add("DIEU KHOAN CHUNG:");
-            l.addAll(List.of(c.getTemplate().getTermsContent().split("\\R")));
+        l.add("Địa chỉ nhà: " + (property == null ? "" : nz(property.getAddress())));
+        l.add("Số phòng: " + nz(room.getRoomCode()));
+        l.add("Diện tích phòng: " + (room.getAreaSqm() == null ? "" : room.getAreaSqm().toPlainString() + " m²"));
+        l.add("Số người ở tối đa: " + (room.getMaxOccupants() == null ? "" : room.getMaxOccupants()));
+        l.add("Thiết bị đi kèm:");
+        for (var item : room.getFurnishings()) {
+            l.add(item.getItemName() + (item.getQuantity() == null ? "" : " (số lượng: " + item.getQuantity() + ")"));
         }
         l.add("");
-        l.add("Trang thai chu ky dien tu: " + (c.getDigitalSignatureUrl() == null ? "chua ky" : "da ky"));
+        l.add("Thời hạn thuê: từ " + c.getStartDate().format(DATE) + " đến " + c.getEndDate().format(DATE));
+        l.add("Ngày bàn giao: " + handover.format(DATE));
+        l.add("Hợp đồng có hiệu lực kể từ khi đủ chữ ký của hai bên.");
+        l.add("Giá thuê: " + money(c.getMonthlyRentPrice()) + " đồng/tháng");
+        l.add("Tiền cọc: " + money(c.getDepositAmount()) + " đồng");
+        l.add("Chu kỳ thanh toán: " + c.getPaymentCycleMonths() + " tháng/lần");
+        l.add("Ngày đóng tiền hằng tháng: ngày " + c.getPaymentDueDay());
+        l.add("Phương thức thanh toán: " + switch (nz(c.getPaymentMethod())) {
+            case "CASH" -> "Tiền mặt";
+            case "TRANSFER" -> "Chuyển khoản";
+            case "BOTH" -> "Tiền mặt hoặc chuyển khoản";
+            default -> "";
+        });
+        l.add("Phạt trễ hạn: " + money(c.getLateFeePerDay()) + " đồng/ngày");
+        l.add("Điều khoản điện: " + nz(c.getElectricTerms()));
+        l.add("Điều khoản nước: " + nz(c.getWaterTerms()));
+        if (c.getServiceTerms() != null) l.add("Điều khoản dịch vụ chung: " + c.getServiceTerms());
+        if (c.getDepositRefundConditions() != null) l.add("Điều kiện hoàn cọc: " + c.getDepositRefundConditions());
+        l.add("");
+        l.add("Nội quy:");
+        if (property != null && property.getHouseRules() != null) {
+            l.addAll(Arrays.asList(property.getHouseRules().split("\\R")));
+        }
+        l.add("");
+        l.add("Quyền, nghĩa vụ và cam kết của các bên (mẫu hợp đồng):");
+        if (c.getTemplate() != null && c.getTemplate().getTermsContent() != null) {
+            l.addAll(Arrays.asList(c.getTemplate().getTermsContent().split("\\R")));
+        }
+        l.add("");
+        l.add("Trạng thái chữ ký điện tử: " + (c.getDigitalSignatureUrl() == null ? "Chưa ký" : "Đã ký"));
         return l;
     }
 
@@ -832,7 +899,7 @@ public class ContractService {
     }
 
     private static String money(BigDecimal v) {
-        return v == null ? "0" : String.format("%,.0f", v);
+        return v == null ? "0" : String.format(Locale.forLanguageTag("vi-VN"), "%,.0f", v);
     }
 
     private static BusinessException bad(String m) {
@@ -881,7 +948,7 @@ public class ContractService {
                 c.getRoom().getRoomCode(), c.getTenant().getTenantId(), c.getTenant().getFullName(),
                 c.getTemplate() == null ? null : c.getTemplate().getTemplateId(), c.getStartDate(), c.getEndDate(),
                 c.getMonthlyRentPrice(), c.getDepositAmount(), c.getPaymentCycleMonths(), c.getPaymentDueDay(),
-                c.getLateFeePerDay(), c.getElectricTerms(), c.getWaterTerms(), c.getServiceTerms(),
+                c.getPaymentMethod(), c.getLateFeePerDay(), c.getElectricTerms(), c.getWaterTerms(), c.getServiceTerms(),
                 c.getDepositRefundConditions(),
                 c.getDigitalSignatureUrl(), c.getPdfContractUrl(), c.getStatus(), c.getCreatedAt(),
                 workflow.versions().get(id), List.copyOf(workflow.signatures().getOrDefault(id, List.of())), open);

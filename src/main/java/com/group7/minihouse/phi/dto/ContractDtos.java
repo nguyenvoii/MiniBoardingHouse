@@ -17,13 +17,21 @@ public final class ContractDtos {
                                         LocalDate startDate, LocalDate endDate,
                                         BigDecimal monthlyRentPrice, BigDecimal depositAmount,
                                         Integer paymentCycleMonths, Integer paymentDueDay,
-                                        BigDecimal lateFeePerDay, Integer bookingId) {
+                                        BigDecimal lateFeePerDay, Integer bookingId, String paymentMethod) {
         /** bookingId (tuỳ chọn): yêu cầu giữ chỗ đã duyệt (APPROVED) của đúng khách và phòng; tiền giữ chỗ thành tiền cọc. */
+        public CreateContractRequest(Integer roomId, Integer tenantId, Integer templateId, LocalDate startDate,
+                                     LocalDate endDate, BigDecimal monthlyRentPrice, BigDecimal depositAmount,
+                                     Integer paymentCycleMonths, Integer paymentDueDay, BigDecimal lateFeePerDay,
+                                     Integer bookingId) {
+            this(roomId, tenantId, templateId, startDate, endDate, monthlyRentPrice, depositAmount,
+                    paymentCycleMonths, paymentDueDay, lateFeePerDay, bookingId, null);
+        }
+
         public CreateContractRequest(Integer roomId, Integer tenantId, Integer templateId, LocalDate startDate,
                                      LocalDate endDate, BigDecimal monthlyRentPrice, BigDecimal depositAmount,
                                      Integer paymentCycleMonths, Integer paymentDueDay, BigDecimal lateFeePerDay) {
             this(roomId, tenantId, templateId, startDate, endDate, monthlyRentPrice, depositAmount,
-                    paymentCycleMonths, paymentDueDay, lateFeePerDay, null);
+                    paymentCycleMonths, paymentDueDay, lateFeePerDay, null, null);
         }
     }
 
@@ -32,7 +40,8 @@ public final class ContractDtos {
                                  Integer paymentCycleMonths, Integer paymentDueDay) {}
 
     /** UC43. */
-    public record PaymentTermsRequest(BigDecimal lateFeePerDay, String depositRefundConditions) {}
+    public record PaymentTermsRequest(BigDecimal lateFeePerDay, String depositRefundConditions, String paymentMethod,
+                                      Integer templateId) {}
 
     /** UC44. */
     public record UtilityTermsRequest(String electricTerms, String waterTerms, String serviceTerms) {}
@@ -65,7 +74,7 @@ public final class ContractDtos {
     public record ContractResponse(Integer contractId, String contractCode, Integer roomId, String roomCode,
                                    Integer tenantId, String tenantName, Integer templateId,
                                    LocalDate startDate, LocalDate endDate, BigDecimal monthlyRentPrice,
-                                   BigDecimal depositAmount, Integer paymentCycleMonths, Integer paymentDueDay,
+                                   BigDecimal depositAmount, Integer paymentCycleMonths, Integer paymentDueDay, String paymentMethod,
                                    BigDecimal lateFeePerDay, String electricTerms, String waterTerms, String serviceTerms,
                                    String depositRefundConditions, String digitalSignatureUrl,
                                    String pdfContractUrl, String status, LocalDateTime createdAt,

@@ -2,6 +2,7 @@ package com.group7.minihouse.shared.export;
 
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.lowagie.text.Document;
+import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
 import com.lowagie.text.Font;
 import com.lowagie.text.PageSize;
@@ -14,6 +15,7 @@ import com.lowagie.text.pdf.PdfWriter;
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,6 +54,7 @@ public class TableExporter {
     private static final Logger log = LoggerFactory.getLogger(TableExporter.class);
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final String TEXT_PDF_FONT = "/fonts/NotoSans-Regular.ttf";
     private static final List<String> FONT_CANDIDATES = List.of(
             "C:/Windows/Fonts/arial.ttf", "/Library/Fonts/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
@@ -141,7 +144,16 @@ public class TableExporter {
 
     /** PDF van ban don gian (hop dong...): tieu de + cac doan, moi phan tu cua lines la 1 doan (dong rong = cach dong). */
     public byte[] toTextPdf(String title, List<String> lines) {
-        BaseFont base = loadFont();
+        BaseFont base;
+        try (InputStream font = TableExporter.class.getResourceAsStream(TEXT_PDF_FONT)) {
+            if (font == null) {
+                throw new IllegalStateException("Không tìm thấy phông chữ PDF " + TEXT_PDF_FONT);
+            }
+            base = BaseFont.createFont(TEXT_PDF_FONT, BaseFont.IDENTITY_H, BaseFont.EMBEDDED, true,
+                    font.readAllBytes(), null);
+        } catch (IOException | DocumentException e) {
+            throw new IllegalStateException("Không thể nạp phông chữ PDF " + TEXT_PDF_FONT, e);
+        }
         Font titleFont = new Font(base, 15, Font.BOLD);
         Font body = new Font(base, 11);
         ByteArrayOutputStream out = new ByteArrayOutputStream();

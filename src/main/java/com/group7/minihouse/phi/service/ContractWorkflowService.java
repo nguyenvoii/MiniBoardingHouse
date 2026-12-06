@@ -22,7 +22,7 @@ import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.Set;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,7 +31,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class ContractWorkflowService {
 
-    private static final Set<String> PAYMENT_METHODS = Set.of("CASH", "TRANSFER", "BOTH");
     private static final String TENANT = "TENANT";
     private static final String LANDLORD = "LANDLORD";
 
@@ -56,6 +55,10 @@ public class ContractWorkflowService {
     public SubmitResponse submit(Integer contractId, Integer actorId, String ip) {
         RentalContract c = contracts.lock(contractId);
         requireStatus(c, "DRAFT");
+        List<String> missing = ContractCompleteness.missing(c);
+        if (!missing.isEmpty()) {
+            throw conflict("Hợp đồng còn thiếu: " + String.join("; ", missing));
+        }
 
         // Hai hợp đồng của cùng một khách có thể được gửi đồng thời.
         em.refresh(c.getTenant(), LockModeType.PESSIMISTIC_WRITE);
@@ -111,10 +114,8 @@ public class ContractWorkflowService {
         if (!end.isAfter(start)) {
             throw bad("Ngày kết thúc phải sau ngày bắt đầu");
         }
-        String paymentMethod = req.paymentMethod() == null ? c.getPaymentMethod() : req.paymentMethod().trim();
-        if (paymentMethod != null && !PAYMENT_METHODS.contains(paymentMethod)) {
-            throw bad("Phương thức thanh toán chỉ nhận CASH, TRANSFER hoặc BOTH");
-        }
+        String paymentMethod = ContractService.checkedPaymentMethod(
+                req.paymentMethod() == null ? c.getPaymentMethod() : req.paymentMethod());
         String reason = req.reason() == null ? null : req.reason().trim();
         if (reason != null && reason.length() > 255) {
             throw bad("Lý do sửa hợp đồng tối đa 255 ký tự");
@@ -123,7 +124,9 @@ public class ContractWorkflowService {
         int newVersion = oldVersion + 1;
         contracts.applyPricing(c, new PricingRequest(req.monthlyRentPrice(), req.depositAmount(),
                 req.paymentCycleMonths(), req.paymentDueDay()), actorId);
-        contracts.applyPaymentTerms(c, new PaymentTermsRequest(req.lateFeePerDay(), req.depositRefundConditions()), actorId);
+        contracts.applyPaymentTerms(c, new PaymentTermsRequest(req.lateFeePerDay(), req.depositRefundConditions(),
+                null, null),
+                actorId);
         contracts.applyUtilityTerms(c, new UtilityTermsRequest(req.electricTerms(), req.waterTerms(), req.serviceTerms()),
                 actorId);
         c.setStartDate(start);

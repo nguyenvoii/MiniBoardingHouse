@@ -37,6 +37,7 @@ import com.group7.minihouse.shared.entity.BookingRequest;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
 import com.group7.minihouse.shared.entity.ContractChangeRequest;
 import com.group7.minihouse.shared.entity.ContractSignature;
+import com.group7.minihouse.shared.entity.ContractTemplate;
 import com.group7.minihouse.shared.entity.ContractVersion;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.Room;
@@ -52,6 +53,7 @@ import com.group7.minihouse.toan.service.ReceiptService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.Query;
+import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -59,11 +61,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -101,6 +105,7 @@ class ContractWorkflowServiceTest {
     @Mock ContractEndService endService;
     @Mock ReceiptService receipts;
     @Mock Query query;
+    @Mock TypedQuery<ContractTemplate> defaultTemplates;
 
     private final List<ContractVersion> savedVersions = new ArrayList<>();
     private final List<ContractSignature> savedSignatures = new ArrayList<>();
@@ -109,6 +114,7 @@ class ContractWorkflowServiceTest {
     private ContractWorkflowService workflow;
     private Room room;
     private Tenant tenant;
+    private RentalContract complete;
     private RentalContract contract;
 
     @BeforeEach
@@ -116,18 +122,18 @@ class ContractWorkflowServiceTest {
         contracts = new ContractService(repo, adjustments, tenants, users, em, storage, exporter, meters, activity,
                 endService, new DepositService(em, receipts, activity), versions, signatures, requests);
         workflow = new ContractWorkflowService(contracts, versions, signatures, requests, tenantAccounts, em);
-        room = new Room();
-        room.setRoomId(1);
-        room.setRoomCode("P101");
-        room.setStatus("VACANT");
-        room.setBaseRentPrice(new BigDecimal("3000000"));
-        room.setDepositAmount(new BigDecimal("2000000"));
-        tenant = new Tenant();
-        tenant.setTenantId(TENANT_ID);
-        tenant.setFullName("Nguyễn Văn An");
-        tenant.setPhoneNumber("0900000001");
+        complete = ContractFixtures.completeContract();
+        room = complete.getRoom();
+        tenant = complete.getTenant();
 
         when(em.find(Room.class, 1)).thenReturn(room);
+        when(em.find(ContractTemplate.class, complete.getTemplate().getTemplateId(), LockModeType.PESSIMISTIC_WRITE))
+                .thenReturn(complete.getTemplate());
+        when(em.createQuery("select t from ContractTemplate t where t.isDefault = true order by t.templateId asc",
+                ContractTemplate.class)).thenReturn(defaultTemplates);
+        when(defaultTemplates.setMaxResults(1)).thenReturn(defaultTemplates);
+        when(defaultTemplates.setLockMode(LockModeType.PESSIMISTIC_WRITE)).thenReturn(defaultTemplates);
+        when(defaultTemplates.getResultList()).thenReturn(List.of());
         when(tenants.findById(TENANT_ID)).thenReturn(Optional.of(tenant));
         when(repo.save(any(RentalContract.class))).thenAnswer(call -> {
             contract = call.getArgument(0);
@@ -193,7 +199,8 @@ class ContractWorkflowServiceTest {
 
     @Test
     void luongTuXa_DRAFT_toiACTIVE() {
-        assertEquals("DRAFT", contracts.create(createRequest(null), STAFF_USER, IP).status());
+        createCompleteDraft();
+        assertEquals("DRAFT", contract.getStatus());
         assertEquals("VACANT", room.getStatus());
         verify(em).refresh(room, LockModeType.PESSIMISTIC_WRITE);
         when(tenantAccounts.accountInfo(TENANT_ID))
@@ -243,6 +250,112 @@ class ContractWorkflowServiceTest {
         verify(em).persist(any(UserNotification.class));
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("com.group7.minihouse.phi.service.ContractFixtures#missingFields")
+    void guiHopDongThieuTungMuc_tra409(String label, Consumer<RentalContract> remove) {
+        createCompleteDraft();
+        remove.accept(contract);
+
+        var error = fails(HttpStatus.CONFLICT, () -> workflow.submit(ID, STAFF_USER, IP));
+
+        assertEquals("Hợp đồng còn thiếu: " + label, error.getMessage());
+        assertEquals("DRAFT", contract.getStatus());
+        assertTrue(savedVersions.isEmpty());
+        verify(tenantAccounts, never()).accountInfo(anyInt());
+        verify(em, never()).persist(any(UserNotification.class));
+    }
+
+    @Test
+    void guiHopDongThieuNhieuMuc_traDayDuNhan() {
+        createCompleteDraft();
+        contract.setPaymentMethod(null);
+        contract.setWaterTerms(null);
+
+        var error = fails(HttpStatus.CONFLICT, () -> workflow.submit(ID, STAFF_USER, IP));
+
+        assertEquals("Hợp đồng còn thiếu: Phương thức thanh toán; Điều khoản nước", error.getMessage());
+    }
+
+    @Test
+    void suaPhuongThucThanhToanKhiHopDongConNhap() {
+        var draft = contracts.create(createRequest(null), STAFF_USER, IP);
+        assertEquals("BOTH", draft.paymentMethod());
+        var changed = contracts.updatePaymentTerms(ID, new PaymentTermsRequest(null, null, "TRANSFER", null),
+                STAFF_USER, IP);
+        assertEquals("TRANSFER", changed.paymentMethod());
+
+        fails(HttpStatus.BAD_REQUEST, () -> contracts.updatePaymentTerms(ID,
+                new PaymentTermsRequest(null, null, "QR_CODE", null), STAFF_USER, IP));
+        assertEquals("TRANSFER", contract.getPaymentMethod());
+    }
+
+    @Test
+    void taoKhongChonMau_dungMauMacDinh() {
+        var template = complete.getTemplate();
+        template.setIsDefault(true);
+        when(defaultTemplates.getResultList()).thenReturn(List.of(template));
+
+        var draft = contracts.create(createRequest(null, null), STAFF_USER, IP);
+
+        assertEquals(template.getTemplateId(), draft.templateId());
+        assertSame(template, contract.getTemplate());
+        verify(defaultTemplates).setMaxResults(1);
+        verify(defaultTemplates).setLockMode(LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    @Test
+    void khongCoMauMacDinh_chenMauQuaDieuKhoanRoiGuiDuoc() {
+        var draft = contracts.create(createRequest(null, null), STAFF_USER, IP);
+        assertNull(draft.templateId());
+        assertNull(contract.getTemplate());
+        contract.setElectricTerms(complete.getElectricTerms());
+        contract.setWaterTerms(complete.getWaterTerms());
+
+        var missing = fails(HttpStatus.CONFLICT, () -> workflow.submit(ID, STAFF_USER, IP));
+        assertEquals("Hợp đồng còn thiếu: Quyền, nghĩa vụ và cam kết của các bên (mẫu hợp đồng)", missing.getMessage());
+        assertEquals("DRAFT", contract.getStatus());
+
+        var invalidTemplate = fails(HttpStatus.NOT_FOUND, () -> contracts.updatePaymentTerms(ID,
+                new PaymentTermsRequest(null, null, null, 999), STAFF_USER, IP));
+        assertEquals("Mẫu hợp đồng 999 không tồn tại", invalidTemplate.getMessage());
+        assertNull(contract.getTemplate());
+
+        Integer templateId = complete.getTemplate().getTemplateId();
+        var updated = contracts.updatePaymentTerms(ID, new PaymentTermsRequest(null, null, null, templateId),
+                STAFF_USER, IP);
+        assertEquals(templateId, updated.templateId());
+        var history = ArgumentCaptor.forClass(ContractAdjustment.class);
+        verify(em).persist(history.capture());
+        assertEquals("TEMPLATE_CHANGE", history.getValue().getAdjustmentType());
+        assertNull(history.getValue().getOldValue());
+        assertEquals(templateId.toString(), history.getValue().getNewValue());
+
+        assertEquals("PENDING_TENANT_SIGN", workflow.submit(ID, STAFF_USER, IP).contract().status());
+    }
+
+    @Test
+    void doiMauKhiKhachYeuCauSua_ghiLichSuDoiMau() {
+        createAndSubmit();
+        workflow.requestChange(ID, TENANT_ID, "Mẫu hợp đồng", "Đổi cách ghi quyền và nghĩa vụ");
+        var original = contract.getTemplate();
+        var replacement = new ContractTemplate();
+        replacement.setTemplateId(original.getTemplateId() + 1);
+        replacement.setTermsContent("Hai bên cam kết thực hiện theo mẫu mới.");
+        when(em.find(ContractTemplate.class, replacement.getTemplateId(), LockModeType.PESSIMISTIC_WRITE))
+                .thenReturn(replacement);
+
+        var updated = contracts.updatePaymentTerms(ID,
+                new PaymentTermsRequest(null, null, null, replacement.getTemplateId()), STAFF_USER, IP);
+
+        assertEquals("CHANGE_REQUESTED", updated.status());
+        assertEquals(replacement.getTemplateId(), updated.templateId());
+        var history = ArgumentCaptor.forClass(ContractAdjustment.class);
+        verify(em, org.mockito.Mockito.atLeastOnce()).persist(history.capture());
+        assertTrue(history.getAllValues().stream().anyMatch(row -> "TEMPLATE_CHANGE".equals(row.getAdjustmentType())
+                && original.getTemplateId().toString().equals(row.getOldValue())
+                && replacement.getTemplateId().toString().equals(row.getNewValue())));
+    }
+
     @Test
     void khachYeuCauSua_taoPhienBan2_vaChuKyBanCuKhongApSang() {
         createAndSubmit();
@@ -260,6 +373,7 @@ class ContractWorkflowServiceTest {
         var revised = workflow.revise(ID, revision(), STAFF_USER, IP);
         assertEquals(2, revised.version());
         assertEquals("PENDING_TENANT_SIGN", revised.status());
+        assertEquals(complete.getTemplate().getTemplateId(), revised.templateId());
         assertNull(revised.openChangeRequest());
         assertEquals("RESOLVED", savedRequests.get(0).getStatus());
         assertEquals(2, savedRequests.get(0).getResolvedInVersionNo());
@@ -337,12 +451,13 @@ class ContractWorkflowServiceTest {
 
     @Test
     void hopDongACTIVE_khongSuaTruocTiep_ném409() {
-        contracts.create(createRequest(null), STAFF_USER, IP);
+        createCompleteDraft();
         ContractFixtures.activate(workflow, contract, IMAGE, STAFF_USER, IP);
         var price = new BigDecimal("3200000");
         List<Executable> edits = List.of(
                 () -> contracts.updatePricing(ID, new PricingRequest(price, null, null, null), STAFF_USER, IP),
-                () -> contracts.updatePaymentTerms(ID, new PaymentTermsRequest(price, null), STAFF_USER, IP),
+                () -> contracts.updatePaymentTerms(ID, new PaymentTermsRequest(price, null, "CASH", null), STAFF_USER, IP),
+                () -> contracts.updatePaymentTerms(ID, new PaymentTermsRequest(null, null, null, 3), STAFF_USER, IP),
                 () -> contracts.updateUtilityTerms(ID, new UtilityTermsRequest("Giá mới", null, null), STAFF_USER, IP),
                 () -> contracts.adjust(ID, new AdjustRequest(price, 8), STAFF_USER, IP));
         for (Executable edit : edits) {
@@ -350,6 +465,7 @@ class ContractWorkflowServiceTest {
         }
         assertEquals(TENANT_ID, contract.getTenant().getTenantId());
         assertEquals(new BigDecimal("3000000"), contract.getMonthlyRentPrice());
+        assertEquals(complete.getTemplate().getTemplateId(), contract.getTemplate().getTemplateId());
     }
 
     @Test
@@ -514,7 +630,7 @@ class ContractWorkflowServiceTest {
 
     @Test
     void khachKhongThayDRAFT() {
-        contracts.create(createRequest(null), STAFF_USER, IP);
+        createCompleteDraft();
         assertTrue(contracts.mine(TENANT_ID).isEmpty());
         fails(HttpStatus.NOT_FOUND, () -> contracts.detailOfTenant(ID, TENANT_ID));
         fails(HttpStatus.NOT_FOUND, () -> workflow.requestChange(ID, TENANT_ID, "Tiền thuê", "Cần sửa giá"));
@@ -527,13 +643,24 @@ class ContractWorkflowServiceTest {
     }
 
     private void createAndSubmit() {
-        contracts.create(createRequest(null), STAFF_USER, IP);
+        createCompleteDraft();
         assertNull(workflow.submit(ID, STAFF_USER, IP).temporaryPassword());
         verify(tenantAccounts, never()).createAccount(any(), any(), any());
     }
 
-    private static CreateContractRequest createRequest(Integer bookingId) {
-        return new CreateContractRequest(1, TENANT_ID, null, START, END, null, null, null, null, null, bookingId);
+    private void createCompleteDraft() {
+        contracts.create(createRequest(null), STAFF_USER, IP);
+        contract.setElectricTerms(complete.getElectricTerms());
+        contract.setWaterTerms(complete.getWaterTerms());
+    }
+
+    private CreateContractRequest createRequest(Integer bookingId) {
+        return createRequest(bookingId, complete.getTemplate().getTemplateId());
+    }
+
+    private CreateContractRequest createRequest(Integer bookingId, Integer templateId) {
+        return new CreateContractRequest(room.getRoomId(), TENANT_ID, templateId,
+                START, END, null, null, null, null, null, bookingId, complete.getPaymentMethod());
     }
 
     private void stubCollectedDeposit(BigDecimal collected) {

@@ -18,6 +18,10 @@ export const ADJ: Record<string, string> = {
   ROOM_TRANSFER: 'Chuyển phòng', TERMINATED: 'Chấm dứt hợp đồng',
 };
 
+const PAYMENT_METHODS: Array<[string, string]> = [
+  ['', 'Chưa chọn'], ['CASH', 'Tiền mặt'], ['TRANSFER', 'Chuyển khoản'], ['BOTH', 'Cả hai'],
+];
+
 export async function contractsPage(view: HTMLElement, _p: Record<string, string>, query: URLSearchParams): Promise<void> {
   const state = { keyword: '', status: '' };
   const holder = h('div');
@@ -72,6 +76,7 @@ async function createContract(roomId: number | null, done: () => void): Promise<
   const dep = input({ type: 'number', min: '0', step: '0.01', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
   const cycle = select([['1', 'Mỗi tháng']]); // hóa đơn luôn lập theo tháng
   const due = input({ type: 'number', min: '1', max: '28', step: '1', required: true, value: '5', class: 'input num-in' });
+  const method = select(PAYMENT_METHODS);
   const late = input({ type: 'number', min: '0', step: '0.01', value: '10000', class: 'input num-in' });
   // giữ chỗ đã duyệt: chọn đúng phòng và khách thì tiền giữ chỗ thành tiền cọc
   const bookings = await api.get<Array<{ bookingId: number; roomId: number; roomCode: string; tenantId: number; tenantName: string; depositPaid: number | null }>>('/api/chi/bookings?status=APPROVED').catch(() => null);
@@ -93,7 +98,8 @@ async function createContract(roomId: number | null, done: () => void): Promise<
       field('Ngày bắt đầu', start), field('Ngày kết thúc', end),
       field('Giá thuê (₫/tháng)', rent), field('Tiền cọc (₫)', dep),
       field('Chu kỳ thanh toán', cycle), field('Hạn trả mỗi kỳ (ngày trong tháng)', due, 'Từ 1 đến 28'),
-      field('Phạt trễ hạn (₫/ngày)', late), template.root, field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc')));
+      field('Phương thức thanh toán', method), field('Phạt trễ hạn (₫/ngày)', late),
+      template.root, field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc')));
   const ok = h('button', { class: 'btn' }, 'Lập hợp đồng');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
@@ -105,6 +111,7 @@ async function createContract(roomId: number | null, done: () => void): Promise<
         roomId: Number(room.value()), tenantId: Number(tenant.value()), startDate: start.value, endDate: end.value,
         monthlyRentPrice: rent.value ? Number(rent.value) : null, depositAmount: dep.value ? Number(dep.value) : null,
         paymentCycleMonths: Number(cycle.value), paymentDueDay: Number(due.value), lateFeePerDay: Number(late.value),
+        paymentMethod: method.value || null,
         templateId: template.value(), bookingId: booking.value ? Number(booking.value) : null,
       });
       d.close();
@@ -130,18 +137,23 @@ async function openContract(id: number, reload: () => void): Promise<void> {
   const c = detail.contract;
   const history = detail.adjustments.filter((a) => !(isNum(a.oldValue) && isNum(a.newValue) && Number(a.oldValue) === Number(a.newValue)));
   const live = c.status === 'ACTIVE' || c.status === 'EXPIRING_SOON';
+  const draft = c.status === 'DRAFT';
+  const editable = draft || c.status === 'CHANGE_REQUESTED';
   // hết hạn mà chưa thanh lý: khách vẫn ở, nên vẫn trả phòng, chấm dứt, gia hạn được
   const occupying = live || c.status === 'EXPIRED';
   const d = openDialog(`Hợp đồng ${c.contractCode}`, { drawer: true, width: 620 });
   const refresh = () => { d.close(); reload(); void openContract(id, reload); };
   const status = h('div', { class: 'stack', style: 'gap:8px' });
+  const sendError = h('div', { hidden: true });
   void fillStatus(status, c, live, refresh, d.close);
 
   d.body.append(
+    sendError,
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(c.roomCode, 'lg'), h('b', { style: 'font-size:16px' }, c.tenantName), statusBadge(c.status)),
     dl([
       ['Thời hạn', `${date(c.startDate)} – ${date(c.endDate)}`], ['Giá thuê', `${money(c.monthlyRentPrice)} ₫/tháng`], ['Tiền cọc', `${money(c.depositAmount)} ₫`],
       ['Thanh toán', `${c.paymentCycleMonths} tháng một lần, hạn ngày ${c.paymentDueDay}`], ['Phạt trễ hạn', `${money(c.lateFeePerDay ?? 0)} ₫/ngày`],
+      ['Phương thức thanh toán', PAYMENT_METHODS.find(([value]) => value === c.paymentMethod)?.[1] ?? '–'],
       ['Điều khoản điện', c.electricTerms ?? '–'], ['Điều khoản nước', c.waterTerms ?? '–'], ['Dịch vụ chung', c.serviceTerms ?? '–'], ['Điều kiện hoàn cọc', c.depositRefundConditions ?? '–'],
       ['Chữ ký', c.digitalSignatureUrl ? h('img', { src: c.digitalSignatureUrl, alt: 'Chữ ký', style: 'height:56px;border:1px solid var(--line);border-radius:6px;background:#fff' }) : 'Chưa ký'],
     ]),
@@ -157,15 +169,46 @@ async function openContract(id: number, reload: () => void): Promise<void> {
         : h('p', { class: 'muted' }, 'Chưa có thay đổi nào.')),
   );
 
-  const act = (label: string, ic: Parameters<typeof icon>[0], fn: () => void, cls = 'secondary', enabled = live) =>
-    h('button', { class: `btn ${cls} sm`, disabled: !enabled, title: enabled ? null : 'Hợp đồng không còn hiệu lực', onclick: fn }, icon(ic, 14), label);
+  const act = (label: string, ic: Parameters<typeof icon>[0], fn: () => void, cls = 'secondary', enabled = live,
+    disabledReason = 'Hợp đồng không còn hiệu lực') =>
+    h('button', { class: `btn ${cls} sm`, disabled: !enabled, title: enabled ? null : disabledReason, onclick: fn }, icon(ic, 14), label);
   const pdf = h('button', { class: 'btn secondary sm', onclick: () => api.download(`/api/contracts/${id}/pdf`, `hop-dong-${c.contractCode}.pdf`).catch((e) => toast(errText(e), 'err')) }, icon('download', 14), 'Tải PDF');
+  const send = h('button', { class: 'btn secondary sm', disabled: !draft && !live }, icon('send', 14), 'Gửi khách');
+  send.addEventListener('click', () => busy(send, async () => {
+    sendError.hidden = true;
+    try {
+      if (!draft) {
+        const message = restoreVi(await sendMsg(id));
+        toast(message, /chua co tai khoan|chưa có tài khoản/i.test(message) ? 'err' : 'ok');
+        return;
+      }
+      const { temporaryPassword } = await api.post<{ temporaryPassword: string | null }>(`/api/contracts/${id}/submit`);
+      toast('Đã gửi hợp đồng cho khách');
+      if (temporaryPassword) {
+        const account = openDialog('Đã cấp tài khoản cho khách', { onClose: refresh });
+        account.body.append(h('p', null, 'Khách đăng nhập bằng số điện thoại đã đăng ký. Mật khẩu tạm chỉ hiện một lần.'),
+          dl([['Mật khẩu tạm', temporaryPassword]]));
+        account.foot.append(h('button', { class: 'btn', onclick: account.close }, 'Xong'));
+      } else {
+        refresh();
+      }
+    } catch (e) {
+      if (draft) {
+        sendError.replaceChildren(formError(errText(e)));
+        sendError.hidden = false;
+        sendError.scrollIntoView({ block: 'nearest' });
+      } else {
+        toast(errText(e), 'err');
+      }
+    }
+  }));
   d.foot.append(
     h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-right:auto' },
-      pdf, act('Gửi khách', 'send', async () => { try { const m = await sendMsg(id); toast(restoreVi(m), /chua co tai khoan|chưa có tài khoản/i.test(m) ? 'err' : 'ok'); } catch (e) { toast(errText(e), 'err'); } }),
+      pdf, send,
       act('Ký', 'sign', () => signPad(id, refresh))),
     h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
-      act('Sửa điều khoản', 'edit', () => editTerms(c, refresh)), act('Gia hạn', 'calendar', () => extend(c, refresh), 'secondary', occupying),
+      act('Sửa điều khoản', 'edit', () => editTerms(c, refresh), 'secondary', editable, 'Điều khoản đã khóa'),
+      act('Gia hạn', 'calendar', () => extend(c, refresh), 'secondary', occupying),
       act('Đổi người đứng tên', 'user', () => changeTenant(c, refresh)), act('Đổi phòng', 'key', () => transfer(c, refresh))),
   );
   if (occupying) {
@@ -194,12 +237,15 @@ function editTerms(c: Contract, done: () => void): void {
   const rent = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(c.monthlyRentPrice), class: 'input num-in' });
   const dep = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(c.depositAmount), class: 'input num-in' });
   const due = input({ type: 'number', min: '1', max: '28', value: String(c.paymentDueDay), class: 'input num-in' });
+  const method = select(PAYMENT_METHODS, c.paymentMethod ?? '');
+  if (c.paymentMethod) method.options[0].disabled = true;
   const late = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(c.lateFeePerDay ?? 0), class: 'input num-in' });
   const el = input({ value: c.electricTerms ?? '' });
   const wa = input({ value: c.waterTerms ?? '' });
   const refund = h('textarea', { class: 'textarea', 'aria-label': 'Điều kiện hoàn cọc' }, c.depositRefundConditions ?? '') as HTMLTextAreaElement;
   const svc = h('textarea', { class: 'textarea', 'aria-label': 'Dịch vụ chung', placeholder: 'Ví dụ: rác, vệ sinh khu chung, giữ xe, internet, quy định sử dụng' }, c.serviceTerms ?? '') as HTMLTextAreaElement;
   d.body.append(err, h('div', { class: 'form-grid' }, field('Giá thuê (₫)', rent), field('Tiền cọc (₫)', dep), field('Hạn trả (ngày)', due), field('Phạt trễ hạn (₫/ngày)', late),
+    field('Phương thức thanh toán', method),
     field('Điều khoản điện', el), field('Điều khoản nước', wa), h('div', { class: 'full' }, field('Dịch vụ chung', svc)), h('div', { class: 'full' }, field('Điều kiện hoàn cọc', refund))));
   const ok = h('button', { class: 'btn' }, 'Lưu');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
@@ -212,7 +258,9 @@ function editTerms(c: Contract, done: () => void): void {
     if (Number(dep.value) < dinfo.collected && !(await confirmDialog('Cọc thấp hơn số đã thu', `Đã thu ${money(dinfo.collected)} ₫ nhưng cọc mới chỉ ${money(Number(dep.value))} ₫. Tiền đã thu không tự hoàn lại. Vẫn lưu?`, 'Vẫn lưu', true))) return;
     try {
       await api.put(`/api/contracts/${c.contractId}/pricing`, { monthlyRentPrice: Number(rent.value), depositAmount: Number(dep.value), paymentDueDay: Number(due.value) });
-      await api.put(`/api/contracts/${c.contractId}/payment-terms`, { lateFeePerDay: Number(late.value), depositRefundConditions: refund.value });
+      await api.put(`/api/contracts/${c.contractId}/payment-terms`, {
+        lateFeePerDay: Number(late.value), depositRefundConditions: refund.value, paymentMethod: method.value || null,
+      });
       await api.put(`/api/contracts/${c.contractId}/utility-terms`, { electricTerms: el.value, waterTerms: wa.value, serviceTerms: svc.value });
       d.close(); toast('Đã lưu điều khoản'); done();
     } catch (e) { err.replaceChildren(formError(errText(e))); }

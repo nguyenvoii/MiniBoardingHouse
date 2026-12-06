@@ -6,6 +6,11 @@ public class PropertyDTO {
     private String address;
     private Integer totalFloors;
     private String supportPhone;
+    private String landlordName;
+    private String landlordAddress;
+    private String landlordIdentityNumber;
+    private String landlordPhone;
+    private String houseRules;
     private long roomCount;
     private java.util.List<Floor> floors = new java.util.ArrayList<>();
 
@@ -23,6 +28,21 @@ public class PropertyDTO {
 
     public String getSupportPhone() { return supportPhone; }
     public void setSupportPhone(String supportPhone) { this.supportPhone = supportPhone; }
+
+    public String getLandlordName() { return landlordName; }
+    public void setLandlordName(String landlordName) { this.landlordName = landlordName; }
+
+    public String getLandlordAddress() { return landlordAddress; }
+    public void setLandlordAddress(String landlordAddress) { this.landlordAddress = landlordAddress; }
+
+    public String getLandlordIdentityNumber() { return landlordIdentityNumber; }
+    public void setLandlordIdentityNumber(String landlordIdentityNumber) { this.landlordIdentityNumber = landlordIdentityNumber; }
+
+    public String getLandlordPhone() { return landlordPhone; }
+    public void setLandlordPhone(String landlordPhone) { this.landlordPhone = landlordPhone; }
+
+    public String getHouseRules() { return houseRules; }
+    public void setHouseRules(String houseRules) { this.houseRules = houseRules; }
 
     public java.util.List<Floor> getFloors() { return floors; }
     public void setFloors(java.util.List<Floor> floors) { this.floors = floors; }

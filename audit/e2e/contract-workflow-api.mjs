@@ -23,11 +23,26 @@ const image = (field = 'image', extra = {}) => { const f = new FormData(); f.app
 
 const admin = (await ok('POST', '/api/auth/login', { json: { identifier: 'admin@minihouse.local', password: 'Admin@123' } })).accessToken;
 const A = { token: admin };
+// Điều kiện đủ nội dung bắt buộc (Task 7): thông tin bên cho thuê + nội quy ở khu trọ, mẫu hợp đồng, thiết bị, phương thức thanh toán, điều khoản điện nước
+const prop = await ok('GET', '/api/chi/properties/default', A);
+const LANDLORD = { landlordName: 'Nguyễn Văn Chủ', landlordAddress: '12 Nguyễn Trãi, Quận 1', landlordIdentityNumber: '079123456789', landlordPhone: '0901000111', houseRules: 'Giữ yên tĩnh sau 22h. Không nuôi thú cưng.' };
+const templates = await ok('GET', '/api/chi/contract-templates', A);
+const TEMPLATE_ID = templates[0].templateId;
 const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
-const newRoom = (label) => ok('POST', '/api/chi/rooms', { ...A, json: { propertyId: 1, floorId: 1, roomCode: `WF-${label}-${tag}`, areaSqm: 20, maxOccupants: 2, baseRentPrice: 3000000, depositAmount: 3000000, initialElectricMeter: 100, initialWaterMeter: 10 } });
+const newRoom = async (label, { furnish = true } = {}) => {
+  const r = await ok('POST', '/api/chi/rooms', { ...A, json: { propertyId: 1, floorId: 1, roomCode: `WF-${label}-${tag}`, areaSqm: 20, maxOccupants: 2, baseRentPrice: 3000000, depositAmount: 3000000, initialElectricMeter: 100, initialWaterMeter: 10 } });
+  if (furnish) await ok('POST', `/api/chi/furnishings/apply-standard/${r.roomId}`, A);
+  return r;
+};
 let ph = 0;
 const newTenant = (label) => { ph++; const p = `09${tag}${String(10 + ph)}`; return ok('POST', '/api/chi/tenants', { ...A, json: { fullName: `WF Khách ${label} ${tag}`, phoneNumber: p, identityNumber: `0${tag}${p.slice(-4)}`, dob: '1995-01-01' } }); };
-const newContract = (room, tenant) => ok('POST', '/api/contracts', { ...A, json: { roomId: room.roomId, tenantId: tenant.tenantId, startDate: day(0), endDate: day(365), monthlyRentPrice: 3000000, depositAmount: 3000000, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000 } });
+const newContract = async (room, tenant, { complete = true } = {}) => {
+  const c = await ok('POST', '/api/contracts', { ...A, json: { roomId: room.roomId, tenantId: tenant.tenantId, startDate: day(0), endDate: day(365), monthlyRentPrice: 3000000, depositAmount: 3000000, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000, ...(complete ? { templateId: TEMPLATE_ID, paymentMethod: 'BOTH' } : {}) } });
+  if (complete) await ok('PUT', `/api/contracts/${c.contractId}/utility-terms`, { ...A, json: { electricTerms: '3.500 đồng/kWh theo công tơ riêng', waterTerms: '15.000 đồng/m3 theo công tơ riêng' } });
+  return c;
+};
+const setLandlord = (on) => ok('PUT', '/api/chi/properties/1', { ...A, json: { propertyName: prop.propertyName, address: prop.address, totalFloors: prop.totalFloors, supportPhone: prop.supportPhone, ...(on ? LANDLORD : { landlordName: '', landlordAddress: '', landlordIdentityNumber: '', landlordPhone: '', houseRules: '' }) } });
+await setLandlord(true);
 const roomStatus = async (roomId) => (await ok('GET', `/api/chi/rooms/${roomId}`, A)).status;
 
 // ---------- A. Tại quầy: nháp -> gửi -> khách ký tại quầy -> chủ trọ ký
@@ -84,9 +99,36 @@ assert.equal((await call('GET', `/api/me/contracts/${cC.contractId}`, T)).status
 assert.equal((await call('POST', `/api/contracts/${cC.contractId}/cancel`, { ...A, json: { reason: 'ngắn' } })).status, 400, 'lý do hủy tối thiểu 10 ký tự');
 assert.equal((await ok('POST', `/api/contracts/${cC.contractId}/cancel`, { ...A, json: { reason: 'Khách đổi ý trước khi ký' } })).status, 'CANCELLED');
 assert.notEqual(await roomStatus(roomC.roomId), 'RENTED');
-const again = await newContract(roomC, tenB);
+const again = await newContract(roomC, tenB, { complete: false });
 assert.equal(again.status, 'DRAFT', 'hủy xong thì phòng lập được hợp đồng mới');
 log('C/D. nháp ẩn với khách, hủy cần lý do, phòng được trả lại để lập hợp đồng mới');
+
+// ---------- F. Kiểm đủ nội dung bắt buộc khi gửi khách + PDF có dấu
+await setLandlord(false);
+const roomF = await newRoom('F', { furnish: false }), tenF = await newTenant('F');
+const cF = await newContract(roomF, tenF, { complete: false });
+const rej = await call('POST', `/api/contracts/${cF.contractId}/submit`, A);
+assert.equal(rej.status, 409, 'thiếu nội dung bắt buộc thì không gửi khách');
+const msg = JSON.stringify(rej.body);
+for (const must of ['Hợp đồng còn thiếu', 'bên cho thuê', 'Thiết bị', 'Nội quy']) assert.ok(msg.includes(must), `thông báo thiếu phải nêu "${must}": ${msg.slice(0, 400)}`);
+await setLandlord(true);
+await ok('POST', `/api/chi/furnishings/apply-standard/${roomF.roomId}`, A);
+// Mẫu mặc định được dùng khi không chọn: chỉ còn thiếu phương thức thanh toán và điều khoản điện nước (sửa được bằng các API điều khoản)
+const still = await call('POST', `/api/contracts/${cF.contractId}/submit`, A);
+assert.equal(still.status, 409); assert.ok(!JSON.stringify(still.body).includes('mẫu hợp đồng'), 'không chọn mẫu thì dùng mẫu mặc định, không còn thiếu mục mẫu: ' + JSON.stringify(still.body).slice(0, 300));
+assert.ok(JSON.stringify(still.body).includes('Phương thức thanh toán'), 'vẫn thiếu phương thức thanh toán');
+await ok('PUT', `/api/contracts/${cF.contractId}/payment-terms`, { ...A, json: { paymentMethod: 'TRANSFER' } });
+await ok('PUT', `/api/contracts/${cF.contractId}/utility-terms`, { ...A, json: { electricTerms: '3.500 đồng/kWh', waterTerms: '15.000 đồng/m3' } });
+assert.equal((await ok('POST', `/api/contracts/${cF.contractId}/submit`, A)).contract.status, 'PENDING_TENANT_SIGN', 'bổ sung xong thì gửi được (không còn ngõ cụt)');
+log('F. hợp đồng tạo không chọn mẫu: dùng mẫu mặc định, bổ sung phương thức thanh toán + điều khoản điện nước rồi gửi được');
+const roomG = await newRoom('G'), tenG = await newTenant('G');
+const cG = await newContract(roomG, tenG);
+assert.equal((await ok('POST', `/api/contracts/${cG.contractId}/submit`, A)).contract.status, 'PENDING_TENANT_SIGN', 'đủ nội dung thì gửi được');
+const pdfRes = await fetch(`${base}/api/contracts/${cG.contractId}/pdf`, { headers: { Authorization: `Bearer ${admin}` } });
+assert.equal(pdfRes.status, 200); const pdf = Buffer.from(await pdfRes.arrayBuffer());
+assert.equal(pdf.subarray(0, 4).toString(), '%PDF'); assert.ok(pdf.length > 5000, 'PDF có nội dung và font nhúng');
+(await import('node:fs')).writeFileSync(process.env.PDF_OUT ?? 'contract-sample.pdf', pdf);
+log('F. gửi bị chặn khi thiếu, gửi được khi đủ, PDF', pdf.length, 'byte');
 
 // ---------- E. Tìm kiếm theo trạng thái mới
 const drafts = await ok('GET', '/api/contracts?status=DRAFT&size=100', A);

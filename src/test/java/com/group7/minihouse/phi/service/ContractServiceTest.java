@@ -27,6 +27,7 @@ import com.group7.minihouse.phi.repository.TenantReadRepository;
 import com.group7.minihouse.phi.repository.UserRepository;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
 import com.group7.minihouse.shared.entity.ContractSignature;
+import com.group7.minihouse.shared.entity.ContractTemplate;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.Tenant;
@@ -36,7 +37,9 @@ import com.group7.minihouse.shared.export.TableExporter;
 import com.group7.minihouse.shared.storage.FileStorage;
 import com.group7.minihouse.toan.service.MeterReadingService;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.Query;
+import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -68,6 +71,7 @@ class ContractServiceTest {
     @Mock MeterReadingService meterService;
     @Mock ActivityLogService activityLogService;
     @Mock Query query;
+    @Mock TypedQuery<ContractTemplate> defaultTemplates;
     @Mock org.springframework.context.ApplicationEventPublisher publisher;
     @Mock DepositService depositService;
     @Mock ContractVersionRepository versions;
@@ -103,6 +107,10 @@ class ContractServiceTest {
         when(em.createQuery(any(String.class))).thenReturn(query);
         when(query.setParameter(any(String.class), any())).thenReturn(query);
         when(query.getResultList()).thenReturn(List.of());
+        when(em.createQuery(any(String.class), eq(ContractTemplate.class))).thenReturn(defaultTemplates);
+        when(defaultTemplates.setMaxResults(1)).thenReturn(defaultTemplates);
+        when(defaultTemplates.setLockMode(LockModeType.PESSIMISTIC_WRITE)).thenReturn(defaultTemplates);
+        when(defaultTemplates.getResultList()).thenReturn(List.of());
     }
 
     private static Room room(int id, String code, String status) {

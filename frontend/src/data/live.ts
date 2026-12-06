@@ -51,6 +51,11 @@ export interface PropertyInfo {
   propertyName: string;
   address: string;
   supportPhone: string | null;
+  landlordName: string | null;
+  landlordAddress: string | null;
+  landlordIdentityNumber: string | null;
+  landlordPhone: string | null;
+  houseRules: string | null;
   totalFloors: number | null;
   roomCount: number;
   floors: Array<{ floorId: number; floorNumber: number; floorName: string }>;

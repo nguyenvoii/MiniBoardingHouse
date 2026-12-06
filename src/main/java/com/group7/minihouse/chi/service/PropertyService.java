@@ -58,6 +58,7 @@ public class PropertyService {
         p.setAddress(address);
         p.setTotalFloors(dto.getTotalFloors());
         if (dto.getSupportPhone() != null && !dto.getSupportPhone().isBlank()) p.setSupportPhone(dto.getSupportPhone().trim());
+        applyContractDetails(p, dto);
         p.setCreatedAt(LocalDateTime.now());
         return toDTO(propertyRepository.save(p));
     }
@@ -73,7 +74,38 @@ public class PropertyService {
         if (dto.getAddress() != null && !dto.getAddress().isBlank()) p.setAddress(dto.getAddress().trim());
         if (dto.getTotalFloors() != null) p.setTotalFloors(dto.getTotalFloors());
         if (dto.getSupportPhone() != null) p.setSupportPhone(dto.getSupportPhone().trim());
+        applyContractDetails(p, dto);
         return toDTO(propertyRepository.save(p));
+    }
+
+    private static void applyContractDetails(Property property, PropertyDTO dto) {
+        if (dto.getLandlordName() != null) {
+            property.setLandlordName(optionalText(dto.getLandlordName(), "Họ tên bên cho thuê", 100));
+        }
+        if (dto.getLandlordAddress() != null) {
+            property.setLandlordAddress(optionalText(dto.getLandlordAddress(), "Địa chỉ bên cho thuê", 255));
+        }
+        if (dto.getLandlordIdentityNumber() != null) {
+            String identity = optionalText(dto.getLandlordIdentityNumber(), "CCCD bên cho thuê", 20);
+            if (identity != null && !identity.matches("[0-9]{9}|[0-9]{12}")) {
+                throw new BusinessException("CCCD bên cho thuê phải gồm 9 hoặc 12 chữ số");
+            }
+            property.setLandlordIdentityNumber(identity);
+        }
+        if (dto.getLandlordPhone() != null) {
+            property.setLandlordPhone(optionalText(dto.getLandlordPhone(), "Số điện thoại bên cho thuê", 20));
+        }
+        if (dto.getHouseRules() != null) {
+            property.setHouseRules(optionalText(dto.getHouseRules(), "Nội quy", 4000));
+        }
+    }
+
+    private static String optionalText(String value, String label, int maxLength) {
+        String text = value.strip();
+        if (text.length() > maxLength) {
+            throw new BusinessException(label + " không được dài quá " + maxLength + " ký tự");
+        }
+        return text.isEmpty() ? null : text;
     }
 
     private static void validateTotalFloors(Integer totalFloors) {
@@ -89,6 +121,11 @@ public class PropertyService {
         dto.setAddress(p.getAddress());
         dto.setTotalFloors(p.getTotalFloors());
         dto.setSupportPhone(p.getSupportPhone());
+        dto.setLandlordName(p.getLandlordName());
+        dto.setLandlordAddress(p.getLandlordAddress());
+        dto.setLandlordIdentityNumber(p.getLandlordIdentityNumber());
+        dto.setLandlordPhone(p.getLandlordPhone());
+        dto.setHouseRules(p.getHouseRules());
         dto.setRoomCount(roomRepository.countByProperty_PropertyId(p.getPropertyId()));
         dto.setFloors(floorRepository.findByProperty_PropertyIdOrderByFloorNumberAsc(p.getPropertyId()).stream()
                 .map(f -> new PropertyDTO.Floor(f.getFloorId(), f.getFloorNumber(), f.getFloorName()))

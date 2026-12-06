@@ -2,6 +2,8 @@ package com.group7.minihouse.shared.entity;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import jakarta.persistence.*;
 import org.hibernate.annotations.DynamicInsert;
 
@@ -27,6 +29,10 @@ public class Room {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "room_type_id")
     private RoomType roomType;
+
+    @OneToMany(mappedBy = "room")
+    @OrderBy("furnishingId ASC")
+    private List<RoomFurnishing> furnishings = new ArrayList<>();
 
     @Column(name = "room_code", nullable = false, length = 50)
     private String roomCode;
@@ -80,6 +86,8 @@ public class Room {
 
     public RoomType getRoomType() { return roomType; }
     public void setRoomType(RoomType roomType) { this.roomType = roomType; }
+
+    public List<RoomFurnishing> getFurnishings() { return furnishings; }
 
     public String getRoomCode() { return roomCode; }
     public void setRoomCode(String roomCode) { this.roomCode = roomCode; }
