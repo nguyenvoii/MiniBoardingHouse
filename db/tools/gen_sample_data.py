@@ -153,7 +153,8 @@ invoices = T("invoices", "invoice_id", ["invoice_code", "calculated_fee_id", "te
 inv_notifs = T("invoice_notifications", "notification_id", ["invoice_id", "channel", "sent_at", "status"])
 txns = T("payment_transactions", "transaction_id", ["invoice_id", "payment_method", "transaction_code", "amount_paid", "payment_date",
                                                      "received_by_user_id", "status"])
-vouchers = T("receipt_vouchers", "voucher_id", ["voucher_code", "transaction_id", "voucher_type", "amount", "note", "created_at"])
+vouchers = T("receipt_vouchers", "voucher_id", ["voucher_code", "transaction_id", "contract_id",
+                                                "voucher_type", "amount", "note", "created_at"])
 partials = T("partial_payment_logs", "partial_log_id", ["invoice_id", "installment_number", "amount", "paid_date"])
 prepay = T("tenant_prepayments", "prepayment_id", ["tenant_id", "excess_balance", "updated_at"])
 prepay_ded = T("prepayment_deductions", "deduction_id", ["prepayment_id", "target_invoice_id", "deducted_amount", "deducted_at"])
@@ -768,8 +769,9 @@ for m in MONTHS:
 # ---- tiền cọc: phiếu thu DEPOSIT cho mọi hợp đồng (hợp đồng mới H107 mới thu một nửa)
 for c in CT:
     amt = c["rent"] // 2 if c["room"] == "H107" else c["rent"]
-    vouchers.add(voucher_code=vcode((c["start"] - dt.timedelta(days=1))), transaction_id=None, voucher_type="DEPOSIT", amount=amt,
-                 note=f"Thu cọc hợp đồng {c['code']} phòng {c['room']}", created_at=at(c["start"] - dt.timedelta(days=1), 15))
+    vouchers.add(voucher_code=vcode((c["start"] - dt.timedelta(days=1))), transaction_id=None, contract_id=c["id"],
+                 voucher_type="DEPOSIT", amount=amt, note=f"Thu cọc hợp đồng {c['code']} phòng {c['room']}",
+                 created_at=at(c["start"] - dt.timedelta(days=1), 15))
 
 # ---- trả phòng: biên bản kiểm tra (chỉ số công tơ cuối lấy từ kỳ tháng 11), hoàn cọc
 last_h303 = READ[("H303", 11)]
@@ -1069,7 +1071,7 @@ SEP = "-- ======================================================================
 FULL_HEAD = (SEP + "-- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU\n"
              "-- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).\n"
              "--   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)\n"
-             "--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 21 (chạy lại an toàn)\n"
+             "--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 22 (chạy lại an toàn)\n"
              "--   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)\n"
              "--   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống\n"
              "-- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.\n"

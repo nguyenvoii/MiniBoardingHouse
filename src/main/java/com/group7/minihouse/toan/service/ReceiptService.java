@@ -93,8 +93,12 @@ public class ReceiptService {
         ReceiptVoucher v = new ReceiptVoucher();
         v.setVoucherCode(nextCode());
         v.setTransaction(tx);
-        if (req.contractId() != null) {
-            v.setContract(em.getReference(RentalContract.class, req.contractId()));
+        if ("DEPOSIT".equalsIgnoreCase(req.voucherType()) && req.contractId() != null) {
+            RentalContract contract = em.find(RentalContract.class, req.contractId());
+            if (contract == null) {
+                throw notFound("Hợp đồng " + req.contractId());
+            }
+            v.setContract(contract);
         }
         v.setVoucherType(req.voucherType().toUpperCase());
         v.setAmount(req.amount());

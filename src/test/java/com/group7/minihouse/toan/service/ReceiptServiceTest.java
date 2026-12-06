@@ -2,15 +2,19 @@ package com.group7.minihouse.toan.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.group7.minihouse.shared.entity.Invoice;
 import com.group7.minihouse.shared.entity.PaymentTransaction;
 import com.group7.minihouse.shared.entity.ReceiptVoucher;
+import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.toan.dto.PaymentDtos.ReceiptRequest;
 import com.group7.minihouse.toan.repository.ReceiptVoucherRepository;
@@ -22,6 +26,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -89,11 +94,35 @@ class ReceiptServiceTest {
                 () -> service.create(req(null, "MONTHLY_RENT", "1000"), 5, "ip")).getStatus());
     }
 
+    @Test
+    void phieuTienPhongBoQuaContractId() {
+        ReceiptRequest request = new ReceiptRequest(7, "MONTHLY_RENT", new BigDecimal("1000"), null, 99);
+
+        service.create(request, 5, "ip");
+
+        ArgumentCaptor<ReceiptVoucher> saved = ArgumentCaptor.forClass(ReceiptVoucher.class);
+        verify(receiptRepo).save(saved.capture());
+        assertNull(saved.getValue().getContract());
+        verify(em, never()).find(RentalContract.class, 99);
+        verify(em, never()).getReference(RentalContract.class, 99);
+    }
+
     /** M12: duong API khong cho lap phieu coc tay (tien coc suy ra tu phieu coc dung mau cua hop dong). */
     @Test
     void duongApiTuChoiPhieuCoc() {
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(BusinessException.class,
                 () -> service.create(req(null, "DEPOSIT", "1000"), 5, "ip")).getStatus());
+    }
+
+    @Test
+    void phieuCocGanHopDongKhongTonTaiLa404() {
+        ReceiptRequest request = new ReceiptRequest(null, "DEPOSIT", new BigDecimal("1000"), null, 99);
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.create(request));
+
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatus());
+        assertEquals("Không tìm thấy Hợp đồng 99", error.getMessage());
+        verify(receiptRepo, never()).save(any(ReceiptVoucher.class));
     }
 
     @Test
