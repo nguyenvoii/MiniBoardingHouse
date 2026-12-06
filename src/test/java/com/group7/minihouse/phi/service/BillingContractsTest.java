@@ -78,6 +78,7 @@ class BillingContractsTest {
         tenant.setTenantId(3);
         tenant.setFullName("An");
         when(em.createQuery(anyString(), any(Class.class))).thenAnswer(inv -> queryFor(inv.getArgument(0)));
+        when(em.createQuery(anyString())).thenAnswer(inv -> queryFor(inv.getArgument(0)));
         when(feeRepo.save(any(CalculatedMonthlyFee.class))).thenAnswer(i -> {
             CalculatedMonthlyFee f = i.getArgument(0);
             f.setCalculatedFeeId(100);
@@ -207,7 +208,7 @@ class BillingContractsTest {
         RentalContract c = contract("ACTIVE", LocalDate.of(2026, 11, 1), LocalDate.of(2027, 11, 1));
         c.setDepositAmount(new BigDecimal("3000000"));
         answers.put("select c from RentalContract c where c.room.property", List.of(c));
-        answers.put("coalesce(sum(v.amount)", new BigDecimal("3000000"));
+        answers.put("v.voucherType = 'DEPOSIT' and v.contract.contractId = :contractId", new BigDecimal("3000000"));
         service.calculate(10, null, "ip");
         assertEquals(0, new BigDecimal("3000000").compareTo(itemNamed(BillingService.ITEM_RENT).getSubtotal()));
     }

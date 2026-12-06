@@ -29,6 +29,7 @@ GO
 :r patch_19_temp_residence.sql
 :r patch_20_repair_prices.sql
 :r patch_21_payment_pending_cancelled.sql
+:r patch_22_receipt_contract_link.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -65,7 +66,8 @@ FROM (VALUES
     ('19', 'room_residents', 'temp_residence_exempt'),
     ('19', 'room_residents', 'temp_residence_note'),
     ('20', 'repair_prices', NULL),
-    ('20', 'maintenance_requests', 'priced_items')
+    ('20', 'maintenance_requests', 'priced_items'),
+    ('22', 'receipt_vouchers', 'contract_id')
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)
@@ -84,6 +86,12 @@ WHERE NOT EXISTS (
     SELECT 1 FROM sys.indexes
     WHERE object_id = OBJECT_ID(N'dbo.payment_transactions') AND name = 'UX_payment_transactions_code'
         AND is_unique = 1 AND has_filter = 1 AND is_disabled = 0
+)
+UNION ALL
+SELECT '22', 'receipt_vouchers', 'thieu FK_receipt_vouchers_contract'
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.foreign_keys
+    WHERE parent_object_id = OBJECT_ID(N'dbo.receipt_vouchers') AND name = N'FK_receipt_vouchers_contract'
 );
 
 IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua cac patch.';

@@ -46,6 +46,7 @@ class ContractEndAndDepositTest {
         Room room = new Room();
         room.setRoomCode("P101");
         contract = new RentalContract();
+        contract.setContractId(1);
         contract.setContractCode("HD1");
         contract.setRoom(room);
         contract.setTenant(new Tenant());
@@ -103,13 +104,13 @@ class ContractEndAndDepositTest {
     }
 
     @Test
-    void depositCollectionWritesVoucherTiedToTheContractNote() {
+    void depositCollectionWritesVoucherTiedToTheContract() {
         ReceiptService receipts = mock(ReceiptService.class);
         DepositService service = new DepositService(em, receipts, mock(ActivityLogService.class));
         when(query.getSingleResult()).thenReturn(new BigDecimal("2000000"));
         service.collect(1, new BigDecimal("1000000"), 5, "ip");
         verify(receipts).create(new ReceiptRequest(null, "DEPOSIT", new BigDecimal("1000000"),
-                DepositLedger.note("HD1", "P101")));
+                DepositLedger.note("HD1", "P101"), 1));
     }
 
     @Test

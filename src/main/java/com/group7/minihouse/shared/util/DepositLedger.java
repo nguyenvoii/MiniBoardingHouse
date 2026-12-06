@@ -5,8 +5,7 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 
 /**
- * Tiền cọc ĐÃ THU của một hợp đồng = tổng các phiếu thu loại DEPOSIT có ghi chú đúng mẫu
- * «Thu cọc hợp đồng MÃ phòng MÃ_PHÒNG». Không thêm cột vào DB: mẫu ghi chú là liên kết với hợp đồng.
+ * Tiền cọc đã thu của một hợp đồng là tổng các phiếu thu loại DEPOSIT gắn với hợp đồng đó.
  */
 public final class DepositLedger {
 
@@ -17,10 +16,10 @@ public final class DepositLedger {
         return "Thu cọc hợp đồng " + contractCode + " phòng " + roomCode;
     }
 
-    public static BigDecimal collected(EntityManager em, String contractCode) {
+    public static BigDecimal collected(EntityManager em, Integer contractId) {
         Object sum = em.createQuery("select coalesce(sum(v.amount), 0) from " + ReceiptVoucher.class.getSimpleName()
-                        + " v where v.voucherType = 'DEPOSIT' and v.note like :p")
-                .setParameter("p", "Thu cọc hợp đồng " + contractCode + " phòng %").getSingleResult();
+                        + " v where v.voucherType = 'DEPOSIT' and v.contract.contractId = :contractId")
+                .setParameter("contractId", contractId).getSingleResult();
         return sum instanceof BigDecimal b ? b : BigDecimal.ZERO;
     }
 }

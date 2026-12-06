@@ -244,7 +244,7 @@ public class ContractService {
         }
         if (deposit.compareTo(c.getDepositAmount()) < 0) {
             // M2: ha coc xuong duoi so da thu thi khach mat phan chenh khi hoan coc; phai hoan phan do truoc
-            BigDecimal collected = DepositLedger.collected(em, c.getContractCode());
+            BigDecimal collected = DepositLedger.collected(em, c.getContractId());
             if (deposit.compareTo(collected) < 0) {
                 throw conflict("Đã thu cọc " + collected.toBigInteger() + ", không thể sửa tiền cọc xuống "
                         + deposit.toBigInteger() + " (thấp hơn số đã thu). Hoàn phần chênh lệch cho khách trước");
@@ -560,7 +560,7 @@ public class ContractService {
         }
         // Đã thu cọc thì không để cọc treo trong sổ: khách trả phòng bình thường -> Trả phòng (hoàn cọc);
         // chấm dứt sớm mà giữ lại cọc thì phải xác nhận "tịch thu" và được ghi vào lịch sử hợp đồng.
-        BigDecimal heldDeposit = DepositLedger.collected(em, c.getContractCode());
+        BigDecimal heldDeposit = DepositLedger.collected(em, c.getContractId());
         boolean forfeit = heldDeposit.signum() > 0;
         if (forfeit && !Boolean.TRUE.equals(req.forfeitDeposit())) {
             throw conflict("Hợp đồng đã thu cọc " + heldDeposit.toBigInteger() + " đồng. Khách trả phòng bình thường thì dùng "

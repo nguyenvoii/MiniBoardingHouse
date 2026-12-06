@@ -277,7 +277,7 @@ public class CheckoutService {
                 .map(i -> nz(i.getDamageCompensationAmount())).orElse(BigDecimal.ZERO);
         // Chỉ hoàn phần cọc ĐÃ THU (phiếu thu cọc của hợp đồng), không phải số ghi trên hợp đồng
         BigDecimal contractDeposit = nz(c.getContract().getDepositAmount());
-        BigDecimal depositCollected = DepositLedger.collected(em, c.getContract().getContractCode());
+        BigDecimal depositCollected = DepositLedger.collected(em, c.getContract().getContractId());
         BigDecimal deposit = depositCollected.min(contractDeposit);
         BigDecimal deductedDebt = debt.min(deposit);
         BigDecimal deductedDamage = damage.min(deposit.subtract(deductedDebt));

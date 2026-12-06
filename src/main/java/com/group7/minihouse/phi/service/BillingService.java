@@ -26,6 +26,7 @@ import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.RoomCustomRate;
 import com.group7.minihouse.shared.entity.ServiceRatePlan;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.util.DepositLedger;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
@@ -764,10 +765,7 @@ public class BillingService {
                 Integer.class).setParameter("c", c.getContractId()).setMaxResults(1).getResultList().isEmpty()) {
             return false;
         }
-        List<BigDecimal> collected = em.createQuery("select coalesce(sum(v.amount), 0) from ReceiptVoucher v "
-                        + "where v.voucherType = 'DEPOSIT' and v.note like :p", BigDecimal.class)
-                .setParameter("p", "Thu cọc hợp đồng " + c.getContractCode() + " phòng %").getResultList();
-        if (!collected.isEmpty() && collected.get(0) != null && collected.get(0).signum() > 0) {
+        if (DepositLedger.collected(em, c.getContractId()).signum() > 0) {
             return false;
         }
         List<Integer> inspections = em.createQuery("select k.inspectionId from CheckinInspection k "

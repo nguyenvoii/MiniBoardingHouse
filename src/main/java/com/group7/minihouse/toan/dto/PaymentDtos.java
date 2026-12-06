@@ -10,7 +10,12 @@ public final class PaymentDtos {
     private PaymentDtos() {}
 
     /** voucherType: MONTHLY_RENT, DEPOSIT, EXTRA_SERVICE (UC 89). transactionId co the de trong. */
-    public record ReceiptRequest(Integer transactionId, String voucherType, BigDecimal amount, String note) {}
+    public record ReceiptRequest(Integer transactionId, String voucherType, BigDecimal amount, String note,
+                                 Integer contractId) {
+        public ReceiptRequest(Integer transactionId, String voucherType, BigDecimal amount, String note) {
+            this(transactionId, voucherType, amount, note, null);
+        }
+    }
 
     public record TenantReceipt(Integer voucherId, String voucherCode, Integer invoiceId, String invoiceCode,
                                 String voucherType, BigDecimal amount, LocalDateTime createdAt) {}

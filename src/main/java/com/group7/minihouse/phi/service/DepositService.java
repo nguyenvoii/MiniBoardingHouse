@@ -46,14 +46,14 @@ public class DepositService {
         if (amount == null || amount.signum() <= 0) {
             throw new BusinessException("Số tiền cọc thu phải lớn hơn 0");
         }
-        BigDecimal collected = DepositLedger.collected(em, c.getContractCode());
+        BigDecimal collected = DepositLedger.collected(em, c.getContractId());
         BigDecimal required = c.getDepositAmount() == null ? BigDecimal.ZERO : c.getDepositAmount();
         if (collected.add(amount).compareTo(required) > 0) {
             throw new BusinessException("Thu vượt tiền cọc của hợp đồng: cần " + required.toBigInteger()
                     + ", đã thu " + collected.toBigInteger());
         }
         receipts.create(new ReceiptRequest(null, "DEPOSIT", amount,
-                DepositLedger.note(c.getContractCode(), c.getRoom().getRoomCode())));
+                DepositLedger.note(c.getContractCode(), c.getRoom().getRoomCode()), c.getContractId()));
         if (actorId != null) {
             activityLogService.log(actorId, "COLLECT_DEPOSIT",
                     "Thu coc " + amount.toBigInteger() + " cho hop dong " + c.getContractCode(), ip);
@@ -71,7 +71,7 @@ public class DepositService {
 
     private DepositStatus toStatus(RentalContract c) {
         BigDecimal required = c.getDepositAmount() == null ? BigDecimal.ZERO : c.getDepositAmount();
-        BigDecimal collected = DepositLedger.collected(em, c.getContractCode());
+        BigDecimal collected = DepositLedger.collected(em, c.getContractId());
         return new DepositStatus(c.getContractId(), c.getContractCode(), required, collected,
                 required.subtract(collected).max(BigDecimal.ZERO), collected.compareTo(required) >= 0);
     }

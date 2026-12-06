@@ -15,6 +15,7 @@ import com.group7.minihouse.toan.dto.PaymentDtos.ReceiptResponse;
 import com.group7.minihouse.toan.dto.PaymentDtos.TenantReceipt;
 import com.group7.minihouse.shared.entity.PaymentTransaction;
 import com.group7.minihouse.shared.entity.ReceiptVoucher;
+import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.toan.repository.ReceiptVoucherRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -41,16 +42,14 @@ public class ReceiptService {
         this.invoiceService = invoiceService;
     }
 
-    /** Dung noi bo (vd DepositService lap phieu thu coc co ghi chu dung mau cua hop dong). */
+    /** Dùng nội bộ, ví dụ khi DepositService lập phiếu thu cọc gắn với hợp đồng. */
     @Transactional
     public ReceiptResponse create(ReceiptRequest req) {
         return doCreate(req, null, null);
     }
 
     /**
-     * Duong API (POST /api/receipts): M12 khong cho lap phieu loai DEPOSIT o day vi tien coc da thu cua hop dong duoc suy
-     * ra tu phieu DEPOSIT co ghi chu dung mau; ai lap tay duoc phieu loai nay se lam tang tien hoan coc. Thu coc di qua
-     * POST /api/contracts/{id}/deposit.
+     * M12: API POST /api/receipts từ chối phiếu loại DEPOSIT. Thu cọc qua POST /api/contracts/{id}/deposit.
      */
     @Transactional
     public ReceiptResponse create(ReceiptRequest req, Integer actorId, String ip) {
@@ -94,6 +93,9 @@ public class ReceiptService {
         ReceiptVoucher v = new ReceiptVoucher();
         v.setVoucherCode(nextCode());
         v.setTransaction(tx);
+        if (req.contractId() != null) {
+            v.setContract(em.getReference(RentalContract.class, req.contractId()));
+        }
         v.setVoucherType(req.voucherType().toUpperCase());
         v.setAmount(req.amount());
         v.setNote(req.note());

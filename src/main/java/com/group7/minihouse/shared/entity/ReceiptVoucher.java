@@ -23,6 +23,10 @@ public class ReceiptVoucher {
     @JoinColumn(name = "transaction_id")
     private PaymentTransaction transaction;
 
+    @ManyToOne(fetch = FetchType.LAZY, optional = true)
+    @JoinColumn(name = "contract_id")
+    private RentalContract contract;
+
     @Column(name = "voucher_type", nullable = false, length = 30)
     private String voucherType;
 
@@ -45,6 +49,8 @@ public class ReceiptVoucher {
 
     public PaymentTransaction getTransaction() { return transaction; }
     public void setTransaction(PaymentTransaction transaction) { this.transaction = transaction; }
+    public RentalContract getContract() { return contract; }
+    public void setContract(RentalContract contract) { this.contract = contract; }
 
     public String getVoucherType() { return voucherType; }
     public void setVoucherType(String voucherType) { this.voucherType = voucherType; }

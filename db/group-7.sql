@@ -488,6 +488,7 @@ CREATE TABLE [receipt_vouchers] (
     [voucher_id] INT IDENTITY(1,1) PRIMARY KEY,
     [voucher_code] VARCHAR(50) NOT NULL UNIQUE,
     [transaction_id] INT NULL FOREIGN KEY REFERENCES [payment_transactions]([transaction_id]),
+    [contract_id] INT NULL CONSTRAINT [FK_receipt_vouchers_contract] REFERENCES [rental_contracts]([contract_id]),
     [voucher_type] VARCHAR(30) NOT NULL CHECK ([voucher_type] IN ('MONTHLY_RENT', 'DEPOSIT', 'EXTRA_SERVICE')),
     [amount] DECIMAL(18,2) NOT NULL,
     [note] NVARCHAR(255) NULL,
