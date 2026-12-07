@@ -40,7 +40,7 @@ log('UC84 tra cứu hóa đơn OK');
 let dlg = await openInvoice(fa.invoice.invoiceCode);
 await dlg.getByRole('row').filter({ hasText: 'Tiền phòng' }).first().waitFor();
 const printed = page.waitForResponse((r) => r.url().includes(`/api/invoices/${fa.invoice.invoiceId}/print`), { timeout: 8000 });
-await dlg.getByRole('button', { name: 'In', exact: true }).click();
+await dlg.getByRole('button', { name: 'In phiếu thu', exact: true }).click();
 const pr = await printed.catch(async (e) => { await page.screenshot({ path: 'screens/dbg-print.png' }); console.log('BTN', await dlg.getByRole('button').allInnerTexts(), 'DIALOGS', await page.locator('dialog[open]').count()); throw e; });
 assert.equal(pr.status(), 200);
 assert.match(await pr.text(), new RegExp(fa.invoice.invoiceCode), 'bản in có mã hóa đơn');

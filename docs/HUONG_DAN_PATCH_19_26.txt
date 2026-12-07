@@ -1,6 +1,6 @@
-HUONG DAN CHAY PATCH 19 DEN 26 (NHANH HOP DONG 2 BEN, THANH TOAN, SUA CHUA)
+HUONG DAN CHAY PATCH 19 DEN 27 (HOP DONG 2 BEN, THANH TOAN, SUA CHUA, BAN KY TAY)
 
-Muc dich: nang cap DB dang chay (dung group-7.sql cu) len schema cua nhanh feat/hop-dong-2-ben.
+Muc dich: nang cap DB dang chay (dung group-7.sql cu) len schema cua nhanh feat/gop-y-2.
 App chay ddl-auto=validate nen PHAI chay du patch truoc khi chay ban moi, neu khong app bao loi khoi dong.
 
 DANH SACH PATCH (chay theo thu tu, moi patch chay lai an toan)
@@ -12,10 +12,11 @@ patch_23  moi phong chi co mot hop dong dang chiem phong (chi muc duy nhat). Neu
 patch_24  luong hop dong 2 ben: 9 trang thai, phien ban hop dong, chu ky tung ben, yeu cau sua cua khach. Hop dong ACTIVE cu duoc gan phien ban 1 va chu ky loai LEGACY
 patch_25  phu luc gia han / doi gia (contract_addenda)
 patch_26  tien sua chua: bai chiu phi (LANDLORD/TENANT/UNDECIDED), trang thai REJECTED, lien ket dong hoa don voi yeu cau sua, dieu khoan mau hop dong them muc chi phi sua chua
+patch_27  luu anh ban ky tay cua phieu thu trong invoice_scans va them phuong thuc PAPER cho chu ky hop dong
 
 TRUOC KHI DEPLOY (THEO THU TU)
 1. Sao luu DB that (BACKUP DATABASE ... TO DISK). Giu file .bak.
-2. Chay patch 19 den 26 lan luot. Cach de nhat: cd db roi chay patch_all.sql (da gop tu 01 den 26). LUU Y: patch_all.sql va mot so patch cu co dong USE [MiniBoardingHouseDB]; khi thu tren DB khac phai bo dong USE (xem docs/quality/regression-lessons.md muc RL-006).
+2. Chay patch 19 den 27 lan luot. patch_all.sql da gop tu 01 den 27 va co dong USE [MiniBoardingHouseDB]. Khi thu tren DB tam, chay tung patch bang script .superpowers/sdd/run-patch-tmp.sh (xem docs/quality/regression-lessons.md muc RL-006).
 3. Kiem so lieu: so hop dong, giao dich, hoa don khong doi so voi truoc khi chay.
 4. Khoi dong app voi ddl-auto=validate. App khong bao loi la schema khop.
 5. Cau hinh neu muon dung (khong bat buoc): payOS, SePay, mail. Tren production hien chua co cau hinh nay.
@@ -25,4 +26,5 @@ DA KIEM TREN BAN SAO DB THAT
 Chay lan luot patch 01 den 26 hai lan tren ban sao: 0 loi, so lieu (21 hop dong, 30 giao dich, 34 hoa don, 8 yeu cau sua, 114 khach) khong doi, 10 giao dich FAILED thanh PENDING, 21 phien ban hop dong va 42 chu ky LEGACY duoc tao. App khoi dong duoc voi validate.
 
 CHUA KIEM DUOC
+Patch 27 can chay hai lan tren MBH_P123_TMP va khoi dong app voi ddl-auto=validate.
 So lieu that tren production. Cau hinh payOS/SePay/mail tren production. Mot so kich ban e2e cu chua cap nhat (xem bao cao cuoi cua nhanh).

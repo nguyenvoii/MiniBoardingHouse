@@ -165,7 +165,9 @@ public class TableExporter {
         doc.add(head);
         doc.add(new Paragraph(" ", body));
         for (String line : lines) {
-            doc.add(new Paragraph(line == null || line.isEmpty() ? " " : line, body));
+            Paragraph paragraph = new Paragraph(line == null || line.isEmpty() ? " " : line, body);
+            paragraph.setKeepTogether(true);
+            doc.add(paragraph);
         }
         doc.close();
         return out.toByteArray();

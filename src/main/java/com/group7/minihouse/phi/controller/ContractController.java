@@ -132,7 +132,7 @@ public class ContractController {
 
     /** UC45 + UC47: tai PDF hop dong (nhan vien). */
     @GetMapping("/api/contracts/{id}/pdf")
-    @PreAuthorize(STAFF)
+    @PreAuthorize(SIGNING_STAFF)
     public ResponseEntity<byte[]> pdf(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user) {
         return pdfResponse(service.pdf(id, actor(user)), id);
     }
@@ -161,17 +161,21 @@ public class ContractController {
     @PostMapping(value = "/api/contracts/{id}/sign-in-person", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize(SIGNING_STAFF)
     public ApiResponse<ContractResponse> signInPerson(@PathVariable Integer id, @RequestParam("image") MultipartFile image,
+                                                      @RequestParam(value = "method", required = false) String method,
+                                                      @RequestParam(value = "versionNo", required = false) Integer versionNo,
                                                       @AuthenticationPrincipal AuthUser user, HttpServletRequest http)
             throws IOException {
-        return ApiResponse.ok(workflow.signInPerson(id, image.getBytes(), actor(user), http.getRemoteAddr()));
+        return ApiResponse.ok(workflow.signInPerson(id, image.getBytes(), method, versionNo, actor(user), http.getRemoteAddr()));
     }
 
     @PostMapping(value = "/api/contracts/{id}/landlord-sign", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasAnyRole('LANDLORD','MANAGER')")
     public ApiResponse<ContractResponse> landlordSign(@PathVariable Integer id, @RequestParam("image") MultipartFile image,
+                                                      @RequestParam(value = "method", required = false) String method,
+                                                      @RequestParam(value = "versionNo", required = false) Integer versionNo,
                                                       @AuthenticationPrincipal AuthUser user, HttpServletRequest http)
             throws IOException {
-        return ApiResponse.ok(workflow.signAsLandlord(id, image.getBytes(), actor(user), http.getRemoteAddr()));
+        return ApiResponse.ok(workflow.signAsLandlord(id, image.getBytes(), method, versionNo, actor(user), http.getRemoteAddr()));
     }
 
     @PostMapping("/api/contracts/{id}/cancel")
@@ -181,13 +185,14 @@ public class ContractController {
         return ApiResponse.ok(workflow.cancel(id, req.reason(), actor(user), http.getRemoteAddr()));
     }
 
-    /** Nhan vien ky thay (khi khach ky giay tai quay): form-data, truong "file" la anh chu ky (toi da 1 MB). */
+    /** Nhân viên bổ sung ảnh còn thiếu cho chữ ký của khách trên hợp đồng đang hiệu lực. */
     @PostMapping(value = "/api/contracts/{id}/sign", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize(STAFF)
     public ApiResponse<ContractResponse> sign(@PathVariable Integer id, @RequestParam("file") MultipartFile file,
+                                              @RequestParam(value = "method", required = false) String method,
                                               @AuthenticationPrincipal AuthUser user, HttpServletRequest http)
             throws IOException {
-        return ApiResponse.ok(service.sign(id, file.getBytes(), actor(user), http.getRemoteAddr()));
+        return ApiResponse.ok(service.sign(id, file.getBytes(), method, actor(user), http.getRemoteAddr()));
     }
 
     @PutMapping("/api/contracts/{id}/extend")
@@ -268,6 +273,18 @@ public class ContractController {
                         .cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePublic())
                         .body(new PathResource(p)))
                 .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/api/contracts/{id}/versions/{versionNo}/paper-signatures/{party}")
+    @PreAuthorize(SIGNING_STAFF)
+    public ResponseEntity<PathResource> paperSignature(@PathVariable Integer id, @PathVariable Integer versionNo,
+                                                       @PathVariable String party, @AuthenticationPrincipal AuthUser user) {
+        CurrentUser.requireUserId(user);
+        var path = service.paperSignature(id, versionNo, party);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(MediaType.parseMediaType(FileStorage.contentTypeOf(path.getFileName().toString())))
+                .body(new PathResource(path));
     }
 
     // ------------------------------------------------------------------ nguoi thue (UC36/37)

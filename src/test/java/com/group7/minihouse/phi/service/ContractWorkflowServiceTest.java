@@ -56,6 +56,7 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -68,6 +69,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -88,6 +90,7 @@ class ContractWorkflowServiceTest {
     private static final int STAFF_USER = 5;
     private static final String IP = "127.0.0.1";
     private static final byte[] IMAGE = {1, 2};
+    private static final byte[] PNG = {(byte) 0x89, 80, 78, 71, 13, 10, 26, 10};
     private static final LocalDate START = LocalDate.of(2026, 12, 1);
     private static final LocalDate END = START.plusYears(1);
 
@@ -109,6 +112,7 @@ class ContractWorkflowServiceTest {
     @Mock ReceiptService receipts;
     @Mock Query query;
     @Mock TypedQuery<ContractTemplate> defaultTemplates;
+    @TempDir Path uploads;
 
     private final List<ContractVersion> savedVersions = new ArrayList<>();
     private final List<ContractSignature> savedSignatures = new ArrayList<>();
@@ -508,6 +512,91 @@ class ContractWorkflowServiceTest {
         fails(HttpStatus.NOT_FOUND, () -> workflow.requestChange(ID, 99, "Tiền thuê", "Muốn đổi"));
         fails(HttpStatus.NOT_FOUND, () -> workflow.signAsTenant(ID, 99, IMAGE, IP));
         assertEquals("PENDING_TENANT_SIGN", contract.getStatus());
+    }
+
+    @Test
+    void kyGiayHaiBenGanDungPhienBanVaChuyenPhongSangDaThue() {
+        usePaperStorage();
+        createAndSubmit();
+        var tenantSigned = workflow.signInPerson(ID, PNG, "PAPER", 1, STAFF_USER, IP);
+        assertEquals("PENDING_LANDLORD_SIGN", tenantSigned.status());
+        assertEquals("VACANT", room.getStatus());
+        assertEquals(STAFF_USER, savedSignatures.get(0).getWitnessUser().getUserId());
+        assertEquals(TENANT_USER, savedSignatures.get(0).getSignerUser().getUserId());
+
+        var active = workflow.signAsLandlord(ID, PNG, "PAPER", 1, STAFF_USER, IP);
+        assertEquals("ACTIVE", active.status());
+        assertEquals("RENTED", room.getStatus());
+        assertEquals(List.of("TENANT", "LANDLORD"), active.signatures().stream().map(s -> s.party()).toList());
+        assertEquals(List.of("PAPER", "PAPER"), active.signatures().stream().map(s -> s.method()).toList());
+        assertEquals(List.of(1, 1), savedSignatures.stream().map(ContractSignature::getVersionNo).toList());
+        assertEquals("/api/contracts/100/versions/1/paper-signatures/TENANT", active.digitalSignatureUrl());
+        for (var signature : savedSignatures) {
+            when(signatures.findByContractContractIdAndVersionNoAndAddendumIdIsNullAndParty(ID, 1, signature.getParty()))
+                    .thenReturn(Optional.of(signature));
+            assertTrue(java.nio.file.Files.isRegularFile(contracts.paperSignature(ID, 1, signature.getParty())));
+        }
+    }
+
+    @Test
+    void giaySaiDinhDangQuaNamMbVaMethodSaiKhongLuuChuKy() {
+        usePaperStorage();
+        createAndSubmit();
+        fails(HttpStatus.BAD_REQUEST, () -> workflow.signInPerson(ID, IMAGE, "PAPER", 1, STAFF_USER, IP));
+        fails(HttpStatus.BAD_REQUEST, () -> workflow.signInPerson(ID, PNG, "UNKNOWN", 1, STAFF_USER, IP));
+        fails(HttpStatus.BAD_REQUEST, () -> workflow.signInPerson(ID, PNG, "", 1, STAFF_USER, IP));
+        byte[] oversized = java.util.Arrays.copyOf(PNG, 5 * 1024 * 1024 + 1);
+        fails(HttpStatus.PAYLOAD_TOO_LARGE, () -> workflow.signInPerson(ID, oversized, "PAPER", 1, STAFF_USER, IP));
+        assertTrue(savedSignatures.isEmpty());
+        assertEquals("PENDING_TENANT_SIGN", contract.getStatus());
+        assertEquals("VACANT", room.getStatus());
+    }
+
+    @Test
+    void tuChoiBanGiayKhiPhienBanDaThayDoi() {
+        createAndSubmit();
+        fails(HttpStatus.CONFLICT, () -> workflow.signInPerson(ID, PNG, "PAPER", 2, STAFF_USER, IP));
+        assertEquals("PENDING_TENANT_SIGN", contract.getStatus());
+        assertTrue(savedSignatures.isEmpty());
+        verify(storage, never()).saveSignedScan(anyString(), any());
+    }
+
+    @Test
+    void khongKyLaiBangGiayChoHopDongActiveLegacy() {
+        createAndSubmit();
+        contract.setStatus("ACTIVE");
+        room.setStatus("RENTED");
+        savedSignatures.addAll(List.of(signature("TENANT", "LEGACY", 1), signature("LANDLORD", "LEGACY", 1)));
+        fails(HttpStatus.CONFLICT, () -> workflow.signInPerson(ID, PNG, "PAPER", 1, STAFF_USER, IP));
+        fails(HttpStatus.CONFLICT, () -> workflow.signAsLandlord(ID, PNG, "PAPER", 1, STAFF_USER, IP));
+        assertEquals("ACTIVE", contract.getStatus());
+        assertEquals("RENTED", room.getStatus());
+        assertEquals(List.of("LEGACY", "LEGACY"), savedSignatures.stream().map(ContractSignature::getMethod).toList());
+        verify(storage, never()).saveSignedScan(anyString(), any());
+    }
+
+    @Test
+    void boSungBanGiayChoChuKyKhachConThieuGiuNguyenTrangThaiVaPhienBan() {
+        usePaperStorage();
+        createAndSubmit();
+        contract.setStatus("ACTIVE");
+        room.setStatus("RENTED");
+        savedSignatures.addAll(List.of(signature("TENANT", "LEGACY", 1), signature("LANDLORD", "LEGACY", 1)));
+
+        var updated = contracts.sign(ID, PNG, "PAPER", STAFF_USER, IP);
+        assertEquals("ACTIVE", updated.status());
+        assertEquals("RENTED", room.getStatus());
+        assertEquals(1, updated.version());
+        assertEquals(List.of("PAPER", "LEGACY"), updated.signatures().stream().map(s -> s.method()).toList());
+        assertEquals(Boolean.TRUE, updated.signatures().get(0).hasPaperScan());
+    }
+
+    private void usePaperStorage() {
+        var realStorage = new FileStorage(uploads.toString());
+        when(storage.saveSignedScan(eq(ContractService.PAPER_SIGNATURE_FOLDER), any())).thenAnswer(call ->
+                realStorage.saveSignedScan(call.getArgument(0), call.getArgument(1)));
+        when(storage.find(eq(ContractService.PAPER_SIGNATURE_FOLDER), anyString())).thenAnswer(call ->
+                realStorage.find(call.getArgument(0), call.getArgument(1)));
     }
 
     @Test

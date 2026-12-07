@@ -26,6 +26,7 @@ import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.toan.dto.CancelInvoiceRequest;
 import com.group7.minihouse.toan.repository.InvoiceNotificationRepository;
 import com.group7.minihouse.toan.repository.InvoiceRepository;
+import com.group7.minihouse.toan.repository.InvoiceScanRepository;
 import com.group7.minihouse.toan.repository.PartialPaymentLogRepository;
 import com.group7.minihouse.toan.repository.ToanPaymentTransactionRepository;
 import com.group7.minihouse.toan.repository.ToanUserActivityLogRepository;
@@ -46,6 +47,7 @@ class InvoiceServiceTest {
     @Mock private NotificationSender webNotifications;
     @Mock private NotificationTemplateRepository notificationTemplates;
     @Mock private BankAccountRepository bankAccounts;
+    @Mock private InvoiceScanRepository scanRepo;
 
     private InvoiceService service;
 
@@ -53,7 +55,7 @@ class InvoiceServiceTest {
     void setUp() {
         service = new InvoiceService(invoiceRepo, notificationRepo, calculator, prepaymentService,
                 mailGateway, paymentTransactionRepo, partialPaymentLogRepo, activityLogRepo, userRepo,
-                webNotifications, notificationTemplates, bankAccounts);
+                webNotifications, notificationTemplates, bankAccounts, scanRepo);
     }
 
     @Test

@@ -55,7 +55,7 @@ export interface Contract {
   version: number | null; signatures: ContractSignature[];
   openChangeRequest: { requestId: number; versionNo: number; clauseText: string; reason: string; createdAt: string } | null;
 }
-export interface ContractSignature { party: string; signedAt: string; method: string }
+export interface ContractSignature { party: string; signedAt: string; method: string; hasPaperScan?: boolean }
 export interface ContractVersion {
   versionNo: number; createdAt: string; reason: string | null; contentSnapshot: string; signatures: ContractSignature[];
 }

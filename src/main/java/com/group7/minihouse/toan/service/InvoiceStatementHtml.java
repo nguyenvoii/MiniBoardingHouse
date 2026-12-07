@@ -78,6 +78,9 @@ final class InvoiceStatementHtml {
         info(html, "Kỳ điện nước", statement.utilityPeriod());
         info(html, "Hạn thanh toán", formatDate(statement.dueDate()));
         info(html, "Trạng thái", status(statement.paymentStatus()));
+        if (statement.hasSignedScan()) {
+            html.append("<p>Đã có bản ký tay</p>");
+        }
         html.append("""
                 </div></header>
                 <table aria-label="Bảng kê tiền phòng">

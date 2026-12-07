@@ -304,7 +304,7 @@ CREATE TABLE [contract_signatures] (
     [signed_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
     [ip] VARCHAR(45) NULL,
     [signature_url] NVARCHAR(500) NULL,
-    [method] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_method CHECK ([method] IN ('REMOTE', 'IN_PERSON', 'LEGACY')),
+    [method] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_method CHECK ([method] IN ('REMOTE', 'IN_PERSON', 'LEGACY', 'PAPER')),
     [witness_user_id] INT NULL FOREIGN KEY REFERENCES [users]([user_id]),
     CONSTRAINT UQ_contract_signatures_contract_version_addendum_party
         UNIQUE ([contract_id], [version_no], [addendum_id], [party])
@@ -473,7 +473,7 @@ CREATE TABLE [rate_change_histories] (
 );
 
 -- ============================================================================
--- PHÂN HỆ 7: TÍNH TIỀN HÀNG THÁNG & HÓA ĐƠN (CALCULATION & INVOICES) - 5 BẢNG
+-- PHÂN HỆ 7: TÍNH TIỀN HÀNG THÁNG & HÓA ĐƠN (CALCULATION & INVOICES) - 6 BẢNG
 -- ============================================================================
 
 -- 30. Kỳ tính tiền hàng tháng (Billing Period)
@@ -531,6 +531,18 @@ CREATE TABLE [invoices] (
     [share_link] NVARCHAR(500) NULL,
     [pdf_url] NVARCHAR(500) NULL
 );
+
+-- 33a. Ảnh phiếu thu đã ký tay
+CREATE TABLE [invoice_scans] (
+    [scan_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [invoice_id] INT NOT NULL CONSTRAINT FK_invoice_scans_invoice REFERENCES [invoices]([invoice_id]),
+    [file_url] NVARCHAR(255) NOT NULL,
+    [original_name] NVARCHAR(120) NULL,
+    [uploaded_by] INT NOT NULL CONSTRAINT FK_invoice_scans_uploader REFERENCES [users]([user_id]),
+    [uploaded_at] DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
+    [note] NVARCHAR(255) NULL
+);
+CREATE INDEX IX_invoice_scans_invoice ON [invoice_scans] ([invoice_id]);
 
 -- 34. Thông báo gửi hóa đơn qua Email / App
 CREATE TABLE [invoice_notifications] (

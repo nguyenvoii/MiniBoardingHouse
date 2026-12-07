@@ -39,6 +39,7 @@ import com.group7.minihouse.toan.repository.ToanUserActivityLogRepository;
 import com.group7.minihouse.toan.repository.ToanUserRepository;
 import com.group7.minihouse.toan.repository.InvoiceNotificationRepository;
 import com.group7.minihouse.toan.repository.InvoiceRepository;
+import com.group7.minihouse.toan.repository.InvoiceScanRepository;
 import com.group7.minihouse.viet.repository.NotificationTemplateRepository;
 import com.group7.minihouse.viet.service.NotificationSender;
 import jakarta.persistence.EntityManager;
@@ -60,6 +61,7 @@ public class InvoiceService {
     private static final DateTimeFormatter STATEMENT_MONTH = DateTimeFormatter.ofPattern("MM/yyyy");
 
     private final InvoiceRepository invoiceRepo;
+    private final InvoiceScanRepository scanRepo;
     private final InvoiceNotificationRepository notificationRepo;
     private final InvoiceBalanceCalculator calculator;
     private final PrepaymentService prepaymentService;
@@ -85,8 +87,9 @@ public class InvoiceService {
                           PartialPaymentLogRepository partialPaymentLogRepo,
                           ToanUserActivityLogRepository activityLogRepo, ToanUserRepository userRepo,
                           NotificationSender webNotifications, NotificationTemplateRepository notificationTemplates,
-                          BankAccountRepository bankAccounts) {
+                          BankAccountRepository bankAccounts, InvoiceScanRepository scanRepo) {
         this.invoiceRepo = invoiceRepo;
+        this.scanRepo = scanRepo;
         this.notificationRepo = notificationRepo;
         this.calculator = calculator;
         this.prepaymentService = prepaymentService;
@@ -250,12 +253,12 @@ public class InvoiceService {
 
     @Transactional(readOnly = true)
     public InvoiceStatement statement(Integer invoiceId) {
-        return buildStatement(find(invoiceId), false);
+        return buildStatement(find(invoiceId), false, true);
     }
 
     @Transactional(readOnly = true)
     public InvoiceStatement statementForTenant(Integer invoiceId, Integer tenantId) {
-        return buildStatement(findForTenant(invoiceId, tenantId), false);
+        return buildStatement(findForTenant(invoiceId, tenantId), false, false);
     }
 
     @Transactional(readOnly = true)
@@ -281,7 +284,7 @@ public class InvoiceService {
                 .setParameter("id", fee.getCalculatedFeeId()).getResultList();
     }
 
-    private InvoiceStatement buildStatement(Invoice inv, boolean shared) {
+    private InvoiceStatement buildStatement(Invoice inv, boolean shared, boolean staff) {
         CalculatedMonthlyFee fee = inv.getCalculatedFee();
         Property property = fee.getBillingPeriod().getProperty();
         YearMonth month = YearMonth.parse(fee.getBillingPeriod().getMonthYear());
@@ -307,6 +310,7 @@ public class InvoiceService {
         BigDecimal total = inv.getTotalAmount();
         addStatementAmount(lines, "Chênh lệch so với tổng hóa đơn", null, total.subtract(itemTotal));
         boolean cancelled = "CANCELLED".equals(inv.getPaymentStatus());
+        int scanCount = scanRepo.countByInvoiceInvoiceId(inv.getInvoiceId());
         return new InvoiceStatement(shared ? null : statementLandlord(property), property.getPropertyName(),
                 shared ? null : inv.getTenant().getFullName(), shared ? null : blankToNull(inv.getTenant().getPhoneNumber()),
                 shared ? null : fee.getRoom().getRoomCode(), shared ? null : fee.getContract().getContractCode(),
@@ -314,7 +318,7 @@ public class InvoiceService {
                 "Tiền phòng tháng " + period, "Điện nước tháng " + period, List.copyOf(lines),
                 itemTotal.add(discount), discount, total, VietnameseMoneyWords.read(total),
                 calculator.paidOf(inv), calculator.remainingOf(inv), inv.getPaymentStatus(),
-                cancelled ? null : receivingAccount(property.getPropertyId()));
+                cancelled ? null : receivingAccount(property.getPropertyId()), scanCount > 0, staff ? scanCount : null);
     }
 
     private static InvoiceStatement.Landlord statementLandlord(Property property) {
@@ -472,7 +476,7 @@ public class InvoiceService {
         Invoice invoice = invoiceRepo.findByShareLink(SHARE_PREFIX + token)
                 .filter(value -> !"CANCELLED".equals(value.getPaymentStatus()))
                 .orElseThrow(() -> notFound("Hóa đơn chia sẻ"));
-        InvoiceStatement statement = buildStatement(invoice, true);
+        InvoiceStatement statement = buildStatement(invoice, true, false);
         return new SharedInvoice(statement.invoiceCode(), invoice.getCalculatedFee().getBillingPeriod().getMonthYear(),
                 statement.issueDate(), statement.dueDate(), statement.totalAmount(), statement.paidAmount(),
                 statement.remainingAmount(), statement.paymentStatus(), statement);

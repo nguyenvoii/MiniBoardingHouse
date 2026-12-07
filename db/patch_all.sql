@@ -34,6 +34,7 @@ GO
 :r patch_24_contract_workflow.sql
 :r patch_25_contract_addenda.sql
 :r patch_26_repair_charge.sql
+:r patch_27_signed_scans.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -92,7 +93,15 @@ FROM (VALUES
     ('26', 'maintenance_requests', 'reject_reason'),
     ('26', 'fee_item_details', NULL),
     ('26', 'fee_item_details', 'source_request_id'),
-    ('26', 'contract_templates', NULL)
+    ('26', 'contract_templates', NULL),
+    ('27', 'invoice_scans', NULL),
+    ('27', 'invoice_scans', 'scan_id'),
+    ('27', 'invoice_scans', 'invoice_id'),
+    ('27', 'invoice_scans', 'file_url'),
+    ('27', 'invoice_scans', 'original_name'),
+    ('27', 'invoice_scans', 'uploaded_by'),
+    ('27', 'invoice_scans', 'uploaded_at'),
+    ('27', 'invoice_scans', 'note')
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)
@@ -213,6 +222,31 @@ WHERE EXISTS (
     SELECT 1 FROM dbo.contract_templates
     WHERE is_default = 1
         AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%chi phí sửa chữa%'
+)
+UNION ALL
+SELECT '27', 'contract_signatures', 'thieu CK_contract_signatures_method voi gia tri PAPER'
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.check_constraints
+    WHERE parent_object_id = OBJECT_ID(N'dbo.contract_signatures')
+        AND name = N'CK_contract_signatures_method' AND definition LIKE N'%''PAPER''%'
+        AND is_disabled = 0 AND is_not_trusted = 0
+)
+UNION ALL
+SELECT '27', 'invoice_scans', 'thieu IX_invoice_scans_invoice'
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.invoice_scans') AND name = N'IX_invoice_scans_invoice' AND is_disabled = 0
+)
+UNION ALL
+SELECT '27', 'invoice_scans', 'thieu ' + x.fk_name
+FROM (VALUES
+    ('invoices', 'FK_invoice_scans_invoice'),
+    ('users', 'FK_invoice_scans_uploader')
+) AS x(target_tbl, fk_name)
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.foreign_keys
+    WHERE parent_object_id = OBJECT_ID(N'dbo.invoice_scans') AND referenced_object_id = OBJECT_ID('dbo.' + x.target_tbl)
+        AND name = x.fk_name AND is_disabled = 0 AND is_not_trusted = 0
 );
 
 IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua cac patch.';

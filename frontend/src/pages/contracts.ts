@@ -1,5 +1,6 @@
 import { optionPicker, roomOption } from '../ui/roomPicker';
 import { closingMeters } from '../ui/closingMeters';
+import { signedImageError, signedImagePicker, viewSignedImage } from '../ui/signedImage';
 import { contractTemplateField, manageContractTemplates } from './contractTemplates';
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
@@ -172,10 +173,11 @@ async function openContract(id: number, reload: () => void): Promise<void> {
       ['Thanh toán', `${c.paymentCycleMonths} tháng một lần, hạn ngày ${c.paymentDueDay}`], ['Phạt trễ hạn', `${money(c.lateFeePerDay ?? 0)} ₫/ngày`],
       ['Phương thức thanh toán', PAYMENT_METHODS.find(([value]) => value === c.paymentMethod)?.[1] ?? '–'],
       ['Điều khoản điện', c.electricTerms ?? '–'], ['Điều khoản nước', c.waterTerms ?? '–'], ['Dịch vụ chung', c.serviceTerms ?? '–'], ['Điều kiện hoàn cọc', c.depositRefundConditions ?? '–'],
-      ...(c.digitalSignatureUrl ? [['Ảnh chữ ký khách', h('img', { src: c.digitalSignatureUrl, alt: 'Chữ ký khách thuê',
+      ...(c.digitalSignatureUrl && !c.signatures.some((s) => s.party === 'TENANT' && s.method === 'PAPER')
+        ? [['Ảnh chữ ký khách', h('img', { src: c.digitalSignatureUrl, alt: 'Chữ ký khách thuê',
         style: 'height:56px;border:1px solid var(--line);border-radius:6px;background:#fff' })] as [string, HTMLElement]] : []),
     ]),
-    signatureList(c.signatures),
+    signatureList(c.signatures, c.version == null ? undefined : `${path}/versions/${c.version}`),
     ...(requested && c.openChangeRequest ? [h('section', null, h('h3', null, 'Yêu cầu sửa của khách'),
       dl([['Điều khoản muốn sửa', c.openChangeRequest.clauseText], ['Lý do', c.openChangeRequest.reason]]))] : []),
     status,
@@ -230,15 +232,17 @@ async function openContract(id: number, reload: () => void): Promise<void> {
     draft && canManage ? act('Sửa điều khoản', 'edit', () => editTerms(c, refresh), 'secondary', true) : null,
     requested && canManage ? act('Sửa theo yêu cầu', 'edit', () => editTerms(c, refresh), 'secondary', true) : null,
     c.status === 'PENDING_TENANT_SIGN' && can('LANDLORD', 'MANAGER', 'CASHIER')
-      ? act('Ký tại quầy', 'sign', () => signPad(`${path}/sign-in-person`, 'Ký tại quầy', refresh), 'secondary', true) : null,
+      ? act('Ký tại quầy', 'sign', () => signPad(`${path}/sign-in-person`, 'Ký tại quầy', refresh,
+        { paperContractId: id, versionNo: c.version ?? undefined }), 'secondary', true) : null,
     c.status === 'PENDING_LANDLORD_SIGN' && canManage
-      ? act('Chủ trọ ký', 'sign', () => signPad(`${path}/landlord-sign`, 'Chủ trọ ký', refresh), 'secondary', true) : null,
+      ? act('Chủ trọ ký', 'sign', () => signPad(`${path}/landlord-sign`, 'Chủ trọ ký', refresh,
+        { paperContractId: id, versionNo: c.version ?? undefined }), 'secondary', true) : null,
     canManage && ['DRAFT', 'PENDING_TENANT_SIGN'].includes(c.status)
       ? act('Hủy', 'x', () => cancelContractItem(path, 'hợp đồng', refresh), 'danger', true) : null,
     occupying && canManage ? act('Gia hạn', 'calendar', () => createAddendum(c, 'EXTENSION', refresh), 'secondary', true) : null,
     occupying && canManage ? act('Đổi giá', 'edit', () => createAddendum(c, 'PRICE', refresh), 'secondary', true) : null,
     live && canManage && !c.digitalSignatureUrl
-      ? act('Bổ sung ảnh chữ ký', 'sign', () => signPad(`${path}/sign`, 'Bổ sung ảnh chữ ký khách', refresh, { field: 'file' })) : null,
+      ? act('Bổ sung ảnh chữ ký', 'sign', () => signPad(`${path}/sign`, 'Bổ sung ảnh chữ ký khách', refresh, { field: 'file', paperContractId: id })) : null,
     live && canManage ? act('Đổi người đứng tên', 'user', () => changeTenant(c, refresh)) : null,
     live && canManage ? act('Đổi phòng', 'key', () => transfer(c, refresh)) : null,
   ));
@@ -358,11 +362,20 @@ function cancelContractItem(path: string, label: string, done: () => void): void
   }));
 }
 
-function signatureList(signatures: ContractSignature[]): HTMLElement {
-  const method: Record<string, string> = { LEGACY: 'Hợp đồng cũ', IN_PERSON: 'Tại quầy', REMOTE: 'Trực tuyến' };
-  return signatures.length ? h('ul', null, ...signatures.map((s) => h('li', null,
-    `${s.party === 'TENANT' ? 'Khách thuê' : 'Bên cho thuê'} · ${dateTime(s.signedAt)} · ${method[s.method] ?? s.method}`)))
-    : h('p', { class: 'muted' }, 'Chưa có chữ ký cho phiên bản này.');
+function signatureList(signatures: ContractSignature[], staffVersionPath?: string): HTMLElement {
+  const method: Record<string, string> = {
+    LEGACY: 'Hợp đồng cũ', IN_PERSON: 'Ký trên màn hình', REMOTE: 'Ký trên màn hình', PAPER: 'Ký giấy',
+  };
+  if (!signatures.length) return h('p', { class: 'muted' }, 'Chưa có chữ ký cho phiên bản này.');
+  return h('div', { class: 'stack', style: 'gap:6px' },
+    signatures.some((s) => s.hasPaperScan) ? h('p', null, 'Đã có bản ký tay') : null,
+    h('ul', null, ...signatures.map((s) => {
+      const party = s.party === 'TENANT' ? 'Khách thuê' : 'Bên cho thuê';
+      return h('li', null, `${party} · ${dateTime(s.signedAt)} · ${method[s.method] ?? s.method}`,
+        s.hasPaperScan && staffVersionPath ? h('button', { class: 'btn ghost sm', type: 'button',
+          'aria-label': `Xem bản ký giấy của ${party.toLowerCase()}`,
+          onclick: () => viewSignedImage(`${staffVersionPath}/paper-signatures/${s.party}`, `Bản ký giấy · ${party}`) }, 'Xem ảnh') : null);
+    })));
 }
 
 function snapshot(text: string): HTMLElement {
@@ -389,7 +402,8 @@ export function contractVersions(path: string): HTMLElement {
     h('details', null,
       h('summary', null, `Phiên bản ${v.versionNo} · ${dateTime(v.createdAt)}`),
       v.reason ? h('p', null, `Lý do sửa: ${v.reason}`) : null,
-      signatureList(v.signatures), snapshot(v.contentSnapshot)));
+      signatureList(v.signatures, path.startsWith('/api/contracts/') ? `${path}/versions/${v.versionNo}` : undefined),
+      snapshot(v.contentSnapshot)));
 }
 
 export function contractAddenda(path: string, mine: boolean, done: () => void): HTMLElement {
@@ -486,11 +500,15 @@ async function terminate(c: Contract, done: () => void): Promise<void> {
   }));
 }
 
-/** Bảng vẽ chữ ký bằng chuột hoặc ngón tay, gửi lên dạng ảnh PNG. */
+let signDialogSequence = 0;
+
+/** Bảng vẽ chữ ký và, ở luồng ký của nhân viên, ảnh hợp đồng đã ký tay. */
 export function signPad<T>(path: string, title: string, done: (result: T) => void,
-  options: { field?: 'file' | 'image'; confirm?: boolean; versionNo?: number; content?: string } = {}): void {
-  const d = openDialog(title);
+  options: { field?: 'file' | 'image'; confirm?: boolean; versionNo?: number; content?: string; paperContractId?: number } = {}): void {
+  const picker = options.paperContractId === undefined ? null : signedImagePicker();
+  const d = openDialog(title, { onClose: picker?.release });
   const err = h('div');
+  let saving = false;
   const canvas = h('canvas', { width: 520, height: 200, style: 'width:100%;height:auto;touch-action:none;border:1.5px dashed var(--line-strong);border-radius:8px;background:#fff;cursor:crosshair', 'aria-label': 'Vùng ký tên' }) as HTMLCanvasElement;
   const ctx = canvas.getContext('2d')!;
   ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.strokeStyle = '#14231c';
@@ -501,11 +519,19 @@ export function signPad<T>(path: string, title: string, done: (result: T) => voi
   canvas.addEventListener('pointerup', () => (drawing = false));
   canvas.addEventListener('pointercancel', () => (drawing = false));
   const content = options.content ? snapshot(options.content) : null;
-  if (content) d.body.append(content);
-  d.body.append(err, h('p', { class: 'muted' }, 'Ký vào khung bên dưới. Chữ ký đã lưu không thể sửa.'), canvas);
+  const pad = h('div', null, content, err, h('p', { class: 'muted' }, 'Ký vào khung bên dưới. Chữ ký đã lưu không thể sửa.'), canvas);
   const clearBtn = h('button', { class: 'btn ghost', onclick: () => { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; } }, 'Xóa để ký lại');
   const ok = h('button', { class: 'btn' }, 'Lưu chữ ký');
-  d.foot.append(clearBtn, h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
+  const cancel = h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy');
+  const send = async (form: FormData) => {
+    saving = true;
+    try {
+      const result = await api.uploadForm<T>(path, form);
+      d.close();
+      toast('Đã lưu chữ ký');
+      done(result);
+    } finally { saving = false; }
+  };
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
     if (!dirty) { err.replaceChildren(formError('Hãy ký vào khung trước khi lưu.')); return; }
@@ -515,11 +541,92 @@ export function signPad<T>(path: string, title: string, done: (result: T) => voi
     const form = new FormData();
     form.append(options.field ?? 'image', blob, 'signature.png');
     if (options.versionNo !== undefined) form.append('versionNo', String(options.versionNo));
-    try {
-      const result = await api.uploadForm<T>(path, form);
-      d.close(); toast('Đã lưu chữ ký'); done(result);
-    } catch (x) { err.replaceChildren(formError(contractError(x))); }
+    if (picker) form.append('method', 'PAD');
+    try { await send(form); }
+    catch (x) { err.replaceChildren(formError(contractError(x))); }
   }));
+
+  if (!picker) {
+    d.body.append(pad);
+    d.foot.append(clearBtn, cancel, ok);
+    return;
+  }
+
+  const paperError = h('div');
+  const print = h('button', { class: 'btn secondary sm', type: 'button' }, icon('print', 16), 'In hợp đồng');
+  print.addEventListener('click', () => {
+    const tab = window.open('', '_blank');
+    if (!tab) { paperError.replaceChildren(formError('Hãy cho phép mở thẻ mới để in hợp đồng.')); return; }
+    tab.opener = null;
+    tab.document.body.textContent = 'Đang tải hợp đồng…';
+    paperError.replaceChildren();
+    void busy(print, async () => {
+      try {
+        const url = await api.blobUrl(`/api/contracts/${options.paperContractId}/pdf`);
+        if (!url) throw new Error('Không tải được PDF hợp đồng.');
+        tab.location.replace(url);
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } catch (e) {
+        tab.close();
+        paperError.replaceChildren(signedImageError(e));
+      }
+    });
+  });
+  const paper = h('div', { class: 'stack' },
+    h('ol', { style: 'margin:0;padding-left:1.5em' },
+      h('li', null, print),
+      h('li', null, 'Hai bên ký tay trên giấy.'),
+      h('li', null, 'Chụp hoặc scan bản đã ký rồi tải ảnh lên.')),
+    picker.view, paperError);
+  const savePaper = h('button', { class: 'btn', type: 'button', disabled: true }, 'Xác nhận bản ký giấy');
+  picker.input.addEventListener('change', () => {
+    paperError.replaceChildren();
+    savePaper.disabled = !picker.input.files?.length;
+  });
+  savePaper.addEventListener('click', () => busy(savePaper, async () => {
+    const file = picker.input.files?.[0];
+    if (!file) return;
+    picker.input.disabled = true;
+    paperError.replaceChildren();
+    const form = new FormData();
+    form.append(options.field ?? 'image', file);
+    form.append('method', 'PAPER');
+    if (options.versionNo !== undefined) form.append('versionNo', String(options.versionNo));
+    try { await send(form); }
+    catch (e) {
+      paperError.replaceChildren(signedImageError(e));
+      picker.input.disabled = false;
+    }
+  }));
+
+  const id = `contract-sign-${++signDialogSequence}`;
+  const tabs = ['Ký giấy', 'Ký trên màn hình'].map((label, n) =>
+    h('button', { type: 'button', role: 'tab', id: `${id}-tab-${n}`, 'aria-controls': `${id}-panel-${n}` }, label));
+  const panels = [paper, pad].map((view, n) =>
+    h('div', { role: 'tabpanel', id: `${id}-panel-${n}`, 'aria-labelledby': tabs[n].id }, view));
+  const tablist = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Phương thức ký' }, ...tabs);
+  const show = (index: number) => {
+    if (saving) return;
+    tabs.forEach((tab, n) => {
+      tab.setAttribute('aria-selected', String(index === n));
+      tab.tabIndex = index === n ? 0 : -1;
+      panels[n].hidden = index !== n;
+    });
+    d.foot.replaceChildren(...(index === 0 ? [cancel, savePaper] : [clearBtn, cancel, ok]));
+  };
+  tabs.forEach((tab, n) => {
+    tab.addEventListener('click', () => show(n));
+    tab.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) || saving) return;
+      e.preventDefault();
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? 1 : 1 - n;
+      show(next);
+      tabs[next].focus();
+    });
+  });
+  d.body.append(tablist, ...panels);
+  d.foot.style.flexWrap = 'wrap';
+  show(0);
 }
 
 interface DepositInfo { required: number; collected: number; remaining: number }

@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 26 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 27 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -317,7 +317,7 @@ CREATE TABLE [contract_signatures] (
     [signed_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
     [ip] VARCHAR(45) NULL,
     [signature_url] NVARCHAR(500) NULL,
-    [method] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_method CHECK ([method] IN ('REMOTE', 'IN_PERSON', 'LEGACY')),
+    [method] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_signatures_method CHECK ([method] IN ('REMOTE', 'IN_PERSON', 'LEGACY', 'PAPER')),
     [witness_user_id] INT NULL FOREIGN KEY REFERENCES [users]([user_id]),
     CONSTRAINT UQ_contract_signatures_contract_version_addendum_party
         UNIQUE ([contract_id], [version_no], [addendum_id], [party])
@@ -486,7 +486,7 @@ CREATE TABLE [rate_change_histories] (
 );
 
 -- ============================================================================
--- PHÂN HỆ 7: TÍNH TIỀN HÀNG THÁNG & HÓA ĐƠN (CALCULATION & INVOICES) - 5 BẢNG
+-- PHÂN HỆ 7: TÍNH TIỀN HÀNG THÁNG & HÓA ĐƠN (CALCULATION & INVOICES) - 6 BẢNG
 -- ============================================================================
 
 -- 30. Kỳ tính tiền hàng tháng (Billing Period)
@@ -544,6 +544,18 @@ CREATE TABLE [invoices] (
     [share_link] NVARCHAR(500) NULL,
     [pdf_url] NVARCHAR(500) NULL
 );
+
+-- 33a. Ảnh phiếu thu đã ký tay
+CREATE TABLE [invoice_scans] (
+    [scan_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [invoice_id] INT NOT NULL CONSTRAINT FK_invoice_scans_invoice REFERENCES [invoices]([invoice_id]),
+    [file_url] NVARCHAR(255) NOT NULL,
+    [original_name] NVARCHAR(120) NULL,
+    [uploaded_by] INT NOT NULL CONSTRAINT FK_invoice_scans_uploader REFERENCES [users]([user_id]),
+    [uploaded_at] DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
+    [note] NVARCHAR(255) NULL
+);
+CREATE INDEX IX_invoice_scans_invoice ON [invoice_scans] ([invoice_id]);
 
 -- 34. Thông báo gửi hóa đơn qua Email / App
 CREATE TABLE [invoice_notifications] (
@@ -994,7 +1006,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 26), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 27), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -1826,6 +1838,55 @@ BEGIN TRY
     WHERE is_default = 1
         AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%chi phí sửa chữa%';
     -- END REPAIR TERMS BACKFILL
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+GO
+
+-- ---- patch_27_signed_scans.sql
+-- Lưu bản ký tay của phiếu thu và thêm phương thức ký giấy cho hợp đồng.
+SET XACT_ABORT ON;
+SET QUOTED_IDENTIFIER ON;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    IF OBJECT_ID(N'dbo.invoice_scans', N'U') IS NULL
+        CREATE TABLE dbo.invoice_scans (
+            scan_id INT IDENTITY(1,1) PRIMARY KEY,
+            invoice_id INT NOT NULL CONSTRAINT FK_invoice_scans_invoice REFERENCES dbo.invoices(invoice_id),
+            file_url NVARCHAR(255) NOT NULL,
+            original_name NVARCHAR(120) NULL,
+            uploaded_by INT NOT NULL CONSTRAINT FK_invoice_scans_uploader REFERENCES dbo.users(user_id),
+            uploaded_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
+            note NVARCHAR(255) NULL
+        );
+
+    IF NOT EXISTS (
+        SELECT 1 FROM sys.indexes
+        WHERE object_id = OBJECT_ID(N'dbo.invoice_scans') AND name = N'IX_invoice_scans_invoice'
+    )
+        EXEC sys.sp_executesql N'CREATE INDEX IX_invoice_scans_invoice ON dbo.invoice_scans (invoice_id);';
+
+    IF NOT EXISTS (
+        SELECT 1 FROM sys.check_constraints
+        WHERE parent_object_id = OBJECT_ID(N'dbo.contract_signatures')
+            AND name = N'CK_contract_signatures_method' AND definition LIKE N'%''PAPER''%'
+            AND is_disabled = 0 AND is_not_trusted = 0
+    )
+    BEGIN
+        IF OBJECT_ID(N'dbo.CK_contract_signatures_method', N'C') IS NOT NULL
+            ALTER TABLE dbo.contract_signatures DROP CONSTRAINT CK_contract_signatures_method;
+        EXEC sys.sp_executesql N'ALTER TABLE dbo.contract_signatures WITH CHECK ADD CONSTRAINT CK_contract_signatures_method
+            CHECK (method IN (''REMOTE'', ''IN_PERSON'', ''LEGACY'', ''PAPER''));';
+    END;
 
     COMMIT TRANSACTION;
 END TRY

@@ -42,6 +42,9 @@ class ContractPdfTest {
         }
         contract.setHandoverDate(LocalDate.of(2026, 12, 3));
         assertTrue(service.pdfLines(contract).contains("Ngày bàn giao: 03/12/2026"));
+        String signingSpace = lines.get(lines.size() - 1);
+        assertTrue(signingSpace.contains("Bên thuê (ký, ghi rõ họ tên)"));
+        assertTrue(signingSpace.contains("Bên cho thuê (ký, ghi rõ họ tên)"));
     }
 
     @Test

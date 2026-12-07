@@ -76,7 +76,7 @@ public class ContractWorkflowService {
         for (var signature : signatures
                 .findByContractContractIdAndAddendumIdIsNullOrderBySignedAtAscSignatureIdAsc(contractId)) {
             byVersion.computeIfAbsent(signature.getVersionNo(), key -> new ArrayList<>())
-                    .add(new SignatureResponse(signature.getParty(), signature.getSignedAt(), signature.getMethod()));
+                    .add(SignatureResponse.from(signature));
         }
         return rows.stream().map(version -> new VersionResponse(version.getVersionNo(), version.getCreatedAt(),
                 version.getReason(), version.getContentSnapshot(), byVersion.getOrDefault(version.getVersionNo(), List.of())))
@@ -201,28 +201,42 @@ public class ContractWorkflowService {
     }
 
     public ContractResponse signInPerson(Integer contractId, byte[] image, Integer staffUserId, String ip) {
+        return signInPerson(contractId, image, "PAD", null, staffUserId, ip);
+    }
+
+    public ContractResponse signInPerson(Integer contractId, byte[] image, String method, Integer versionNo,
+                                         Integer staffUserId, String ip) {
+        boolean paper = ContractService.isPaperMethod(method);
         RentalContract c = contracts.lock(contractId);
         requireStatus(c, "PENDING_TENANT_SIGN");
+        int version = latestSigningVersion(c, versionNo);
         Integer signerId = tenantAccounts.accountInfo(c.getTenant().getTenantId()).userId();
-        return signTenant(c, latestVersion(c), image, signerId, staffUserId, "IN_PERSON", ip);
+        return signTenant(c, version, image, signerId, staffUserId, paper ? "PAPER" : "IN_PERSON", ip);
     }
 
     public ContractResponse signAsLandlord(Integer contractId, byte[] image, Integer landlordUserId, String ip) {
+        return signAsLandlord(contractId, image, "PAD", null, landlordUserId, ip);
+    }
+
+    public ContractResponse signAsLandlord(Integer contractId, byte[] image, String method, Integer versionNo,
+                                           Integer landlordUserId, String ip) {
+        boolean paper = ContractService.isPaperMethod(method);
         Room room = contracts.load(contractId).getRoom();
         em.refresh(room, LockModeType.PESSIMISTIC_WRITE);
         RentalContract c = contracts.lock(contractId);
         requireStatus(c, "PENDING_LANDLORD_SIGN");
-        int version = latestVersion(c);
+        int version = latestSigningVersion(c, versionNo);
         if (!hasSignature(c, version, TENANT)) {
             throw conflict("Khách thuê chưa ký phiên bản hiện tại của hợp đồng");
         }
         if (!"VACANT".equals(room.getStatus()) || room.activeHold(LocalDateTime.now()) != null) {
             throw conflict("Phòng không trống hoặc đang được giữ chỗ");
         }
-        String url = saveSignature(c, version, LANDLORD, "REMOTE", image, landlordUserId, null, ip);
+        String url = saveSignature(c, version, LANDLORD, paper ? "PAPER" : "REMOTE", image, landlordUserId, null, ip);
         ContractLifecycle.move(c, "ACTIVE");
         room.setStatus("RENTED");
-        contracts.record(c, "LANDLORD_SIGNED", "PENDING_LANDLORD_SIGN", url, landlordUserId);
+        contracts.record(c, "LANDLORD_SIGNED", "PENDING_LANDLORD_SIGN",
+                paper ? ContractService.paperSignatureUrl(contractId, version, LANDLORD) : url, landlordUserId);
         contracts.audit(landlordUserId, "LANDLORD_SIGN_CONTRACT", "Ký bên cho thuê hợp đồng " + c.getContractCode(), ip);
         return contracts.toResponse(c);
     }
@@ -254,7 +268,9 @@ public class ContractWorkflowService {
     private ContractResponse signTenant(RentalContract c, int version, byte[] image, Integer signerId,
                                          Integer witnessId, String method, String ip) {
         String url = saveSignature(c, version, TENANT, method, image, signerId, witnessId, ip);
-        contracts.setTenantSignatureUrl(c, url, witnessId == null ? signerId : witnessId, ip);
+        contracts.setTenantSignatureUrl(c,
+                "PAPER".equals(method) ? ContractService.paperSignatureUrl(c.getContractId(), version, TENANT) : url,
+                witnessId == null ? signerId : witnessId, ip);
         ContractLifecycle.move(c, "PENDING_LANDLORD_SIGN");
         return contracts.toResponse(c);
     }
@@ -264,7 +280,7 @@ public class ContractWorkflowService {
         if (hasSignature(c, version, party)) {
             throw conflict("Bên này đã ký phiên bản hợp đồng hiện tại");
         }
-        String url = contracts.saveSignature(image);
+        String url = "PAPER".equals(method) ? contracts.savePaperSignature(image) : contracts.saveSignature(image);
         var signature = new ContractSignature();
         signature.setContract(c);
         signature.setVersionNo(version);
@@ -288,6 +304,14 @@ public class ContractWorkflowService {
         return versions.findFirstByContractContractIdOrderByVersionNoDesc(c.getContractId())
                 .map(ContractVersion::getVersionNo)
                 .orElseThrow(() -> conflict("Hợp đồng chưa có phiên bản để ký hoặc yêu cầu sửa"));
+    }
+
+    private int latestSigningVersion(RentalContract c, Integer expectedVersion) {
+        int version = latestVersion(c);
+        if (expectedVersion != null && expectedVersion != version) {
+            throw conflict("Phiên bản hợp đồng đã thay đổi, hãy tải lại và xem bản mới trước khi ký");
+        }
+        return version;
     }
 
     private void saveVersion(RentalContract c, int versionNo, String reason, Integer actorId) {

@@ -16,6 +16,9 @@ public interface ContractSignatureRepository extends JpaRepository<ContractSigna
     Optional<ContractSignature> findFirstByContractContractIdAndPartyAndAddendumIdIsNullOrderByVersionNoDesc(
             Integer contractId, String party);
 
+    Optional<ContractSignature> findByContractContractIdAndVersionNoAndAddendumIdIsNullAndParty(
+            Integer contractId, Integer versionNo, String party);
+
     List<ContractSignature> findByContractContractIdAndAddendumId(Integer contractId, Integer addendumId);
 
     List<ContractSignature> findByContractContractIdAndAddendumIdIsNotNull(Integer contractId);

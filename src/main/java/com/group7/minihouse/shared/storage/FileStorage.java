@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class FileStorage {
 
+    private static final long SIGNED_SCAN_MAX_BYTES = 5L * 1024 * 1024;
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
     private static final Pattern SAFE_FOLDER = Pattern.compile("[a-z0-9-]+");
 
@@ -31,16 +32,28 @@ public class FileStorage {
 
     /** Luu anh PNG/JPEG/WebP toi da maxBytes. Tra ve ten file da luu (vd "3f2a....png"). */
     public String saveImage(String folder, byte[] data, long maxBytes) {
+        return saveImage(folder, data, maxBytes, true);
+    }
+
+    /** Ảnh tài liệu ký tay chỉ nhận PNG hoặc JPEG, tối đa 5 MB. */
+    public String saveSignedScan(String folder, byte[] data) {
+        return saveImage(folder, data, SIGNED_SCAN_MAX_BYTES, false);
+    }
+
+    private String saveImage(String folder, byte[] data, long maxBytes, boolean allowWebp) {
         if (data == null || data.length == 0) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "File rỗng");
         }
         if (data.length > maxBytes) {
             throw new BusinessException(HttpStatus.PAYLOAD_TOO_LARGE,
-                    "File quá lớn, tối đa " + (maxBytes / 1024) + " KB");
+                    "File quá lớn, tối đa " + (allowWebp ? (maxBytes / 1024) + " KB" : "5 MB"));
         }
         String ext = detectImageExtension(data);
-        if (ext == null) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "Chỉ nhận ảnh PNG, JPG hoặc WebP");
+        boolean pngHeaderComplete = "png".equals(ext) && data[4] == 13 && data[5] == 10
+                && data[6] == 26 && data[7] == 10;
+        if (allowWebp ? ext == null : !("jpg".equals(ext) || pngHeaderComplete)) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST,
+                    allowWebp ? "Chỉ nhận ảnh PNG, JPG hoặc WebP" : "Chỉ nhận ảnh PNG hoặc JPEG");
         }
         Path dir = folderPath(folder);
         String name = UUID.randomUUID() + "." + ext;

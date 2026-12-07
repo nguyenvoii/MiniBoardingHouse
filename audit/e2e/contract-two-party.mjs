@@ -19,6 +19,8 @@ const localDay = (offset) => {
 
 async function drawAndSign(p, suffix, confirm = false) {
   const pad = dialog(p);
+  const screenTab = pad.getByRole('tab', { name: 'Ký trên màn hình', exact: true });
+  if (await screenTab.count()) await screenTab.click();
   const canvas = pad.locator('canvas');
   await canvas.scrollIntoViewIfNeeded();
   const box = await canvas.boundingBox();

@@ -1,6 +1,8 @@
 package com.group7.minihouse.phi.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
+import com.group7.minihouse.shared.entity.ContractSignature;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -23,7 +25,17 @@ public final class ContractWorkflowDtos {
                                 String depositRefundConditions, LocalDate startDate, LocalDate endDate,
                                 String paymentMethod, String reason) {}
 
-    public record SignatureResponse(String party, LocalDateTime signedAt, String method) {}
+    public record SignatureResponse(String party, LocalDateTime signedAt, String method,
+                                    @JsonInclude(JsonInclude.Include.NON_NULL) Boolean hasPaperScan) {
+        public SignatureResponse(String party, LocalDateTime signedAt, String method) {
+            this(party, signedAt, method, null);
+        }
+
+        public static SignatureResponse from(ContractSignature signature) {
+            return new SignatureResponse(signature.getParty(), signature.getSignedAt(), signature.getMethod(),
+                    "PAPER".equals(signature.getMethod()) ? signature.getSignatureUrl() != null : null);
+        }
+    }
 
     public record VersionResponse(Integer versionNo, LocalDateTime createdAt, String reason, String contentSnapshot,
                                   List<SignatureResponse> signatures) {}

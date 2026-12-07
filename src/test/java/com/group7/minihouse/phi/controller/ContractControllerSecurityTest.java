@@ -3,6 +3,7 @@ package com.group7.minihouse.phi.controller;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -118,8 +119,8 @@ class ContractControllerSecurityTest {
                 .andExpect(status().isOk());
         mvc.perform(multipart(path).file(image).header("Authorization", bearer(3, "LANDLORD")))
                 .andExpect(status().isOk());
-        verify(workflow).signAsLandlord(eq(11), aryEq(bytes), eq(2), any());
-        verify(workflow).signAsLandlord(eq(11), aryEq(bytes), eq(3), any());
+        verify(workflow).signAsLandlord(eq(11), aryEq(bytes), isNull(), isNull(), eq(2), any());
+        verify(workflow).signAsLandlord(eq(11), aryEq(bytes), isNull(), isNull(), eq(3), any());
     }
 
     @Test
@@ -199,7 +200,32 @@ class ContractControllerSecurityTest {
         mvc.perform(multipart("/api/contracts/11/sign-in-person").file(image).header("Authorization", bearer))
                 .andExpect(status().isOk());
         verify(workflow).submit(eq(11), eq(1), any());
-        verify(workflow).signInPerson(eq(11), aryEq(bytes), eq(1), any());
+        verify(workflow).signInPerson(eq(11), aryEq(bytes), isNull(), isNull(), eq(1), any());
+    }
+
+    @Test
+    void cashierLamChungBangGiayNhungKhongKyBenChoThue() throws Exception {
+        String cashier = bearer(1, "CASHIER");
+        var image = new MockMultipartFile("image", "ban-ky.png", "image/png", new byte[] {1, 2});
+        mvc.perform(multipart("/api/contracts/11/landlord-sign").file(image).param("method", "PAPER")
+                .header("Authorization", cashier)).andExpect(status().isForbidden());
+        verifyNoInteractions(workflow);
+        mvc.perform(multipart("/api/contracts/11/sign-in-person").file(image).param("method", "PAPER")
+                .param("versionNo", "2")
+                .header("Authorization", cashier)).andExpect(status().isOk());
+        verify(workflow).signInPerson(eq(11), aryEq(image.getBytes()), eq("PAPER"), eq(2), eq(1), any());
+    }
+
+    @Test
+    void anhKyGiayCanDangNhapNhanVien() throws Exception {
+        String path = "/api/contracts/11/versions/1/paper-signatures/TENANT";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).header("Authorization", bearer(3, "TENANT", 22)))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+        when(service.paperSignature(11, 1, "TENANT")).thenThrow(BusinessException.notFound("Ảnh hợp đồng ký giấy"));
+        mvc.perform(get(path).header("Authorization", bearer(2, "MANAGER")))
+                .andExpect(status().isNotFound());
     }
 
     private String bearer(int userId, String role) {

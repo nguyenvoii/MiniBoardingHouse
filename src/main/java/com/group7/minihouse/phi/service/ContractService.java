@@ -39,6 +39,7 @@ import com.group7.minihouse.toan.service.MeterReadingService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -67,6 +68,7 @@ public class ContractService {
 
     public static final String SIGNATURE_FOLDER = "signatures";
     public static final String SIGNATURE_URL_PREFIX = "/api/contracts/signatures/";
+    public static final String PAPER_SIGNATURE_FOLDER = "contract-paper-signatures";
     static final long SIGNATURE_MAX_BYTES = 1024 * 1024;
     static final Set<String> LIVE = Set.of("ACTIVE", "EXPIRING_SOON");
     /** Khách còn chiếm phòng: hợp đồng hết hạn (EXPIRED) mà chưa trả phòng/chấm dứt vẫn phải kết thúc được. */
@@ -456,7 +458,9 @@ public class ContractService {
             l.addAll(Arrays.asList(c.getTemplate().getTermsContent().split("\\R")));
         }
         l.add("");
-        l.add("Trạng thái chữ ký điện tử: " + (c.getDigitalSignatureUrl() == null ? "Chưa ký" : "Đã ký"));
+        l.add("Trạng thái chữ ký bên thuê: " + (c.getDigitalSignatureUrl() == null ? "Chưa ký" : "Đã ký"));
+        l.add("Bên thuê (ký, ghi rõ họ tên)\n \n \n______________________________\n \n"
+                + "Bên cho thuê (ký, ghi rõ họ tên)\n \n \n______________________________");
         return l;
     }
 
@@ -490,25 +494,45 @@ public class ContractService {
 
     /** Luu anh chu ky; chi ky 1 lan (ky lai phai cham dut hop dong va lap moi). */
     @Transactional
-    public ContractResponse sign(Integer id, byte[] image, Integer actorId, String ip) {
+    public ContractResponse sign(Integer id, byte[] image, String method, Integer actorId, String ip) {
+        boolean paper = isPaperMethod(method);
         RentalContract c = liveContract(id);
         if (c.getDigitalSignatureUrl() != null) {
             throw conflict("Hợp đồng đã được ký");
         }
-        String url = saveSignature(image);
-        latestTenantSignature(id)
-                .filter(signature -> "LEGACY".equals(signature.getMethod()) || isAwaitingTenantImage(signature))
-                .ifPresent(signature -> {
-                    signature.setSignatureUrl(url);
-                    if (!"LEGACY".equals(signature.getMethod())) {
-                        signature.setMethod("IN_PERSON");
-                        signature.setWitnessUser(actorId == null ? null : em.getReference(User.class, actorId));
-                        signature.setSignedAt(LocalDateTime.now());
-                        signature.setIp(ip);
-                    }
-                });
-        setTenantSignatureUrl(c, url, actorId, ip);
+        var awaiting = latestTenantSignature(id)
+                .filter(signature -> isAwaitingTenantImage(signature) || (!paper && "LEGACY".equals(signature.getMethod())));
+        if (paper && awaiting.isEmpty()) {
+            throw conflict("Hợp đồng không ở trạng thái chờ bổ sung ảnh chữ ký khách thuê");
+        }
+        String url = paper ? savePaperSignature(image) : saveSignature(image);
+        awaiting.ifPresent(signature -> {
+            signature.setSignatureUrl(url);
+            if (paper || !"LEGACY".equals(signature.getMethod())) {
+                signature.setMethod(paper ? "PAPER" : "IN_PERSON");
+                signature.setWitnessUser(actorId == null ? null : em.getReference(User.class, actorId));
+                signature.setSignedAt(LocalDateTime.now());
+                signature.setIp(ip);
+            }
+        });
+        setTenantSignatureUrl(c, paper ? paperSignatureUrl(id, awaiting.orElseThrow().getVersionNo(), "TENANT") : url,
+                actorId, ip);
         return toResponse(c);
+    }
+
+    @Transactional
+    public ContractResponse sign(Integer id, byte[] image, Integer actorId, String ip) {
+        return sign(id, image, "PAD", actorId, ip);
+    }
+
+    static boolean isPaperMethod(String method) {
+        if ("PAPER".equals(method)) {
+            return true;
+        }
+        if (method == null || "PAD".equals(method)) {
+            return false;
+        }
+        throw bad("Phương thức ký phải là PAPER hoặc PAD");
     }
 
     void setTenantSignatureUrl(RentalContract c, String url, Integer actorId, String ip) {
@@ -519,17 +543,41 @@ public class ContractService {
 
     String saveSignature(byte[] image) {
         String name = fileStorage.saveImage(SIGNATURE_FOLDER, image, SIGNATURE_MAX_BYTES);
+        deleteSignatureOnRollback(SIGNATURE_FOLDER, name);
+        return SIGNATURE_URL_PREFIX + name;
+    }
+
+    String savePaperSignature(byte[] image) {
+        String name = fileStorage.saveSignedScan(PAPER_SIGNATURE_FOLDER, image);
+        deleteSignatureOnRollback(PAPER_SIGNATURE_FOLDER, name);
+        // Chữ ký giấy giữ tên tệp nội bộ. API tìm tệp theo hợp đồng, phiên bản và bên ký.
+        return name;
+    }
+
+    @Transactional(readOnly = true)
+    public Path paperSignature(Integer id, Integer versionNo, String party) {
+        return signatures.findByContractContractIdAndVersionNoAndAddendumIdIsNullAndParty(id, versionNo, party)
+                .filter(signature -> "PAPER".equals(signature.getMethod()))
+                .map(ContractSignature::getSignatureUrl)
+                .flatMap(name -> fileStorage.find(PAPER_SIGNATURE_FOLDER, name))
+                .orElseThrow(() -> BusinessException.notFound("Ảnh hợp đồng ký giấy"));
+    }
+
+    static String paperSignatureUrl(Integer id, Integer versionNo, String party) {
+        return "/api/contracts/" + id + "/versions/" + versionNo + "/paper-signatures/" + party;
+    }
+
+    private void deleteSignatureOnRollback(String folder, String name) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCompletion(int status) {
                     if (status == STATUS_ROLLED_BACK) {
-                        fileStorage.delete(SIGNATURE_FOLDER, name);
+                        fileStorage.delete(folder, name);
                     }
                 }
             });
         }
-        return SIGNATURE_URL_PREFIX + name;
     }
 
     /** Nguoi thue chi duoc ky hop dong cua minh. */
@@ -909,7 +957,7 @@ public class ContractService {
         Map<Integer, List<SignatureResponse>> signatureViews = new HashMap<>();
         for (var signature : signatures.findLatestContractSignatures(ids)) {
             signatureViews.computeIfAbsent(signature.getContract().getContractId(), id -> new ArrayList<>())
-                    .add(new SignatureResponse(signature.getParty(), signature.getSignedAt(), signature.getMethod()));
+                    .add(SignatureResponse.from(signature));
         }
         Map<Integer, ContractChangeRequest> openRequests = new HashMap<>();
         for (var request : changeRequests.findByContractContractIdInAndStatusOrderByRequestIdDesc(ids, "OPEN")) {
