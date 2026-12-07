@@ -172,6 +172,7 @@ class MaintenanceServiceTest {
             when(feeItems.existsBySourceRequestId(3)).thenReturn(true);
             return Optional.of(40);
         });
+        when(billing.willBeCharged(3)).thenReturn(true);
 
         var response = service.confirmCharge(3, 5);
         assertTrue(response.billed());
@@ -179,6 +180,29 @@ class MaintenanceServiceTest {
         assertEquals(HttpStatus.CONFLICT,
                 assertThrows(BusinessException.class, () -> service.confirmCharge(3, 5)).getStatus());
         verify(billing).addRepairCharge(3, 5);
+    }
+
+    @Test
+    void confirmCharge_khongCoHopDongDeThu_409VaKhongGhiXacNhan() {
+        request.setChargeTo("TENANT");
+        request.setStatus("RESOLVED");
+        log.setRepairCost(BigDecimal.TEN);
+        when(logs.findFirstByRequest_RequestIdOrderByMaintenanceLogIdDesc(3)).thenReturn(Optional.of(log));
+        User actor = new User();
+        actor.setUserId(5);
+        when(em.getReference(User.class, 5)).thenReturn(actor);
+        when(billing.addRepairCharge(3, 5)).thenReturn(Optional.empty());
+        when(billing.willBeCharged(3)).thenReturn(false);
+        assertEquals(HttpStatus.CONFLICT,
+                assertThrows(BusinessException.class, () -> service.confirmCharge(3, 5)).getStatus());
+    }
+
+    @Test
+    void setCharge_yeuCauDaDongNhungChuaXacNhan_doiDuoc() {
+        request.setStatus("CLOSED");
+        request.setChargeTo("LANDLORD");
+        var response = service.setCharge(3, new SetChargeRequest("TENANT", "Khách làm hỏng thiết bị"), 5);
+        assertEquals("TENANT", response.chargeTo());
     }
 
     @Test

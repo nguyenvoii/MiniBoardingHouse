@@ -292,7 +292,7 @@ public class MaintenanceService {
     @Transactional
     public MaintenanceResponse setCharge(Integer id, SetChargeRequest req, Integer actorId) {
         MaintenanceRequest request = findForUpdate(id);
-        if (!Set.of("OPEN", "ASSIGNED", "IN_PROGRESS", "RESOLVED").contains(request.getStatus())
+        if (!Set.of("OPEN", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "CLOSED").contains(request.getStatus())
                 || request.getChargeConfirmedAt() != null) {
             throw new BusinessException(HttpStatus.CONFLICT, "Không thể đổi bên chịu phí ở trạng thái hiện tại");
         }
@@ -333,6 +333,11 @@ public class MaintenanceService {
         request.setChargeConfirmedBy(em.getReference(User.class, actorId));
         request.setChargeConfirmedAt(LocalDateTime.now(clock));
         billingService.addRepairCharge(id, actorId);
+        if (!billingService.willBeCharged(id)) {
+            // Rollback xác nhận: không có hợp đồng đúng khách + phòng để thu, nếu im lặng khoản sẽ không bao giờ lên hóa đơn
+            throw new BusinessException(HttpStatus.CONFLICT,
+                    "Không có hợp đồng đang hiệu lực của đúng khách và phòng này để tính khoản sửa chữa");
+        }
         return response(request, log);
     }
 

@@ -81,6 +81,17 @@ try {
   assert.ok(inv, 'hóa đơn phát hành');
   assert.equal(Number(inv.totalAmount), base + 200000, 'hóa đơn gồm tiền sửa chữa');
   log('E. hóa đơn phát hành tổng', inv.totalAmount);
+  // F. Đóng yêu cầu trước khi chọn bên chịu phí vẫn chọn được; kỳ đã phát hành thì khoản chờ (billed=false) chứ không mất
+  const f = await create(`Hỏng ổ khóa ${fx.month}`);
+  await api('PATCH', `/api/maintenance-requests/${f.requestId}/assign`, { staffId: 1 });
+  await api('PATCH', `/api/maintenance-requests/${f.requestId}/start`);
+  await api('PATCH', `/api/maintenance-requests/${f.requestId}/resolve`, { repairCost: 120000 });
+  await api('PATCH', `/api/maintenance-requests/${f.requestId}/close`);
+  await api('PUT', `/api/maintenance/${f.requestId}/charge`, { chargeTo: 'TENANT', reason: 'Khách làm mất chìa, phải thay ổ' });
+  const pend = await api('POST', `/api/maintenance/${f.requestId}/confirm-charge`);
+  assert.equal(pend.chargeConfirmed, true); assert.equal(pend.billed, false, 'kỳ đã phát hành không bị sửa, khoản chờ kỳ sau/quyết toán');
+  assert.equal(lines(f.requestId), 0);
+  log('F. đóng trước vẫn chọn được bên chịu phí; kỳ đã phát hành -> chờ (billed=false), không sửa kỳ cũ');
   console.log('PASS repair-charge-api');
 } finally {
   await s.browser.close();

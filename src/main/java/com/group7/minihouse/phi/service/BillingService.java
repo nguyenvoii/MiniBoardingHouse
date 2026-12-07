@@ -620,6 +620,13 @@ public class BillingService {
         return Optional.empty();
     }
 
+    /** Khoản đã có dòng hóa đơn, hoặc còn thu được ở kỳ tính tiền sau / lúc quyết toán. */
+    @Transactional(readOnly = true)
+    public boolean willBeCharged(Integer requestId) {
+        return itemRepo.existsBySourceRequestId(requestId)
+                || !repairQuery("and r.requestId = :request").setParameter("request", requestId).getResultList().isEmpty();
+    }
+
     private boolean hasInvoicesInPeriod(Integer periodId) {
         return em.createQuery("select count(i) from Invoice i "
                         + "where i.calculatedFee.billingPeriod.billingPeriodId = :p", Long.class)
