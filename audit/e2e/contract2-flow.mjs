@@ -6,9 +6,8 @@ const s = await start();
 const { page, api, goto } = s;
 const iso = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 
-async function drawAndSign(p, path, confirm = false) {
-  const pad = p.locator('dialog[open]').last();
-  const canvas = pad.locator('canvas');
+async function drawAndSign(pad, p, path, confirm = false) {
+  const canvas = pad.getByLabel('Vùng ký tên', { exact: true });
   await canvas.scrollIntoViewIfNeeded();
   const box = await canvas.boundingBox();
   assert.ok(box, 'hiện khung chữ ký');
@@ -19,10 +18,11 @@ async function drawAndSign(p, path, confirm = false) {
   await p.mouse.up();
   const saved = p.waitForResponse((r) => new URL(r.url()).pathname === path && r.request().method() === 'POST');
   await pad.getByRole('button', { name: 'Lưu chữ ký', exact: true }).click();
-  if (confirm) await p.getByRole('button', { name: 'Đồng ý ký', exact: true }).click();
+  if (confirm) await p.getByRole('dialog', { name: 'Xác nhận chữ ký', exact: true })
+    .getByRole('button', { name: 'Đồng ý ký', exact: true }).click();
   const signed = await saved;
   assert.equal(signed.status(), 200, `lưu chữ ký qua ${path}`);
-  await canvas.waitFor({ state: 'hidden' });
+  await pad.waitFor({ state: 'detached' });
   return (await signed.json()).data;
 }
 
@@ -48,11 +48,11 @@ const t = await openAs(s, tTok, { width: 420, height: 900 });
 await t.page.goto(`${base}/#/me/contracts`); await t.page.waitForLoadState('networkidle');
 const card = t.page.locator('section.panel').filter({ has: t.page.getByText(signContract.contractCode, { exact: true }) });
 await card.getByRole('button', { name: 'Ký hợp đồng', exact: true }).click();
-const sd = t.page.locator('dialog[open]').last();
-await sd.getByRole('button', { name: 'Lưu chữ ký' }).click();
+const sd = t.page.getByRole('dialog', { name: /^Ký hợp đồng(?: · Phiên bản \d+)?$/, includeHidden: true });
+await sd.getByRole('button', { name: 'Lưu chữ ký', exact: true }).click();
 await sd.getByText('Hãy ký vào khung trước khi lưu.').waitFor(); // chưa ký thì không lưu
 const signPath = `/api/me/contracts/${signContract.contractId}/sign`;
-assert.equal((await drawAndSign(t.page, signPath, true)).status, 'PENDING_LANDLORD_SIGN');
+assert.equal((await drawAndSign(sd, t.page, signPath, true)).status, 'PENDING_LANDLORD_SIGN');
 await card.getByText('Bạn đã ký, đang chờ chủ trọ ký', { exact: true }).waitFor();
 const { contract: signed } = await api('GET', path);
 assert.ok(signed.digitalSignatureUrl, 'chữ ký lưu trong DB');
@@ -71,7 +71,9 @@ assert.ok([403, 404].includes((await signApi(oTok)).status()), 'khách khác kh�
 await goto(`/contracts?open=${signContract.contractId}`);
 await page.getByRole('dialog', { name: `Hợp đồng ${signContract.contractCode}`, exact: true })
   .getByRole('button', { name: 'Chủ trọ ký', exact: true }).click();
-assert.equal((await drawAndSign(page, `${path}/landlord-sign`)).status, 'ACTIVE');
+const landlordPad = page.getByRole('dialog', { name: 'Chủ trọ ký', exact: true, includeHidden: true });
+await landlordPad.getByRole('tab', { name: 'Ký trên màn hình', exact: true }).click();
+assert.equal((await drawAndSign(landlordPad, page, `${path}/landlord-sign`)).status, 'ACTIVE');
 assert.equal((await api('GET', `/api/chi/rooms/${signRoom.roomId}`)).status, 'RENTED');
 await t.page.reload();
 await card.getByText('Đang hiệu lực', { exact: true }).waitFor();

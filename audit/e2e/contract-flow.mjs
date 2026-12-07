@@ -6,6 +6,7 @@ const s = await start();
 const { page, api, goto, status } = s;
 const toast = (t) => page.getByText(t).first().waitFor();
 const response = (p, path) => p.waitForResponse((r) => new URL(r.url()).pathname === path && r.request().method() === 'POST');
+const sendConfirmation = page.getByRole('dialog', { name: 'Gửi hợp đồng cho khách', exact: true, includeHidden: true });
 
 // ---------- UC40 mẫu hợp đồng
 const tplName = `Mẫu E2E ${tag}`;
@@ -52,18 +53,22 @@ await page.getByLabel('Phạt trễ hạn (₫/ngày)').fill('15000');
 await page.getByLabel('Mẫu hợp đồng', { exact: true }).selectOption({ label: `${tplName} (sửa)` });
 await page.getByLabel('Điều khoản điện', { exact: true }).fill('Điện theo công tơ riêng');
 await page.getByLabel('Điều khoản nước', { exact: true }).fill('Nước theo công tơ riêng');
-// Thiếu phương thức thanh toán để wizard lưu nháp, rồi sửa và gửi ở chi tiết hợp đồng.
+// Lưu nháp thiếu phương thức thanh toán, xác nhận gửi để kiểm lỗi, rồi sửa ở chi tiết hợp đồng.
 const created = response(page, '/api/contracts');
-const incomplete = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/submit') && r.request().method() === 'POST');
-await page.getByRole('button', { name: 'Lập hợp đồng và tiếp tục' }).click();
+await page.getByRole('button', { name: 'Lập hợp đồng và tiếp tục', exact: true }).click();
 const creation = await created;
 assert.equal(creation.status(), 200);
 const { contractId } = (await creation.json()).data;
-const conflict = await incomplete;
+const [conflict] = await Promise.all([
+  response(page, `/api/contracts/${contractId}/submit`),
+  sendConfirmation.getByRole('button', { name: 'Gửi hợp đồng', exact: true }).click(),
+]);
 assert.equal(conflict.status(), 409);
 const { message } = await conflict.json();
 assert.match(message, /Phương thức thanh toán/);
-await page.getByText(message, { exact: true }).waitFor();
+await sendConfirmation.getByRole('alert').getByText(message, { exact: true }).waitFor();
+await sendConfirmation.getByRole('button', { name: 'Hủy bỏ', exact: true }).click();
+await sendConfirmation.waitFor({ state: 'detached' });
 const { contract: c } = await api('GET', `/api/contracts/${contractId}`);
 assert.ok(c, 'hợp đồng có trong DB');
 assert.equal(c.status, 'DRAFT');
@@ -120,7 +125,7 @@ log('UC45 PDF OK');
 const path = `/api/contracts/${c.contractId}`;
 const submission = response(page, `${path}/submit`);
 await dlg.getByRole('button', { name: 'Gửi khách' }).click();
-await page.getByRole('dialog', { name: 'Gửi hợp đồng cho khách', exact: true }).getByRole('button', { name: 'Gửi hợp đồng', exact: true }).click();
+await sendConfirmation.getByRole('button', { name: 'Gửi hợp đồng', exact: true }).click();
 const submitted = await submission;
 assert.equal(submitted.status(), 200);
 assert.equal((await submitted.json()).data.contract.status, 'PENDING_TENANT_SIGN');

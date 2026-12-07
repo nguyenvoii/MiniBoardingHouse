@@ -7,6 +7,7 @@ const { page, api, goto } = s;
 const shots = process.env.SCREENSHOT_DIR ?? `audit/e2e/artifacts/contract-two-party-${tag}`;
 const dialog = (p = page) => p.locator('dialog[open]').last();
 const click = (scope, name) => scope.getByRole('button', { name, exact: true }).click();
+const sendConfirmation = page.getByRole('dialog', { name: 'Gửi hợp đồng cho khách', exact: true, includeHidden: true });
 const screenshot = (p, name, mask = []) => p.screenshot({ path: `${shots}/${name}.png`, fullPage: true, mask });
 const response = (p, suffix, method = 'POST') => p.waitForResponse((r) =>
   new URL(r.url()).pathname.endsWith(suffix) && r.request().method() === method);
@@ -81,12 +82,18 @@ try {
   await page.getByLabel('Mẫu hợp đồng', { exact: true }).selectOption(String(tpl.templateId));
   await screenshot(page, 'a2-lap-hop-dong');
   const creation = response(page, '/api/contracts');
-  const incomplete = response(page, '/submit');
   await click(page, 'Lập hợp đồng và tiếp tục');
   const cA = (await (await creation).json()).data;
-  const conflict = await incomplete;
+  const [conflict] = await Promise.all([
+    response(page, `/api/contracts/${cA.contractId}/submit`),
+    click(sendConfirmation, 'Gửi hợp đồng'),
+  ]);
   assert.equal(conflict.status(), 409);
-  await page.getByText((await conflict.json()).message, { exact: true }).waitFor();
+  await sendConfirmation.getByRole('alert').getByText((await conflict.json()).message, { exact: true }).waitFor();
+  await click(sendConfirmation, 'Hủy bỏ');
+  await sendConfirmation.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Sửa điều khoản', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Lập hợp đồng và tiếp tục', exact: true }).count(), 0);
   assert.equal((await contract(cA.contractId)).status, 'DRAFT');
   assert.equal((await api('GET', `/api/chi/rooms/${roomA.roomId}`)).status, 'VACANT');
   assert.ok((await api('GET', '/api/contracts/occupied-room-ids')).includes(roomA.roomId));
@@ -102,7 +109,7 @@ try {
   await click(dialog(), 'Lưu');
   await page.getByText('Đã lưu điều khoản', { exact: true }).waitFor();
   await click(page, 'Gửi khách');
-  await page.getByRole('dialog', { name: 'Gửi hợp đồng cho khách', exact: true }).getByRole('button', { name: 'Gửi hợp đồng', exact: true }).click();
+  await click(sendConfirmation, 'Gửi hợp đồng');
   const account = page.getByRole('dialog', { name: 'Đã cấp tài khoản', exact: true });
   const tempA = account.locator('dd').last();
   assert.ok(await tempA.innerText());
@@ -141,7 +148,7 @@ try {
   await api('PUT', `${path}/utility-terms`, { electricTerms: 'Điện theo công tơ', waterTerms: 'Nước theo công tơ' });
   await goto(`/contracts?open=${cB.contractId}`);
   await click(dialog(), 'Gửi khách');
-  await page.getByRole('dialog', { name: 'Gửi hợp đồng cho khách', exact: true }).getByRole('button', { name: 'Gửi hợp đồng', exact: true }).click();
+  await click(sendConfirmation, 'Gửi hợp đồng');
   const remoteAccount = page.getByRole('dialog', { name: 'Đã cấp tài khoản cho khách', exact: true });
   const password = await remoteAccount.locator('dd').innerText();
   assert.ok(password);

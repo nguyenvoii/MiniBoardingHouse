@@ -79,9 +79,13 @@ export async function paymentsPage(view: HTMLElement): Promise<void> {
   scope.addEventListener('change', () => { state.all = scope.value === 'all'; void load(); });
   const more = h('button', { class: 'btn secondary', style: 'margin:12px' }, 'Tải thêm giao dịch cũ hơn');
   more.addEventListener('click', () => busy(more, async () => { state.page++; await load(true); }));
+  let loadSeq = 0;
   const load = async (append = false) => {
+    // Hai lần tải chồng nhau (đổi bộ lọc nhanh) không được cộng dồn vào nhau: chỉ lượt mới nhất được ghi kết quả
+    const mine = ++loadSeq;
     if (!append) { state.page = 0; loaded = []; }
     const r = await api.get<Page<Payment>>(`/api/payments?status=${state.status}&keyword=${encodeURIComponent(state.keyword)}&page=${state.page}&size=${PAGE}`);
+    if (mine !== loadSeq) return;
     loaded = [...loaded, ...r.items];
     const hasMore = r.page + 1 < r.totalPages;
     const items = state.all ? loaded : loaded.filter((x) => x.paymentDate.startsWith(month));

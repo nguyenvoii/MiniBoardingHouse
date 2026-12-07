@@ -24,6 +24,9 @@ assert.match(text.replace(/\./g, ''), new RegExp(String(inv.remainingAmount)), '
 await row.click();
 let dlg = page.getByRole('dialog').last();
 await dlg.getByText(/quá hạn|ngày/i).first().waitFor();
+const debtDetail = page.getByRole('dialog', { name: `Công nợ ${fx.room.roomCode} · ${fx.tenant.fullName}`, exact: true, includeHidden: true });
+await debtDetail.locator('.dlg-foot').getByRole('button', { name: 'Đóng', exact: true }).click();
+await debtDetail.waitFor({ state: 'detached' });
 log('UC93/96/97 công nợ + quá hạn OK');
 // tính lại nhiều lần không nhân đôi (UC95)
 await api('POST', '/api/debts/recalculate'); await api('POST', '/api/debts/recalculate');
@@ -33,18 +36,21 @@ assert.equal(JSON.stringify(again.totalDebt ?? again.debtAmount ?? again.amount)
 // ---------- UC99/UC82 nhắc nợ: gửi vào ứng dụng của khách, không gửi trùng trong ngày
 const countNotifs = async () => (await s.raw('GET', '/api/me/notifications?size=50', undefined, tTok).then((r) => r.json())).data.items.filter((n) => /nợ|quá hạn|nhac|qua han/i.test(n.title + n.content)).length;
 const n0 = await countNotifs();
-await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
-await goto('/billing'); await goto('/debts'); await page.waitForTimeout(1500);
-const run1 = page.waitForResponse((r) => r.url().includes('/api/debts/reminders/run') && r.request().method() === 'POST');
-await page.getByRole('button', { name: 'Gửi nhắc nợ' }).click();
-await page.getByRole('dialog', { name: 'Gửi nhắc nợ hàng loạt', exact: true }).getByRole('button', { name: 'Gửi nhắc nợ', exact: true }).click();
-const r1 = (await (await run1).json()).data;
+const sendReminder = async () => {
+  const confirm = page.getByRole('dialog', { name: 'Gửi nhắc nợ hàng loạt', exact: true, includeHidden: true });
+  await page.locator('.page-head .page-actions').getByRole('button', { name: 'Gửi nhắc nợ', exact: true }).click();
+  const [sent] = await Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === '/api/debts/reminders/run' && r.request().method() === 'POST'),
+    confirm.getByRole('button', { name: 'Gửi nhắc nợ', exact: true }).click(),
+  ]);
+  assert.ok(sent.ok(), await sent.text());
+  await confirm.waitFor({ state: 'detached' });
+  return (await sent.json()).data;
+};
+const r1 = await sendReminder();
 const n1 = await countNotifs();
 assert.ok(n1 > n0, `khách nhận được nhắc nợ (trước ${n0}, sau ${n1}, đã gửi ${JSON.stringify(r1)})`);
-const run2 = page.waitForResponse((r) => r.url().includes('/api/debts/reminders/run') && r.request().method() === 'POST');
-await page.getByRole('button', { name: 'Gửi nhắc nợ' }).click();
-await page.getByRole('dialog', { name: 'Gửi nhắc nợ hàng loạt', exact: true }).getByRole('button', { name: 'Gửi nhắc nợ', exact: true }).click();
-await run2;
+await sendReminder();
 if ((await countNotifs()) !== n1) console.log('NOTIFS', JSON.stringify((await s.raw('GET', '/api/me/notifications?size=50', undefined, tTok).then((r) => r.json())).data.items.map((n) => [n.title, n.createdAt])));
 assert.equal(await countNotifs(), n1, 'chạy lại không gửi trùng');
 log('UC99 nhắc nợ + chống trùng OK');

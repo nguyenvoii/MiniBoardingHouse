@@ -11,6 +11,11 @@ const artifacts = new URL(`./artifacts/confirmations-${tag}/`, import.meta.url);
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const click = (scope, name) => button(scope, name).click();
 const dlg = (name) => page.getByRole('dialog', { name, exact: true });
+const closeDetail = async (name) => {
+  const detail = page.getByRole('dialog', { name, exact: true, includeHidden: true });
+  await click(detail.locator('.dlg-head'), 'Đóng');
+  await detail.waitFor({ state: 'detached' });
+};
 const row = (subject) => page.getByRole('row').filter({ hasText: subject });
 const get = (path) => api('GET', path);
 const visit = async (hash) => {
@@ -30,7 +35,7 @@ const waitWrite = (test) => page.waitForResponse((res) =>
 
 async function runCase(test, index) {
   const label = test.title;
-  const dialog = dlg(label);
+  const dialog = page.getByRole('dialog', { name: label, exact: true, includeHidden: true });
   const before = await test.read();
   test.checkBefore?.(before);
   const startCancel = requests.length;
@@ -51,7 +56,7 @@ async function runCase(test, index) {
   if (test.cancel === 'Escape') await page.keyboard.press('Escape');
   else if (test.cancel === 'backdrop') await page.mouse.click(2, 2);
   else await click(dialog, test.cancel ?? 'Hủy bỏ');
-  await dialog.waitFor({ state: 'hidden' });
+  await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await test.read(), before, `${label}: API phải trả trạng thái cũ sau khi hủy`);
   assert.deepEqual(requests.slice(startCancel), [], `${label}: mở/hủy không được gửi request ghi`);
 
@@ -84,7 +89,7 @@ async function runCase(test, index) {
     expectedWrites.push(expectedWrites[0]);
   }
   assert.ok(result.ok(), `${label}: ${result.status()} ${(await result.text()).slice(0, 300)}`);
-  await dialog.waitFor({ state: 'hidden' });
+  await dialog.waitFor({ state: 'detached' });
   const after = await test.read();
   assert.deepEqual(requests.slice(startConfirm), expectedWrites, `${label}: chỉ gửi lượt ghi đã xác nhận`);
   test.check(after, before);
@@ -145,7 +150,7 @@ try {
   const tenantLogin = (password) => raw('POST', loginPath, { identifier: fx.phone, password });
   const loginOk = async (password) => (await tenantLogin(password)).ok();
   const description = `Yêu cầu kiểm tra van nước ${tag}`;
-  const repair = await raw('POST', '/api/me/maintenance-requests', { category: 'WATER_ISSUE', description }, tenantAuth);
+  const repair = await raw('POST', '/api/me/maintenance-requests', { roomId: fx.room.roomId, category: 'WATER_ISSUE', description }, tenantAuth);
   assert.ok(repair.ok(), 'Dựng yêu cầu sửa chữa của khách');
   const { requestId } = (await repair.json()).data;
   const ticketPath = `/api/maintenance-requests/${requestId}`;
@@ -165,7 +170,7 @@ try {
 
   const meterPeriods = await get('/api/meter-periods?propertyId=1');
   const billPeriods = await get('/api/billing/periods?propertyId=1');
-  const meterMonth = Array.from({ length: 36 }, (_, i) => `${2035 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, '0')}`)
+  const meterMonth = Array.from({ length: 240 }, (_, i) => `${2038 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, '0')}`)
     .find((m) => !meterPeriods.some((p) => p.startDate.slice(0, 7) <= m && m <= p.endDate.slice(0, 7))
       && !billPeriods.some((b) => b.monthYear === m));
   assert.ok(meterMonth, 'Có tháng riêng cho bộ fixture chỉ số');
@@ -200,17 +205,31 @@ try {
       open: async () => click(await openContract(draft), 'Hủy'),
       ...prepared(), code: { label: 'Gõ lại mã hợp đồng để xác nhận', value: draft.contractCode }, screenshot: 'huy-hop-dong',
       read: async () => (await get(draftPath)).contract.status, checkBefore: checkEq('DRAFT'), check: checkEq('CANCELLED'),
+      cleanup: async () => {
+        const name = `Hợp đồng ${draft.contractCode}`;
+        await dlg(name).getByText('Đã hủy', { exact: true }).waitFor();
+        await closeDetail(name);
+      },
     },
     {
       title: 'Hủy khoản phát sinh', confirm: 'Xác nhận hủy khoản', subjects: [charge.description, fx.room.roomCode],
       method: 'POST', path: `${chargePath}/${charge.chargeId}/cancel`,
       open: async () => click(await openContract(fx.contract), `Hủy khoản ${charge.description}`),
       ...prepared(), read: chargeStatus, checkBefore: checkEq('BILLED'), check: checkEq('CANCELLED'),
+      cleanup: () => closeDetail(`Hợp đồng ${fx.contract.contractCode}`),
     },
     {
-      title: 'Từ chối yêu cầu sửa chữa', confirm: 'Từ chối yêu cầu', subjects: [description, fx.room.roomCode],
+      title: 'Từ chối yêu cầu sửa chữa', confirm: 'Từ chối yêu cầu', subjects: [`#${requestId}`, description, fx.room.roomCode],
       method: 'POST', path: `/api/maintenance/${requestId}/reject`, cancel: 'Escape', focus: 'Hủy bỏ',
-      open: async () => { await visit('/maintenance'); await row(description).click(); await click(dlg(`Sự cố phòng ${fx.room.roomCode}`), 'Từ chối'); },
+      open: async () => {
+        const detail = dlg(`Sự cố phòng ${fx.room.roomCode}`);
+        if (!(await detail.isVisible())) {
+          await visit('/maintenance');
+          await page.getByLabel('Lọc theo trạng thái sự cố', { exact: true }).selectOption('OPEN');
+          await row(fx.room.roomCode).filter({ has: page.getByRole('cell', { name: description, exact: true }) }).click();
+        }
+        await click(detail, 'Từ chối');
+      },
       fill: (d) => d.getByLabel('Lý do từ chối', { exact: true }).fill(reason),
       read: async () => { const t = await get(ticketPath); return [t.status, t.rejectReason, t.billed]; },
       checkBefore: (state) => assert.equal(state[0], 'OPEN'), check: (state) => assert.deepEqual(state, ['REJECTED', reason, false]),
@@ -228,6 +247,7 @@ try {
         const password = await credentials.locator('dd').last().innerText();
         assert.ok(await loginOk(password), 'Mật khẩu tạm mới đăng nhập được');
         await click(credentials, 'Xong');
+        await closeDetail(fx.tenant.fullName);
       },
     },
     {

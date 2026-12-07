@@ -296,7 +296,8 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
             electricTerms: electric.value.trim(), waterTerms: water.value.trim(), serviceTerms: service.value.trim(),
           });
         }
-        await submitContract(c);
+        if (body.isConnected) paint();
+        await submitContract(st.contract);
       } catch (e) {
         if (st.contract) { workflowError = contractError(e); if (body.isConnected) paint(); }
         else err.replaceChildren(formError(contractError(e)));
