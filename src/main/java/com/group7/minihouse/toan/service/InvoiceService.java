@@ -309,6 +309,7 @@ public class InvoiceService {
         BigDecimal discount = nz(fee.getDiscountAmount());
         BigDecimal total = inv.getTotalAmount();
         addStatementAmount(lines, "Chênh lệch so với tổng hóa đơn", null, total.subtract(itemTotal));
+        // Tạm tính = Tổng + Giảm trừ để Tạm tính − Giảm trừ = Tổng luôn đúng, kể cả khi có dòng chênh lệch
         boolean cancelled = "CANCELLED".equals(inv.getPaymentStatus());
         int scanCount = scanRepo.countByInvoiceInvoiceId(inv.getInvoiceId());
         return new InvoiceStatement(shared ? null : statementLandlord(property), property.getPropertyName(),
@@ -316,7 +317,7 @@ public class InvoiceService {
                 shared ? null : fee.getRoom().getRoomCode(), shared ? null : fee.getContract().getContractCode(),
                 inv.getInvoiceCode(), inv.getIssueDate(), inv.getDueDate(),
                 "Tiền phòng tháng " + period, "Điện nước tháng " + period, List.copyOf(lines),
-                itemTotal.add(discount), discount, total, VietnameseMoneyWords.read(total),
+                total.add(discount), discount, total, VietnameseMoneyWords.read(total),
                 calculator.paidOf(inv), calculator.remainingOf(inv), inv.getPaymentStatus(),
                 cancelled ? null : receivingAccount(property.getPropertyId()), scanCount > 0, staff ? scanCount : null);
     }
@@ -329,8 +330,10 @@ public class InvoiceService {
     }
 
     private InvoiceStatement.ReceivingAccount receivingAccount(Integer propertyId) {
-        return bankAccounts.findActiveByProperty(propertyId).stream()
-                .filter(b -> Boolean.TRUE.equals(b.getIsDefault())).findFirst()
+        var active = bankAccounts.findActiveByProperty(propertyId);
+        // Ưu tiên tài khoản mặc định, không có thì lấy tài khoản đang dùng đầu tiên (dialog QR cũng chọn như vậy)
+        return active.stream().filter(b -> Boolean.TRUE.equals(b.getIsDefault())).findFirst()
+                .or(() -> active.stream().findFirst())
                 .map(b -> new InvoiceStatement.ReceivingAccount(b.getBankName(), b.getAccountNumber(), b.getAccountHolder(),
                         bankQrUrl(b.getQrImageUrl())))
                 .orElse(null);
@@ -359,6 +362,8 @@ public class InvoiceService {
         String name = item.getItemName();
         if (item.getSourceRequestId() != null && !name.startsWith(BillingService.ITEM_REPAIR)) {
             name = BillingService.ITEM_REPAIR + name;
+        } else if (name.startsWith("✎ Điều chỉnh")) {
+            name = name.substring(2); // dòng do Điều chỉnh tổng tiền tạo ra, không phải khoản một lần
         } else if (name.startsWith("✎ ")) {
             name = "Khoản một lần: " + name.substring(2);
         }

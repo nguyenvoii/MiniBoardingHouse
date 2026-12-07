@@ -149,6 +149,8 @@ async function openMyInvoice(i: MyInvoice): Promise<void> {
     return;
   }
   const d = openDialog(`Hóa đơn ${i.invoiceCode}`, { width: 460 });
+  const lateDays = owed(i) ? Math.floor((Date.parse(isoDay()) - Date.parse(i.dueDate)) / 86_400_000) : 0;
+  if (lateDays > 0) d.body.append(h('p', { class: 'st danger', role: 'status' }, `Quá hạn ${lateDays} ngày so với hạn ${date(i.dueDate)}`));
   d.body.append(invoiceStatementView(statement));
   const pays = h('div', null, h('span', { class: 'muted' }, 'Đang tải lịch sử thanh toán…'));
   d.body.append(h('section', null, h('h3', { style: 'margin:10px 0 6px' }, 'Lịch sử thanh toán'), pays));

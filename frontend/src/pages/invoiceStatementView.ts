@@ -114,7 +114,7 @@ export function printInvoiceButton(path: string): HTMLButtonElement {
         if (!res.ok) throw new Error(`Máy chủ trả lỗi ${res.status}.`);
         const url = URL.createObjectURL(new Blob([await res.text()], { type: 'text/html;charset=UTF-8' }));
         tab.location.replace(url);
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        window.setTimeout(() => URL.revokeObjectURL(url), 600_000);
       } catch (e) {
         tab.close();
         toast(`Không mở được bản in. ${errText(e)}`, 'err');
