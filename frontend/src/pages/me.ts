@@ -4,9 +4,9 @@ import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, errText, loadSession, Page } from '../lib/api';
 import { date, dateTime, money, monthLabel, isoDay } from '../lib/format';
-import type { Contract, ContractDetail, Notification, QrInfo } from '../data/types';
+import type { Contract, ContractDetail, ContractVersion, Notification, QrInfo } from '../data/types';
 import { dl, emptyState, field, formError, openDialog, plate, select, statusBadge, toast } from '../ui/kit';
-import { signPad, ADJ, fmtVal, isNum } from './contracts';
+import { signPad, ADJ, fmtVal, isNum, contractAddenda, contractError, contractVersions, overstayText } from './contracts';
 import { input } from '../ui/kit';
 import { invoiceBreakdown, invoiceMoney, invoicePeriod, type InvoiceBreakdown } from './invoices';
 import { routeLine } from '../ui/route';
@@ -200,21 +200,74 @@ export async function meInvoicesPage(view: HTMLElement): Promise<void> {
 
 export async function meContractsPage(view: HTMLElement): Promise<void> {
   const list = await api.get<Contract[]>('/api/me/contracts');
+  const refresh = () => void meContractsPage(view).catch((e) => toast(contractError(e), 'err'));
   view.replaceChildren(
     h('h2', null, 'Hợp đồng của tôi'),
     myRoomsBox(),
-    list.length ? h('div', { class: 'stack' }, ...list.map((c) => h('section', { class: 'panel' },
-      h('div', { class: 'panel-head' }, h('div', { style: 'display:flex;gap:10px;align-items:center' }, plate(c.roomCode), h('b', null, c.contractCode)), statusBadge(c.status)),
-      h('div', { class: 'panel-body stack', style: 'gap:14px' },
-        dl([['Thời hạn', `${date(c.startDate)} – ${date(c.endDate)}`], ['Giá thuê', `${money(c.monthlyRentPrice)} ₫/tháng`], ['Tiền cọc', `${money(c.depositAmount)} ₫`], ['Hạn trả mỗi kỳ', `ngày ${c.paymentDueDay}`], ['Phạt trễ hạn', `${money(c.lateFeePerDay ?? 0)} ₫/ngày`]]),
-        c.digitalSignatureUrl
-          ? h('span', { class: 'st ok', style: 'align-self:flex-start' }, icon('check', 14), 'Bạn đã ký hợp đồng này')
-          : (c.status === 'ACTIVE' || c.status === 'EXPIRING_SOON') ? h('button', { class: 'btn lg block', onclick: () => signPad(c.contractId, () => void meContractsPage(view), true) }, icon('sign', 20), 'Ký hợp đồng') : null,
-        h('button', { class: 'btn secondary block', onclick: async () => {
-          const d = await api.get<ContractDetail>(`/api/me/contracts/${c.contractId}`).catch(() => null);
-          if (d) openHistory(c.contractCode, d); else toast('Chưa tải được lịch sử, thử lại sau.', 'err');
-        } }, 'Xem lịch sử thay đổi'))))) : h('section', { class: 'panel' }, emptyState('Chưa có hợp đồng', 'Hợp đồng sẽ hiện ở đây sau khi chủ trọ lập cho bạn.')),
+    list.length ? h('div', { class: 'stack' }, ...list.map((c) => {
+      const path = `/api/me/contracts/${c.contractId}`;
+      const ready = c.status === 'PENDING_TENANT_SIGN';
+      const legacySign = !c.digitalSignatureUrl && ['ACTIVE', 'EXPIRING_SOON'].includes(c.status);
+      const historyDialog = (title: string, render: (close: () => void) => HTMLElement) => {
+        const d = openDialog(`${title} · ${c.contractCode}`, { width: 600 });
+        d.body.append(render(d.close));
+        d.foot.append(h('button', { class: 'btn', onclick: d.close }, 'Đóng'));
+      };
+      const sign = h('button', { class: 'btn lg block' }, icon('sign', 20), 'Ký hợp đồng');
+      sign.addEventListener('click', () => busy(sign, async () => {
+        if (!ready) {
+          signPad(`${path}/sign`, 'Ký hợp đồng', refresh, { field: 'file', confirm: true });
+          return;
+        }
+        try {
+          const versions = await api.get<ContractVersion[]>(`${path}/versions`);
+          const current = versions[0];
+          if (!current || current.versionNo !== c.version) {
+            toast('Phiên bản hợp đồng đã thay đổi. Hãy xem bản mới trước khi ký.', 'err');
+            refresh();
+            return;
+          }
+          signPad(`${path}/sign`, `Ký hợp đồng · Phiên bản ${current.versionNo}`, refresh,
+            { field: 'file', confirm: true, versionNo: current.versionNo, content: current.contentSnapshot });
+        } catch (e) { toast(contractError(e), 'err'); }
+      }));
+      return h('section', { class: 'panel' },
+        h('div', { class: 'panel-head' },
+          h('div', { style: 'display:flex;gap:10px;align-items:center' }, plate(c.roomCode), h('b', null, c.contractCode)), statusBadge(c.status)),
+        h('div', { class: 'panel-body stack', style: 'gap:14px' },
+          dl([['Thời hạn', `${date(c.startDate)} – ${date(c.endDate)}`], ['Giá thuê', `${money(c.monthlyRentPrice)} ₫/tháng`],
+            ['Tiền cọc', `${money(c.depositAmount)} ₫`], ['Hạn trả mỗi kỳ', `ngày ${c.paymentDueDay}`], ['Phạt trễ hạn', `${money(c.lateFeePerDay ?? 0)} ₫/ngày`]]),
+          c.status === 'EXPIRED' ? h('span', { class: 'st danger', style: 'align-self:flex-start' }, icon('alert', 14), overstayText(c)) : null,
+          c.status === 'CHANGE_REQUESTED' ? h('p', null, 'Đang chờ chủ trọ sửa theo yêu cầu của bạn') : null,
+          c.status === 'PENDING_LANDLORD_SIGN' ? h('p', null, 'Bạn đã ký, đang chờ chủ trọ ký') : null,
+          ready || legacySign ? sign : null,
+          ready ? h('button', { class: 'btn secondary block', onclick: () => requestContractChange(path, refresh) }, 'Yêu cầu sửa') : null,
+          h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+            h('button', { class: 'btn secondary', onclick: () => historyDialog('Phiên bản', () => contractVersions(path)) }, 'Phiên bản'),
+            h('button', { class: 'btn secondary', onclick: () => historyDialog('Phụ lục', (close) => contractAddenda(path, true, () => { close(); refresh(); })) }, 'Phụ lục')),
+          h('button', { class: 'btn secondary block', onclick: async () => {
+            try { openHistory(c.contractCode, await api.get<ContractDetail>(path)); }
+            catch (e) { toast(contractError(e), 'err'); }
+          } }, 'Xem lịch sử thay đổi')));
+    })) : h('section', { class: 'panel' }, emptyState('Chưa có hợp đồng', 'Hợp đồng sẽ hiện ở đây sau khi chủ trọ gửi cho bạn.')),
   );
+}
+
+function requestContractChange(path: string, done: () => void): void {
+  const d = openDialog('Yêu cầu sửa hợp đồng');
+  const err = h('div');
+  const clause = h('textarea', { class: 'textarea', maxlength: 1000, required: true }) as HTMLTextAreaElement;
+  const reason = h('textarea', { class: 'textarea', maxlength: 500, required: true }) as HTMLTextAreaElement;
+  d.body.append(err, field('Điều khoản muốn sửa', clause), field('Lý do', reason));
+  const send = h('button', { class: 'btn' }, 'Gửi yêu cầu');
+  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), send);
+  send.addEventListener('click', () => busy(send, async () => {
+    if (!clause.value.trim() || !reason.value.trim()) { err.replaceChildren(formError('Nhập điều khoản muốn sửa và lý do.')); return; }
+    try {
+      await api.post(`${path}/change-request`, { clauseText: clause.value.trim(), reason: reason.value.trim() });
+      d.close(); toast('Đã gửi yêu cầu sửa hợp đồng'); done();
+    } catch (e) { err.replaceChildren(formError(contractError(e))); }
+  }));
 }
 
 export async function meNotificationsPage(view: HTMLElement): Promise<void> {

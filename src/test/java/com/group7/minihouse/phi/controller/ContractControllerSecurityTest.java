@@ -10,11 +10,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SignatureResponse;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.VersionResponse;
 import com.group7.minihouse.phi.service.AddendumService;
 import com.group7.minihouse.phi.service.ContractService;
 import com.group7.minihouse.phi.service.ContractWorkflowService;
+import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.config.MethodSecurityConfig;
 import com.group7.minihouse.shared.config.SecurityConfig;
 import com.group7.minihouse.shared.exception.GlobalExceptionHandler;
@@ -22,6 +26,7 @@ import com.group7.minihouse.shared.security.AuthUser;
 import com.group7.minihouse.shared.security.JwtService;
 import com.group7.minihouse.shared.security.UserStatusChecker;
 import com.group7.minihouse.shared.storage.FileStorage;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -55,6 +60,50 @@ class ContractControllerSecurityTest {
     @MockBean AddendumService addenda;
     @MockBean FileStorage fileStorage;
     @MockBean UserStatusChecker statusChecker;
+
+    @Test
+    void occupiedRoomIdsChiChoChuTroVaQuanLy() throws Exception {
+        String path = "/api/contracts/occupied-room-ids";
+        when(service.occupiedRoomIds()).thenReturn(List.of(12, 29));
+        mvc.perform(get(path).header("Authorization", bearer(1, "CASHIER")))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+        for (String role : List.of("LANDLORD", "MANAGER")) {
+            mvc.perform(get(path).header("Authorization", bearer(2, role)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[0]").value(12))
+                    .andExpect(jsonPath("$.data[1]").value(29));
+        }
+    }
+
+    @Test
+    void staffVaKhachDocPhienBanQuaHaiDuongDanRieng() throws Exception {
+        String staff = "/api/contracts/11/versions";
+        String mine = "/api/me/contracts/11/versions";
+        LocalDateTime signedAt = LocalDateTime.of(2026, 12, 7, 8, 30);
+        var version = new VersionResponse(2, signedAt.minusDays(1), "Theo yêu cầu", "Giá thuê đã sửa",
+                List.of(new SignatureResponse("TENANT", signedAt, "REMOTE")));
+        when(workflow.listVersions(11)).thenReturn(List.of(version));
+        when(workflow.listVersionsOfTenant(11, 22)).thenReturn(List.of(version));
+        when(workflow.listVersionsOfTenant(11, 33)).thenThrow(BusinessException.notFound("Hợp đồng 11"));
+        String manager = bearer(2, "MANAGER");
+        String tenant = bearer(3, "TENANT", 22);
+        mvc.perform(get(staff).header("Authorization", tenant)).andExpect(status().isForbidden());
+        mvc.perform(get(mine).header("Authorization", manager)).andExpect(status().isForbidden());
+        verifyNoInteractions(workflow);
+
+        mvc.perform(get(staff).header("Authorization", manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].versionNo").value(2))
+                .andExpect(jsonPath("$.data[0].contentSnapshot").value("Giá thuê đã sửa"));
+        mvc.perform(get(mine).header("Authorization", tenant)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].reason").value("Theo yêu cầu"))
+                .andExpect(jsonPath("$.data[0].createdAt").exists())
+                .andExpect(jsonPath("$.data[0].signatures[0].party").value("TENANT"))
+                .andExpect(jsonPath("$.data[0].signatures[0].method").value("REMOTE"))
+                .andExpect(jsonPath("$.data[0].signatures[0].signedAt").exists());
+        mvc.perform(get(mine).header("Authorization", bearer(4, "TENANT", 33)))
+                .andExpect(status().isNotFound());
+    }
 
     @Test
     void cashierKhongKyDuocBenChoThue_managerVaLandlordThiDuoc() throws Exception {
@@ -154,8 +203,12 @@ class ContractControllerSecurityTest {
     }
 
     private String bearer(int userId, String role) {
+        return bearer(userId, role, null);
+    }
+
+    private String bearer(int userId, String role, Integer tenantId) {
         var roles = List.of(role);
         when(statusChecker.activeRoles(userId)).thenReturn(Optional.of(roles));
-        return "Bearer " + jwt.generate(new AuthUser(userId, "a@b.c", "A", roles, null));
+        return "Bearer " + jwt.generate(new AuthUser(userId, "a@b.c", "A", roles, tenantId));
     }
 }

@@ -43,7 +43,19 @@ export interface Contract {
   paymentMethod: 'CASH' | 'TRANSFER' | 'BOTH' | null;
   lateFeePerDay: number | null; electricTerms: string | null; waterTerms: string | null; serviceTerms?: string | null; depositRefundConditions: string | null;
   digitalSignatureUrl: string | null; pdfContractUrl: string | null; status: string; createdAt: string;
+  version: number | null; signatures: ContractSignature[];
+  openChangeRequest: { requestId: number; versionNo: number; clauseText: string; reason: string; createdAt: string } | null;
 }
+export interface ContractSignature { party: string; signedAt: string; method: string }
+export interface ContractVersion {
+  versionNo: number; createdAt: string; reason: string | null; contentSnapshot: string; signatures: ContractSignature[];
+}
+export interface ContractAddendum {
+  addendumNo: number; type: string; newEndDate: string | null; newMonthlyRent: number | null;
+  effectiveFrom: string | null; note: string | null; status: string;
+  tenantSigned: boolean; tenantSignedAt: string | null; landlordSigned: boolean; landlordSignedAt: string | null;
+}
+export interface ContractSubmit { contract: Contract; temporaryPassword: string | null }
 export interface Adjustment { adjustmentId: number; adjustmentType: string; oldValue: string | null; newValue: string | null; adjustedBy: number | null; adjustedAt: string }
 export interface ContractDetail { contract: Contract; adjustments: Adjustment[] }
 

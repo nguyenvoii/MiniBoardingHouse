@@ -86,10 +86,13 @@ interface StatusDef { label: string; tone: Tone; icon: IconName }
 
 const STATUS: Record<string, StatusDef> = {
   // hợp đồng
+  PENDING_TENANT_SIGN: { label: 'Chờ khách ký', tone: 'wait', icon: 'sign' },
+  CHANGE_REQUESTED: { label: 'Khách yêu cầu sửa', tone: 'warn', icon: 'edit' },
+  PENDING_LANDLORD_SIGN: { label: 'Chờ chủ trọ ký', tone: 'wait', icon: 'sign' },
   ACTIVE: { label: 'Đang hiệu lực', tone: 'ok', icon: 'check' },
   EXPIRING_SOON: { label: 'Sắp hết hạn', tone: 'warn', icon: 'clock' },
-  EXPIRED: { label: 'Đã hết hạn', tone: 'off', icon: 'clock' },
-  TERMINATED: { label: 'Đã chấm dứt', tone: 'off', icon: 'x' },
+  EXPIRED: { label: 'Hết hạn', tone: 'off', icon: 'clock' },
+  TERMINATED: { label: 'Đã thanh lý', tone: 'off', icon: 'x' },
   // hóa đơn
   UNPAID: { label: 'Chưa trả', tone: 'wait', icon: 'clock' },
   PARTIALLY_PAID: { label: 'Trả một phần', tone: 'info', icon: 'wallet' },
@@ -126,6 +129,16 @@ const STATUS: Record<string, StatusDef> = {
 export function statusBadge(code: string | null | undefined): HTMLElement {
   const d = (code && STATUS[code]) || { label: code ?? '–', tone: 'off' as Tone, icon: 'info' as IconName };
   return h('span', { class: `st ${d.tone}` }, icon(d.icon, 14), d.label);
+}
+
+export function addendumStatusBadge(code: string): HTMLElement {
+  const labels: Record<string, string> = {
+    PENDING_TENANT_SIGN: 'Chờ khách ký phụ lục',
+    PENDING_LANDLORD_SIGN: 'Chờ chủ trọ ký phụ lục',
+  };
+  if (code === 'SIGNED') return h('span', { class: 'st ok' }, icon('check', 14), 'Đã ký');
+  const label = labels[code];
+  return label ? h('span', { class: 'st wait' }, icon('sign', 14), label) : statusBadge(code);
 }
 
 export function statusLabel(code: string): string {

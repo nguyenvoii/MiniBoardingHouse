@@ -62,6 +62,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -200,8 +201,57 @@ class ContractWorkflowServiceTest {
     }
 
     @Test
+    void occupiedRoomIdsDungTatCaTrangThaiChiemPhong() {
+        var statuses = Set.of("DRAFT", "PENDING_TENANT_SIGN", "CHANGE_REQUESTED", "PENDING_LANDLORD_SIGN",
+                "ACTIVE", "EXPIRING_SOON", "EXPIRED");
+        when(repo.findOccupiedRoomIds(statuses)).thenReturn(List.of(1, 8));
+
+        assertEquals(List.of(1, 8), contracts.occupiedRoomIds());
+        verify(repo).findOccupiedRoomIds(statuses);
+    }
+
+    @Test
+    void lichSuChiTraChuKyCuaDungPhienBan() {
+        createCompleteDraft();
+        workflow.submit(ID, STAFF_USER, IP);
+        workflow.requestChange(ID, TENANT_ID, "Giá thuê", "Hai bên thống nhất giảm giá");
+        workflow.revise(ID, new ReviseRequest(null, null, null, 9, null, null, null, null, null,
+                null, null, null, "Đổi hạn trả theo yêu cầu"), STAFF_USER, IP);
+        workflow.signByTenant(ID, TENANT_ID, IMAGE, TENANT_USER, 2, IP);
+        when(versions.findByContractContractIdOrderByVersionNoDesc(ID))
+                .thenReturn(List.of(savedVersions.get(1), savedVersions.get(0)));
+        when(signatures.findByContractContractIdAndAddendumIdIsNullOrderBySignedAtAscSignatureIdAsc(ID))
+                .thenReturn(savedSignatures);
+
+        var history = workflow.listVersions(ID);
+        assertEquals(List.of(2, 1), history.stream().map(v -> v.versionNo()).toList());
+        assertEquals("Đổi hạn trả theo yêu cầu", history.get(0).reason());
+        assertTrue(history.get(0).contentSnapshot().contains("Hạn thanh toán: ngày 9"));
+        assertFalse(history.get(1).contentSnapshot().contains("Hạn thanh toán: ngày 9"));
+        assertTrue(history.get(1).signatures().isEmpty());
+        assertEquals(1, history.get(0).signatures().size());
+        var signature = history.get(0).signatures().get(0);
+        assertEquals("TENANT", signature.party());
+        assertEquals("REMOTE", signature.method());
+        assertEquals(savedSignatures.get(0).getSignedAt(), signature.signedAt());
+        assertEquals(history, workflow.listVersionsOfTenant(ID, TENANT_ID));
+    }
+
+    @Test
+    void lichSuCuaKhachAnHopDongNhapVaHopDongNguoiKhac() {
+        createCompleteDraft();
+        assertEquals(HttpStatus.NOT_FOUND,
+                assertThrows(BusinessException.class, () -> workflow.listVersionsOfTenant(ID, TENANT_ID)).getStatus());
+        workflow.submit(ID, STAFF_USER, IP);
+        assertEquals(HttpStatus.NOT_FOUND,
+                assertThrows(BusinessException.class, () -> workflow.listVersionsOfTenant(ID, TENANT_ID + 1)).getStatus());
+        verify(versions, never()).findByContractContractIdOrderByVersionNoDesc(ID);
+    }
+
+    @Test
     void luongTuXa_DRAFT_toiACTIVE() {
         createCompleteDraft();
+        contract.setLateFeePerDay(new BigDecimal("0.00"));
         assertEquals("DRAFT", contract.getStatus());
         assertEquals("VACANT", room.getStatus());
         verify(em).refresh(room, LockModeType.PESSIMISTIC_WRITE);
@@ -218,7 +268,11 @@ class ContractWorkflowServiceTest {
         assertTrue(submitted.contract().signatures().isEmpty());
         assertNotNull(savedVersions.get(0).getCreatedAt());
         assertEquals(STAFF_USER, savedVersions.get(0).getCreatedBy().getUserId());
-        assertTrue(savedVersions.get(0).getContentSnapshot().contains("Khách thuê: Nguyễn Văn An"));
+        String submittedSnapshot = savedVersions.get(0).getContentSnapshot();
+        assertTrue(submittedSnapshot.contains("Khách thuê: Nguyễn Văn An"));
+        assertTrue(submittedSnapshot.contains("Thời hạn: 01/12/2026 đến 01/12/2027"));
+        assertTrue(submittedSnapshot.contains("Phạt trễ hạn: 0 đồng/ngày"));
+        assertTrue(submittedSnapshot.contains("Phương thức thanh toán: Tiền mặt hoặc chuyển khoản"));
         var notification = ArgumentCaptor.forClass(UserNotification.class);
         verify(em).persist(notification.capture());
         assertEquals(TENANT_USER, notification.getValue().getUser().getUserId());
@@ -396,12 +450,13 @@ class ContractWorkflowServiceTest {
         assertEquals("RESOLVED", savedRequests.get(0).getStatus());
         assertEquals(2, savedRequests.get(0).getResolvedInVersionNo());
         assertNotNull(savedRequests.get(0).getResolvedAt());
-        assertTrue(savedVersions.get(0).getContentSnapshot().contains("3000000 đồng/tháng"));
+        assertTrue(savedVersions.get(0).getContentSnapshot().contains("Giá thuê: 3.000.000 đồng/tháng"));
         String revisedSnapshot = savedVersions.get(1).getContentSnapshot();
         for (String value : List.of(contract.getContractCode(), "P101",
-                "Nguyễn Văn An", START.plusDays(1).toString(), END.plusMonths(1).toString(), "3200000", "1800000",
-                "1 tháng/lần", "ngày 6", "15000", "Điện theo công tơ", "Nước theo công tơ", "Wi-Fi",
-                "Hoàn cọc khi trả phòng", "TRANSFER")) {
+                "Nguyễn Văn An", "Thời hạn: 02/12/2026 đến 01/01/2028", "Giá thuê: 3.200.000,5 đồng/tháng",
+                "Tiền cọc: 1.800.000 đồng", "1 tháng/lần", "ngày 6", "Phạt trễ hạn: 15.000 đồng/ngày",
+                "Điện theo công tơ", "Nước theo công tơ", "Wi-Fi", "Hoàn cọc khi trả phòng",
+                "Phương thức thanh toán: Chuyển khoản")) {
             assertTrue(revisedSnapshot.contains(value), value);
         }
         assertTrue(savedSignatures.isEmpty());
@@ -688,8 +743,8 @@ class ContractWorkflowServiceTest {
     }
 
     private static ReviseRequest revision() {
-        return new ReviseRequest(new BigDecimal("3200000"), new BigDecimal("1800000"), 1, 6,
-                new BigDecimal("15000"), "Điện theo công tơ", "Nước theo công tơ", "Wi-Fi", "Hoàn cọc khi trả phòng",
+        return new ReviseRequest(new BigDecimal("3200000.50"), new BigDecimal("1800000.00"), 1, 6,
+                new BigDecimal("15000.00"), "Điện theo công tơ", "Nước theo công tơ", "Wi-Fi", "Hoàn cọc khi trả phòng",
                 START.plusDays(1), END.plusMonths(1), "TRANSFER", "Thống nhất lại giá");
     }
 

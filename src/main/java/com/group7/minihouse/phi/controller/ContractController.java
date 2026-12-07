@@ -16,6 +16,7 @@ import com.group7.minihouse.phi.dto.ContractWorkflowDtos.CancelRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ChangeRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ReviseRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SubmitResponse;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.VersionResponse;
 import com.group7.minihouse.phi.service.AddendumService;
 import com.group7.minihouse.phi.service.ContractService;
 import com.group7.minihouse.phi.service.ContractWorkflowService;
@@ -84,6 +85,18 @@ public class ContractController {
                                                               @RequestParam(defaultValue = "0") int page,
                                                               @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(service.search(keyword, status, page, size));
+    }
+
+    @GetMapping("/api/contracts/occupied-room-ids")
+    @PreAuthorize(STAFF)
+    public ApiResponse<List<Integer>> occupiedRoomIds() {
+        return ApiResponse.ok(service.occupiedRoomIds());
+    }
+
+    @GetMapping("/api/contracts/{id}/versions")
+    @PreAuthorize(STAFF)
+    public ApiResponse<List<VersionResponse>> versions(@PathVariable Integer id) {
+        return ApiResponse.ok(workflow.listVersions(id));
     }
 
     @GetMapping("/api/contracts/{id}")
@@ -267,6 +280,13 @@ public class ContractController {
     @GetMapping("/api/me/contracts/{id}")
     public ApiResponse<ContractDetail> mineDetail(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user) {
         return ApiResponse.ok(service.detailOfTenant(id, CurrentUser.requireTenantId(user)));
+    }
+
+    @GetMapping("/api/me/contracts/{id}/versions")
+    @PreAuthorize("hasRole('TENANT')")
+    public ApiResponse<List<VersionResponse>> mineVersions(@PathVariable Integer id,
+                                                          @AuthenticationPrincipal AuthUser user) {
+        return ApiResponse.ok(workflow.listVersionsOfTenant(id, CurrentUser.requireTenantId(user)));
     }
 
     @GetMapping("/api/me/contracts/{id}/addenda")

@@ -2,17 +2,18 @@ import { optionPicker, roomOption } from '../ui/roomPicker';
 import { contractTemplateField } from './contractTemplates';
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
-import { api, errText } from '../lib/api';
+import { api, can } from '../lib/api';
 import { money, isoDay, date } from '../lib/format';
-import { loadLive } from '../data/live';
+import { contractsByStatus, loadLive } from '../data/live';
 import { tenantPicker } from '../ui/tenantPicker';
-import type { Contract } from '../data/types';
-import { card, dl, field, formError, input, pageHead, plate, select, searchablePicker, toast } from '../ui/kit';
+import type { Contract, ContractDetail, ContractSubmit } from '../data/types';
+import { card, dl, field, formError, input, pageHead, plate, select, searchablePicker, statusBadge, toast } from '../ui/kit';
 import { addTenant, showPassword } from './tenants';
-import { signPad } from './contracts';
+import { contractError, editTerms, PAYMENT_METHODS, PRE_EFFECTIVE, signPad } from './contracts';
 import { primaryResidenceBox, primaryResidences, residentsBox, tempBadge, vehiclesBox, type Resident, type TempResidencePerson } from '../ui/occupancy';
 
-const STEPS = ['Chọn khách thuê', 'Lập hợp đồng', 'Bàn giao phòng', 'Thu cọc và cấp tài khoản'];
+const STEPS = ['Chọn khách và phòng', 'Lập hợp đồng và ký', 'Bàn giao và thu cọc', 'Tài khoản'];
+type Booking = { bookingId: number; roomId: number; tenantId: number; depositPaid: number | null };
 type MeterReference = { value: number; recordedOn: string | null; source: 'READING' | 'CHECKOUT' | 'CHECKIN' | 'REPLACEMENT' | 'INITIAL' };
 type RoomMeters = { electric: MeterReference; water: MeterReference };
 const today = () => isoDay();
@@ -31,41 +32,72 @@ interface State {
   roomId: number | null; roomCode: string;
   contract: Contract | null;
   handedOver: boolean;
-  depositPaid: boolean; depositCollected: number; signed: boolean; accountDone: boolean;
+  depositPaid: boolean; depositCollected: number; accountDone: boolean;
   accountLocked: boolean;
   progressLoadFailed: boolean;
 }
 
 export async function checkinPage(view: HTMLElement, _p: Record<string, string>, query: URLSearchParams): Promise<void> {
   const live = await loadLive();
-  const st: State = {
-    step: 0, tenantId: null, tenantName: '', tenantPhone: '', roomId: null, roomCode: '', contract: null,
-    handedOver: false, depositPaid: false, depositCollected: 0, signed: false, accountDone: false, accountLocked: false,
-    progressLoadFailed: false,
-  };
   const preTenant = Number(query.get('tenant')) || null;
   const preRoom = Number(query.get('room')) || null;
   const preContract = Number(query.get('contract')) || null;
+  const st: State = {
+    step: 0, tenantId: null, tenantName: '', tenantPhone: '', roomId: null, roomCode: '', contract: null,
+    handedOver: false, depositPaid: false, depositCollected: 0, accountDone: false, accountLocked: false,
+    progressLoadFailed: false,
+  };
+  let roomChoices: { occupied: Set<number>; bookings: Booking[] } | null = null;
+  let progressErrors: string[] = [];
+  let workflowError = '';
 
   const pick = async (id: number): Promise<boolean> => {
     try {
       const t = await api.get<{ tenantId: number; fullName: string; phoneNumber: string }>(`/api/chi/tenants/${id}`);
       st.tenantId = t.tenantId; st.tenantName = t.fullName; st.tenantPhone = t.phoneNumber;
       return true;
-    } catch (e) { toast(errText(e), 'err'); return false; }
+    } catch (e) { toast(contractError(e), 'err'); return false; }
   };
   if (preTenant && !preContract) await pick(preTenant);
-  if (preRoom) { const r = live.rooms.find((x) => x.roomId === preRoom); if (r) { st.roomId = r.roomId; st.roomCode = r.code; } }
   if (preContract) {
-    const c = await api.get<{ contract: Contract }>(`/api/contracts/${preContract}`).then((r) => r.contract).catch(() => null);
-    if (!c) { view.replaceChildren(formError('Không tải được hợp đồng.'), h('button', { class: 'btn secondary sm', onclick: () => checkinPage(view, _p, query) }, 'Thử lại')); return; }
-    if (['ACTIVE', 'EXPIRING_SOON', 'EXPIRED'].includes(c.status)) {
-      st.contract = c; st.tenantId = c.tenantId; st.tenantName = c.tenantName; st.roomId = c.roomId; st.roomCode = c.roomCode;
-      await loadProgress();
+    try {
+      await restoreContract(preContract);
+    } catch (e) {
+      view.replaceChildren(formError(`Không tải được hợp đồng. ${contractError(e)}`),
+        h('button', { class: 'btn secondary sm', onclick: () => checkinPage(view, _p, query) }, 'Thử lại'));
+      return;
     }
-  } else if (st.tenantId) st.step = 1;
+  } else if (st.tenantId && preRoom) {
+    try {
+      await loadRoomChoices();
+      const room = live.rooms.find((r) => r.roomId === preRoom && roomAvailable(r));
+      if (room) { st.roomId = room.roomId; st.roomCode = room.code; st.step = 1; }
+    } catch (e) { toast(contractError(e), 'err'); }
+  }
 
-  /** Hợp đồng đã lập từ trước: xem đã làm tới đâu (biên bản, cọc, ký, tài khoản) để tiếp tục đúng chỗ. */
+  async function loadRoomChoices(): Promise<void> {
+    const [occupied, bookings] = await Promise.all([
+      api.get<number[]>('/api/contracts/occupied-room-ids'),
+      api.get<Booking[]>('/api/chi/bookings?status=APPROVED'),
+    ]);
+    roomChoices = { occupied: new Set(occupied), bookings };
+  }
+
+  function roomAvailable(r: (typeof live.rooms)[number], tenantId = st.tenantId): boolean {
+    return !!roomChoices && r.status === 'VACANT' && !roomChoices.occupied.has(r.roomId)
+      && (!r.holdUntil || roomChoices.bookings.some((b) => b.roomId === r.roomId && b.tenantId === tenantId));
+  }
+
+  async function restoreContract(id: number): Promise<void> {
+    const { contract: c } = await api.get<ContractDetail>(`/api/contracts/${id}`);
+    st.contract = c; st.tenantId = c.tenantId; st.tenantName = c.tenantName;
+    st.roomId = c.roomId; st.roomCode = c.roomCode;
+    workflowError = '';
+    st.step = c.status === 'ACTIVE' ? 2 : 1;
+    if (c.status === 'ACTIVE') await loadProgress();
+  }
+
+  /** Đọc biên bản, cọc và tài khoản đã lưu trước khi tiếp tục bàn giao. */
   async function loadProgress(): Promise<void> {
     const c = st.contract;
     if (!c) return;
@@ -74,18 +106,20 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
       api.get<Array<{ contractId: number | null }>>(`/api/chi/checkin-inspections?roomId=${c.roomId}`),
       api.get<{ exists: boolean; phoneNumber: string | null; status: string | null }>(`/api/tenants/${c.tenantId}/account`),
     ]);
-    st.progressLoadFailed = [dep, ins, acct].some((r) => r.status === 'rejected');
+    progressErrors = [];
+    if (dep.status === 'rejected') progressErrors.push(`Tiền cọc. ${contractError(dep.reason)}`);
+    if (ins.status === 'rejected') progressErrors.push(`Biên bản bàn giao. ${contractError(ins.reason)}`);
+    if (acct.status === 'rejected') progressErrors.push(`Tài khoản. ${contractError(acct.reason)}`);
+    st.progressLoadFailed = progressErrors.length > 0;
     const depValue = dep.status === 'fulfilled' ? dep.value : null;
     const insValue = ins.status === 'fulfilled' ? ins.value : [];
     const acctValue = acct.status === 'fulfilled' ? acct.value : null;
     st.depositCollected = depValue?.collected ?? 0;
     st.depositPaid = c.depositAmount <= 0 || (!!depValue && (depValue.paidInFull ?? depValue.remaining <= 0));
     st.handedOver = insValue.some((x) => x.contractId === c.contractId);
-    st.signed = !!c.digitalSignatureUrl;
     st.accountDone = !!acctValue?.exists;
     st.accountLocked = acctValue?.status === 'LOCKED';
     st.tenantPhone = acctValue?.phoneNumber ?? st.tenantPhone;
-    st.step = st.handedOver ? 3 : 2;
   }
 
   const body = h('div', { class: 'stack', style: 'gap:16px' });
@@ -109,39 +143,47 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
   const go = (n: number) => { st.step = n; paint(); window.scrollTo({ top: 0 }); };
 
   const checklistStatus = () => [
-    ['Lập hợp đồng', !!st.contract], ['Bàn giao phòng', st.handedOver],
+    ['Hợp đồng đã có hiệu lực', st.contract?.status === 'ACTIVE'], ['Bàn giao phòng', st.handedOver],
     ['Thu đủ cọc', st.contract?.depositAmount === 0 ? null : st.depositPaid],
-    ['Khách ký hợp đồng', st.signed], ['Cấp tài khoản', st.accountDone],
+    ['Khách ký hợp đồng', ['PENDING_LANDLORD_SIGN', 'ACTIVE'].includes(st.contract?.status ?? '')], ['Tài khoản', st.accountDone],
   ] as const;
   const nextAction = () => {
     if (st.progressLoadFailed) return 'Tải lại tiến độ';
     if (!st.tenantId) return 'Chọn hoặc thêm khách thuê';
     if (!st.contract) return 'Chọn phòng trống và lập hợp đồng';
+    if (st.contract.status !== 'ACTIVE') return 'Hoàn tất chữ ký của hai bên trước khi bàn giao';
     if (!st.handedOver) return 'Kiểm tra phòng cùng khách và lưu biên bản';
     if (!st.depositPaid) return `Thu phần cọc còn thiếu (${money(st.contract.depositAmount - st.depositCollected)} ₫)`;
-    if (st.step !== 4) return 'Chọn Hoàn tất nhận phòng. Có thể ký và cấp tài khoản ngay hoặc làm sau.';
-    if (!st.signed) return 'Có thể ký bổ sung ở mục Hợp đồng';
+    if (st.step === 2) return 'Kiểm tra tài khoản của khách';
     if (!st.accountDone || st.accountLocked) return 'Kiểm tra tài khoản ở mục Khách hàng';
+    if (st.step === 3) return 'Xác nhận hoàn tất nhận phòng';
     return 'Bàn giao thông tin đăng nhập cho khách';
   };
   function progressError(): HTMLElement {
     const retry = h('button', { class: 'btn', onclick: () => busy(retry, async () => { await loadProgress(); paint(); }) }, 'Tải lại tiến độ');
-    return card('Tiếp tục hồ sơ', [formError('Không thể kiểm tra tiến độ nhận phòng. Tải lại trước khi tiếp tục.'), retry]);
+    return card('Tiếp tục hồ sơ', [formError('Không thể kiểm tra tiến độ nhận phòng. Tải lại trước khi tiếp tục.'),
+      h('ul', null, ...progressErrors.map((message) => h('li', null, message))), retry]);
   }
 
   function resumeList(): HTMLElement {
-    const contracts = [...live.contracts].sort((a, b) => b.contractId - a.contractId);
-    const picker = searchablePicker(contracts.map((c) => [String(c.contractId), `${c.roomCode} · ${c.tenantName} · ${c.contractCode}`]), '', { label: 'Tìm hồ sơ đã lập' });
-    return card('Tiếp tục hồ sơ đã lập', [
-      preContract ? formError('Không mở được hợp đồng này. Chọn một hồ sơ trong danh sách hoặc tải lại trang.') : null,
-      contracts.length ? h('p', { class: 'muted' }, 'Tìm theo phòng, tên khách hoặc mã hợp đồng. Hồ sơ sẽ mở ở bước còn thiếu.')
-        : h('p', { class: 'muted' }, 'Danh sách hiện chưa có hồ sơ để mở.'),
-      contracts.length ? field('Hồ sơ', picker.root) : null,
-      contracts.length ? h('button', { class: 'btn secondary', onclick: () => {
-        if (picker.value()) window.location.hash = `/checkin?contract=${picker.value()}`;
-        else toast('Chọn hồ sơ cần mở', 'err');
-      } }, 'Mở hồ sơ') : null,
-    ].filter((node): node is HTMLElement => node !== null));
+    const results = h('div', { class: 'stack', style: 'gap:8px' });
+    const load = async () => {
+      results.replaceChildren(h('p', { class: 'muted' }, 'Đang tải hồ sơ…'));
+      try {
+        const pending = await Promise.all(PRE_EFFECTIVE.map(contractsByStatus));
+        const contracts = [...pending.flat(), ...live.contracts].sort((a, b) => b.contractId - a.contractId);
+        if (!contracts.length) { results.replaceChildren(h('p', { class: 'muted' }, 'Chưa có hồ sơ để mở.')); return; }
+        const picker = searchablePicker(contracts.map((c) => [String(c.contractId), `${c.roomCode} · ${c.tenantName} · ${c.contractCode}`]), '', { label: 'Tìm hồ sơ đã lập' });
+        results.replaceChildren(field('Hồ sơ', picker.root), h('button', { class: 'btn secondary', onclick: () => {
+          if (picker.value()) window.location.hash = `/checkin?contract=${picker.value()}`;
+          else toast('Chọn hồ sơ cần mở', 'err');
+        } }, 'Mở hồ sơ'));
+      } catch (e) {
+        results.replaceChildren(formError(contractError(e)), h('button', { class: 'btn secondary sm', onclick: load }, 'Thử lại'));
+      }
+    };
+    void load();
+    return card('Tiếp tục hồ sơ đã lập', [results]);
   }
 
   const summary = () => card('Hồ sơ nhận phòng', [
@@ -166,103 +208,174 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
     st.contract ? h('a', { href: '#/checkin' }, 'Về danh sách hồ sơ') : null,
   ].filter(Boolean) as Node[]);
 
-  // ---- Bước 1: chọn hoặc thêm khách ----
+  // ---- Bước 1: chọn khách và phòng ----
   function step1(): HTMLElement {
-    if (st.contract) return doneBox('Đã chọn khách thuê', st.tenantName, 1, 'Xem hợp đồng');
+    if (st.contract) return card('Đã chọn khách và phòng', [
+      h('p', null, `${st.tenantName} · ${st.roomCode}`),
+      h('button', { class: 'btn', onclick: () => go(1) }, 'Xem hợp đồng', icon('right', 16)),
+    ]);
     const picker = tenantPicker({ available: true });
-    const next = h('button', { class: 'btn' }, 'Chọn khách và tiếp tục', icon('right', 16));
+    const options = () => live.rooms.filter((r) => roomAvailable(r, Number(picker.value()) || st.tenantId))
+      .map((r) => roomOption(r, money(r.price) + ' ₫/tháng'));
+    const room = optionPicker(options, 'Tìm phòng', options().find(([id]) => Number(id) === (st.roomId ?? preRoom)));
+    const roomStatus = h('div', { role: 'status' });
+    const next = h('button', { class: 'btn', disabled: !roomChoices }, 'Chọn và tiếp tục', icon('right', 16));
+    const load = async () => {
+      roomStatus.replaceChildren(h('p', { class: 'muted' }, 'Đang tải phòng trống…'));
+      next.disabled = true;
+      try {
+        await loadRoomChoices();
+        roomStatus.replaceChildren();
+        next.disabled = false;
+      } catch (e) {
+        roomStatus.replaceChildren(formError(`Không tải được phòng trống. ${contractError(e)}`),
+          h('button', { class: 'btn secondary sm', onclick: load }, 'Thử lại'));
+      }
+    };
+    if (!roomChoices) void load();
     next.addEventListener('click', () => busy(next, async () => {
-      if (!picker.value()) { toast('Hãy chọn khách hoặc thêm khách mới', 'err'); return; }
-      if (await pick(Number(picker.value()))) go(1);
+      if (picker.input.value.trim() && !picker.value()) { toast('Chọn khách từ kết quả tìm kiếm.', 'err'); return; }
+      const tenantId = Number(picker.value()) || st.tenantId;
+      if (!tenantId) { toast('Hãy chọn khách hoặc thêm khách mới', 'err'); return; }
+      const chosen = live.rooms.find((r) => String(r.roomId) === room.value() && roomAvailable(r, tenantId));
+      if (!chosen) { toast('Chọn phòng trống cho khách.', 'err'); return; }
+      if (!(await pick(tenantId))) return;
+      st.roomId = chosen.roomId; st.roomCode = chosen.code;
+      go(1);
     }));
-    return card('1. Chọn khách thuê', [
-      h('p', { class: 'muted' }, 'Bắt buộc. Chủ trọ hoặc quản lý chọn khách chưa thuê phòng. Nếu là khách mới, chuẩn bị họ tên, số điện thoại và CCCD để tạo hồ sơ.'),
-      st.tenantId ? h('p', null, `Đang chọn ${st.tenantName}`, ' ', h('button', { class: 'btn secondary sm', onclick: () => go(1) }, 'Dùng khách này')) : null,
-      field('Khách hàng', picker.root),
+    return card('1. Chọn khách và phòng', [
+      st.tenantId ? h('p', null, `Khách đã chọn: ${st.tenantName}`) : null,
+      h('div', { class: 'form-grid' }, field('Khách hàng', picker.root), field('Phòng trống', room.root)),
+      roomStatus,
       h('div', { class: 'row', style: 'display:flex;gap:10px;flex-wrap:wrap' },
         h('button', { class: 'btn secondary', onclick: () => addTenant((c) => {
           if (!c) return;
-          void pick(c.tenantId).then((ok) => { if (ok) go(1); });
+          void pick(c.tenantId).then((ok) => { if (ok) paint(); });
         }) }, icon('plus', 16), 'Thêm khách mới'), next),
-    ].filter((node): node is HTMLElement => node !== null));
+    ].filter(Boolean) as Node[]);
   }
 
-  // ---- Bước 2: phòng và hợp đồng ----
+  // ---- Bước 2: soạn hợp đồng, gửi và ký ----
   function step2(): HTMLElement {
-    if (st.contract) return doneBox('Đã lập hợp đồng ' + st.contract.contractCode, `Phòng ${st.roomCode} đã chuyển sang Đang thuê.`, 2, st.handedOver ? 'Xem bàn giao' : 'Bàn giao phòng');
+    if (st.contract) return signingStep(st.contract);
     const err = h('div');
-    const start = input({ type: 'date', value: today() });
+    const room = live.rooms.find((r) => r.roomId === st.roomId)!;
+    const start = input({ type: 'date', value: today(), required: true });
     const months = select([['6', '6 tháng'], ['12', '12 tháng'], ['24', '24 tháng']], '12');
-    const rent = input({ type: 'number', min: '0', step: '0.01', class: 'input num-in' });
-    const dep = input({ type: 'number', min: '0', step: '0.01', class: 'input num-in' });
+    const rent = input({ type: 'number', min: '0', step: '0.01', value: String(room.price), required: true, class: 'input num-in' });
+    const dep = input({ type: 'number', min: '0', step: '0.01', value: String(room.deposit), required: true, class: 'input num-in' });
     const cycle = select([['1', 'Mỗi tháng']]); // hóa đơn luôn lập theo tháng
     const due = input({ type: 'number', min: '1', max: '28', step: '1', required: true, value: '5', class: 'input num-in' });
     const late = input({ type: 'number', min: '0', step: '0.01', value: '10000', class: 'input num-in' });
-    const info = h('p', { class: 'muted' });
-    // giữ chỗ đã duyệt đúng phòng và khách: chọn thì tiền giữ chỗ thành tiền cọc
+    const method = select(PAYMENT_METHODS);
+    const electric = input();
+    const water = input();
+    const service = h('textarea', { class: 'textarea' });
     const template = contractTemplateField();
-    const booking = select([['', 'Không gắn giữ chỗ']], '');
-    type Bk = { bookingId: number; roomId: number; tenantId: number; depositPaid: number | null };
-    let bookings: Bk[] | null = null;
-    const options = () => live.rooms.filter((r) => r.status === 'VACANT' && (!r.holdUntil || bookings?.some((b) => b.roomId === r.roomId && b.tenantId === st.tenantId)))
-      .map((r) => roomOption(r, money(r.price) + ' ₫/tháng'));
-    const roomPicker = optionPicker(options, 'Tìm phòng', options().find(([id]) => Number(id) === st.roomId));
-    const bookingStatus = h('div');
-    const syncBooking = () => {
-      const fit = (bookings ?? []).filter((b) => b.roomId === Number(roomPicker.value()) && b.tenantId === st.tenantId);
-      booking.replaceChildren(...[['', !bookings ? 'Đang tải giữ chỗ' : fit.length ? 'Không gắn giữ chỗ' : 'Không có giữ chỗ đã duyệt cho phòng và khách này'], ...fit.map((b) => [String(b.bookingId), `Giữ chỗ #${b.bookingId}${b.depositPaid ? ` · đã giữ ${money(b.depositPaid)} ₫` : ''}`])].map(([v, l]) => h('option', { value: v }, l)));
-    };
-    const loadBookings = async () => {
-      try { bookings = await api.get<Bk[]>('/api/chi/bookings?status=APPROVED'); syncBooking(); bookingStatus.replaceChildren(); }
-      catch { booking.replaceChildren(h('option', { value: '' }, 'Không tải được giữ chỗ')); bookingStatus.replaceChildren(formError('Không tải được danh sách giữ chỗ.'), h('button', { class: 'btn secondary sm', onclick: loadBookings }, 'Thử lại')); }
-    };
-    syncBooking();
-    void loadBookings();
-    const onRoom = () => {
-      const r = live.rooms.find((x) => String(x.roomId) === roomPicker.value());
-      if (r) { rent.value = String(r.price); dep.value = String(r.deposit); info.textContent = `Phòng ${r.code}: ${r.area} m², tối đa ${r.maxPeople} người. Có thể điều chỉnh giá và cọc cho hợp đồng này.`; } else info.textContent = '';
-    };
-    roomPicker.onChange(() => { syncBooking(); onRoom(); }); onRoom();
+    const fit = roomChoices?.bookings.filter((b) => b.roomId === room.roomId && b.tenantId === st.tenantId) ?? [];
+    const booking = select([['', fit.length ? 'Không gắn giữ chỗ' : 'Không có giữ chỗ đã duyệt'],
+      ...fit.map((b): [string, string] => [String(b.bookingId), `Giữ chỗ #${b.bookingId}${b.depositPaid ? ` · đã giữ ${money(b.depositPaid)} ₫` : ''}`])]);
     const ok = h('button', { class: 'btn' }, 'Lập hợp đồng và tiếp tục');
     const back = h('button', { class: 'btn secondary', onclick: () => go(0) }, icon('left', 16), 'Quay lại');
     ok.addEventListener('click', () => busy(ok, async () => {
       err.replaceChildren();
-      if (!roomPicker.value()) { err.replaceChildren(formError('Chọn phòng cho khách.')); return; }
-      const chosen = live.rooms.find((r) => r.roomId === Number(roomPicker.value()));
-      if (chosen?.holdUntil && !booking.value) { err.replaceChildren(formError('Chọn giữ chỗ đã duyệt của khách cho phòng này.')); return; }
-      if (![rent, dep, due, late].every((control) => control.checkValidity())) { err.replaceChildren(formError('Kiểm tra giá thuê, tiền cọc và hạn thanh toán.')); return; }
+      if (room.holdUntil && !booking.value) { err.replaceChildren(formError('Chọn giữ chỗ đã duyệt của khách cho phòng này.')); return; }
+      if (![start, rent, dep, due, late].every((control) => control.reportValidity())) return;
       back.setAttribute('disabled', '');
       try {
         const c = await api.post<Contract>('/api/contracts', {
-          roomId: Number(roomPicker.value()), tenantId: st.tenantId, startDate: start.value, endDate: addMonths(start.value, Number(months.value)),
+          roomId: room.roomId, tenantId: st.tenantId, startDate: start.value, endDate: addMonths(start.value, Number(months.value)),
           monthlyRentPrice: Number(rent.value), depositAmount: Number(dep.value),
           paymentCycleMonths: Number(cycle.value), paymentDueDay: Number(due.value), lateFeePerDay: Number(late.value),
-          templateId: template.value(), bookingId: booking.value ? Number(booking.value) : null,
+          templateId: template.value(), bookingId: booking.value ? Number(booking.value) : null, paymentMethod: method.value || null,
         });
         st.contract = c; st.roomId = c.roomId; st.roomCode = c.roomCode;
         if (body.isConnected) history.replaceState(null, '', `#/checkin?contract=${c.contractId}`);
-        await loadProgress();
-        if (body.isConnected) {
-          toast(`Đã lập hợp đồng ${c.contractCode}`);
-          go(st.step);
+        if (electric.value.trim() || water.value.trim() || service.value.trim()) {
+          st.contract = await api.put<Contract>(`/api/contracts/${c.contractId}/utility-terms`, {
+            electricTerms: electric.value.trim(), waterTerms: water.value.trim(), serviceTerms: service.value.trim(),
+          });
         }
-      } catch (e) { err.replaceChildren(formError(errText(e))); }
+        await submitContract(c);
+      } catch (e) {
+        if (st.contract) { workflowError = contractError(e); if (body.isConnected) paint(); }
+        else err.replaceChildren(formError(contractError(e)));
+      }
       finally { back.removeAttribute('disabled'); }
     }));
-    return card('2. Lập hợp đồng', [
+    return card('2. Lập hợp đồng và ký', [
       err,
-      h('p', { class: 'muted' }, `Bắt buộc. Chủ trọ hoặc quản lý chọn phòng trống, chốt thời hạn, giá thuê và tiền cọc với ${st.tenantName}. Lập xong, phòng chuyển sang Đang thuê.`),
-      h('div', { class: 'form-grid' }, field('Phòng (chỉ phòng trống)', roomPicker.root), field('Ngày bắt đầu thuê', start), field('Thời hạn', months),
+      h('p', null, `Chốt điều khoản với ${st.tenantName} cho phòng ${room.code}. Phòng chuyển sang Đang thuê khi hai bên ký xong.`),
+      h('div', { class: 'form-grid' }, field('Ngày bắt đầu thuê', start), field('Thời hạn', months),
         field('Giá thuê (₫/tháng)', rent), field('Tiền cọc (₫)', dep), field('Chu kỳ thanh toán', cycle),
-        field('Hạn trả mỗi kỳ (ngày trong tháng)', due, 'Hóa đơn phát hành sau khi chốt điện nước, hạn trả vào ngày này'), field('Phạt trễ hạn (₫/ngày)', late), template.root, bookingStatus, field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc')),
-      info,
+        field('Hạn trả mỗi kỳ (ngày trong tháng)', due), field('Phạt trễ hạn (₫/ngày)', late),
+        field('Phương thức thanh toán', method), template.root, field('Điều khoản điện', electric), field('Điều khoản nước', water),
+        field('Dịch vụ chung', service), field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc')),
       h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, back, ok),
     ]);
   }
 
-  // ---- Bước 3: biên bản bàn giao phòng ----
+  async function submitContract(c: Contract): Promise<void> {
+    const submitted = await api.post<ContractSubmit>(`/api/contracts/${c.contractId}/submit`);
+    st.contract = submitted.contract;
+    st.accountDone = true;
+    workflowError = '';
+    if (submitted.temporaryPassword && !st.tenantPhone) await pick(c.tenantId);
+    if (!body.isConnected) return;
+    paint();
+    toast('Đã gửi hợp đồng cho khách');
+    if (submitted.temporaryPassword) showPassword(st.tenantPhone || 'Số điện thoại đã đăng ký', submitted.temporaryPassword, c.tenantId);
+  }
+
+  function signingStep(c: Contract): HTMLElement {
+    const path = `/api/contracts/${c.contractId}`;
+    const canSignLandlord = can('LANDLORD', 'MANAGER');
+    const blocked = c.status !== 'ACTIVE';
+    const explanation = c.status === 'PENDING_LANDLORD_SIGN'
+      ? 'Chờ chủ trọ hoặc quản lý ký để mở bước bàn giao.'
+      : PRE_EFFECTIVE.includes(c.status) ? 'Chỉ bàn giao phòng khi hợp đồng đã có hiệu lực.'
+        : blocked ? 'Hợp đồng này không ở trạng thái Đang hiệu lực để bàn giao.' : '';
+    const action = (label: string, run: () => Promise<void>) => {
+      const button = h('button', { class: 'btn secondary' }, label);
+      button.addEventListener('click', () => busy(button, async () => {
+        try { await run(); }
+        catch (e) { workflowError = contractError(e); if (body.isConnected) paint(); }
+      }));
+      return button;
+    };
+    const acceptSigned = async (signed: Contract) => {
+      st.contract = signed;
+      workflowError = '';
+      if (signed.status === 'ACTIVE') {
+        await loadProgress();
+        if (body.isConnected) go(2);
+      } else if (body.isConnected) paint();
+    };
+    return card('2. Lập hợp đồng và ký', [
+      h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, h('b', null, c.contractCode), statusBadge(c.status)),
+      ...(workflowError ? [formError(workflowError)] : []),
+      ...(c.status === 'CHANGE_REQUESTED' && c.openChangeRequest ? [dl([
+        ['Điều khoản muốn sửa', c.openChangeRequest.clauseText], ['Lý do', c.openChangeRequest.reason],
+      ])] : []),
+      ...(blocked ? [h('p', { class: 'muted' }, explanation)] : []),
+      h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+        h('button', { class: 'btn secondary', onclick: () => go(0) }, 'Quay lại'),
+        c.status === 'DRAFT' ? action('Gửi khách', () => submitContract(c)) : null,
+        canSignLandlord && ['DRAFT', 'CHANGE_REQUESTED'].includes(c.status) ? h('button', { class: 'btn secondary',
+          onclick: () => editTerms(c, (updated) => { st.contract = updated; workflowError = ''; paint(); }) },
+          c.status === 'DRAFT' ? 'Sửa điều khoản' : 'Sửa theo yêu cầu') : null,
+        c.status === 'PENDING_TENANT_SIGN' ? h('button', { class: 'btn',
+          onclick: () => signPad<Contract>(`${path}/sign-in-person`, 'Ký tại quầy', (signed) => void acceptSigned(signed)) }, 'Ký tại quầy') : null,
+        c.status === 'PENDING_LANDLORD_SIGN' && canSignLandlord ? h('button', { class: 'btn',
+          onclick: () => signPad<Contract>(`${path}/landlord-sign`, 'Chủ trọ ký', (signed) => void acceptSigned(signed)) }, 'Chủ trọ ký') : null,
+        blocked ? action('Tải lại trạng thái', async () => { await restoreContract(c.contractId); if (body.isConnected) paint(); }) : null,
+        h('button', { class: 'btn', disabled: blocked, title: explanation || null, onclick: () => go(2) }, 'Bàn giao phòng')),
+    ]);
+  }
+
+  // ---- Bước 3: biên bản bàn giao và thu cọc ----
   function step3(): HTMLElement {
-    if (st.handedOver) return doneBox('Đã bàn giao phòng ' + st.roomCode, 'Biên bản đã lưu và sẽ hiện ở màn Trả phòng để đối chiếu chỉ số, chìa khóa và đồ đạc.', 3, 'Xem cọc và tài khoản');
+    if (st.handedOver) return depositStep(st.contract!);
     const err = h('div');
     const el = input({ type: 'number', min: '0', required: true, class: 'input num-in' });
     const wa = input({ type: 'number', min: '0', required: true, class: 'input num-in' });
@@ -344,13 +457,13 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
           initialElectricMeter: Number(el.value), initialWaterMeter: Number(wa.value), keyHandedCount: Number(keys.value),
           furnishingsCondition: condition, notes: notes.value.trim() || null, tenantConfirmed: confirmed.checked,
         });
-        st.handedOver = true; toast('Đã lưu biên bản bàn giao'); go(3);
-      } catch (e) { err.replaceChildren(formError(errText(e))); }
+        st.handedOver = true; toast('Đã lưu biên bản bàn giao'); paint();
+      } catch (e) { err.replaceChildren(formError(contractError(e))); }
       finally { back.removeAttribute('disabled'); }
     }));
     return card(`3. Bàn giao phòng ${st.roomCode} cho ${st.tenantName}`, [
       err,
-      h('p', { class: 'muted' }, 'Bắt buộc. Chủ trọ hoặc quản lý cùng khách kiểm tra công tơ, chìa khóa và đồ đạc. Lưu biên bản để đối chiếu khi trả phòng.'),
+      h('p', { class: 'muted' }, 'Cùng khách kiểm tra công tơ, chìa khóa và đồ đạc. Lưu biên bản trước khi ghi nhận tiền cọc.'),
       meterStatus,
       h('div', { class: 'form-grid' }, h('div', null, field('Chỉ số điện lúc nhận (kWh)', el), electricHint),
         h('div', null, field('Chỉ số nước lúc nhận (m³)', wa), waterHint), field('Số chìa khóa bàn giao', keys)),
@@ -360,61 +473,54 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
     ]);
   }
 
-  // ---- Bước 4: thu cọc, ký hợp đồng, cấp tài khoản, người ở cùng và xe ----
-  function step4(): HTMLElement {
-    const c = st.contract!;
+  function depositStep(c: Contract): HTMLElement {
     const remaining = Math.max(c.depositAmount - st.depositCollected, 0);
-    const todo = (title: string, text: string, done: boolean, action: HTMLElement) =>
-      h('div', { class: 'panel', style: 'padding:14px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap' },
-        h('div', { style: 'flex:1;min-width:220px' }, h('b', null, title), h('p', { class: 'muted', style: 'margin:2px 0 0' }, text)),
-        done ? h('span', { class: 'st ok' }, icon('check', 14), 'Xong') : action);
+    const err = h('div');
     const amount = input({ type: 'number', min: '0.01', step: '0.01', required: true, value: String(remaining), class: 'input num-in', 'aria-label': 'Số tiền cọc vừa nhận (₫)', style: 'width:150px' });
     const deposit = h('button', { class: 'btn' }, icon('wallet', 16), 'Ghi nhận thu cọc');
     deposit.addEventListener('click', () => busy(deposit, async () => {
+      err.replaceChildren();
+      if (!amount.reportValidity()) return;
       try {
         const r = await api.post<{ collected: number; remaining: number; paidInFull?: boolean }>(`/api/contracts/${c.contractId}/deposit`, { amount: Number(amount.value) });
         st.depositCollected = r.collected; st.depositPaid = r.paidInFull ?? r.remaining <= 0;
         toast('Đã lập phiếu thu cọc'); paint();
-      } catch (e) { toast(errText(e), 'err'); }
+      } catch (e) { err.replaceChildren(formError(contractError(e))); }
     }));
-    const sign = h('button', { class: 'btn secondary' }, icon('sign', 16), 'Khách ký');
-    sign.addEventListener('click', () => signPad(c.contractId, () => { st.signed = true; paint(); }));
-    const acct = h('button', { class: 'btn secondary' }, icon('key', 16), 'Cấp tài khoản');
-    acct.addEventListener('click', () => busy(acct, async () => {
-      try {
-        const r = await api.post<{ phoneNumber: string; temporaryPassword: string }>(`/api/tenants/${st.tenantId}/account`);
-        st.accountDone = true; st.tenantPhone = r.phoneNumber;
-        showPassword(r.phoneNumber, r.temporaryPassword, st.tenantId!); paint();
-      } catch (e) { toast(errText(e), 'err'); }
-    }));
+    return card('3. Bàn giao và thu cọc', [
+      h('p', null, `Đã lưu biên bản bàn giao phòng ${st.roomCode}.`),
+      h('p', null, c.depositAmount <= 0 ? 'Hợp đồng này không có tiền cọc.'
+        : `Đã thu ${money(st.depositCollected)} ₫ trên ${money(c.depositAmount)} ₫. Khi trả phòng chỉ hoàn phần cọc thực thu.`),
+      err,
+      ...(!st.depositPaid ? [
+        h('div', { style: 'display:flex;gap:8px;align-items:end;flex-wrap:wrap' }, field('Số tiền cọc vừa nhận (₫)', amount), deposit),
+        h('p', { class: 'st danger' }, `Cần thu thêm ${money(remaining)} ₫ tiền cọc để tiếp tục.`),
+      ] : []),
+      h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
+        h('button', { class: 'btn secondary', onclick: () => go(1) }, icon('left', 16), 'Quay lại'),
+        h('button', { class: 'btn', disabled: !st.depositPaid, onclick: () => go(3) }, 'Tiếp tục đến tài khoản', icon('right', 16))),
+    ]);
+  }
+
+  // ---- Bước 4: bàn giao tài khoản, kiểm tra người ở cùng và xe ----
+  function step4(): HTMLElement {
+    const c = st.contract!;
     const room = live.rooms.find((r) => r.roomId === st.roomId);
-    const finish = h('button', { class: 'btn', disabled: !st.depositPaid || !st.handedOver,
-      onclick: () => go(4) }, 'Hoàn tất nhận phòng', icon('right', 16));
-    const depositText = c.depositAmount <= 0 ? 'Hợp đồng này không có tiền cọc, không cần thu.' : st.depositCollected > 0
-      ? `Đã thu ${money(st.depositCollected)} ₫ trên ${money(c.depositAmount)} ₫. Khi trả phòng chỉ hoàn phần cọc đã thu ở đây.`
-      : `Cần thu ${money(c.depositAmount)} ₫ (tiền mặt hoặc chuyển khoản). Khi trả phòng chỉ hoàn phần cọc đã thu ở đây.`;
-    return card('4. Thu cọc và cấp tài khoản', [
-      h('p', { class: 'muted' }, 'Chủ trọ hoặc quản lý ghi khoản cọc đã nhận để lưu phiếu thu. Tiền thuê thu theo hóa đơn tháng. Khách có thể ký và nhận tài khoản ngay hoặc làm sau.'),
-      todo(c.depositAmount > 0 ? 'Thu tiền cọc (bắt buộc)' : 'Thu tiền cọc (không cần)', depositText, st.depositPaid, h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, amount, deposit)),
-      todo('Khách ký hợp đồng (tùy chọn)', 'Khách ký trên màn hình. Mỗi hợp đồng ký một lần.', st.signed, sign),
-      todo('Cấp tài khoản cho khách (tùy chọn)', st.accountLocked ? 'Tài khoản đang khóa. Mở khóa trong mục Khách hàng để khách đăng nhập.'
-        : 'Khách dùng số điện thoại để đăng nhập, xem hóa đơn và báo sự cố.', st.accountDone && !st.accountLocked,
-        st.accountLocked ? h('a', { class: 'btn secondary', href: '#/tenants' }, 'Mở mục Khách hàng') : acct),
+    return card('4. Tài khoản', [
+      h('p', null, st.accountLocked ? 'Tài khoản đang khóa. Mở khóa trong mục Khách hàng để khách đăng nhập.'
+        : st.accountDone ? `Khách đăng nhập bằng số điện thoại ${st.tenantPhone || 'đã đăng ký'}. Nếu vừa cấp tài khoản, đưa mật khẩu tạm đã hiển thị cho khách.`
+          : 'Khách chưa có tài khoản. Có thể cấp tài khoản trong mục Khách hàng.'),
+      !st.accountDone || st.accountLocked ? h('a', { class: 'btn secondary', href: '#/tenants' }, 'Mở mục Khách hàng') : null,
       h('div', { class: 'panel', style: 'padding:14px;display:flex;flex-direction:column;gap:10px' },
         h('div', null, h('b', null, 'Khai báo tạm trú'), h('p', { class: 'muted', style: 'margin:2px 0 0' }, 'Kiểm tra tình trạng của từng người. Có thể hoàn tất nhận phòng và khai sau.')),
         primaryResidenceBox(c.tenantId, c.contractId, (rows) => { primary = rows?.[0] ?? null; updateResidenceSummary(); }),
         h('b', null, 'Người ở cùng'),
         residentsBox(c.roomId, room?.maxPeople ?? 2, (rows) => { roommates = rows; updateResidenceSummary(); })),
       h('div', null, h('b', null, 'Xe đăng ký'), vehiclesBox(c.tenantId)),
-      !st.depositPaid ? h('p', { style: 'color:var(--danger);font-weight:600' }, `Cần thu thêm ${money(remaining)} ₫ tiền cọc để hoàn tất.`) : null,
-      h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, h('button', { class: 'btn secondary', onclick: () => go(2) }, icon('left', 16), 'Quay lại'), finish),
+      h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
+        h('button', { class: 'btn secondary', onclick: () => go(2) }, icon('left', 16), 'Quay lại'),
+        h('button', { class: 'btn', disabled: !st.depositPaid || !st.handedOver, onclick: () => go(4) }, 'Hoàn tất nhận phòng', icon('right', 16))),
     ].filter(Boolean) as Node[]);
-  }
-
-  function doneBox(title: string, text: string, next: number, action: string): HTMLElement {
-    return card(title, [h('p', null, text), h('div', { class: 'row' },
-      st.step > 0 ? h('button', { class: 'btn secondary', onclick: () => go(st.step - 1) }, icon('left', 16), 'Quay lại') : null,
-      h('button', { class: 'btn', onclick: () => go(next) }, action, icon('right', 16)))]);
   }
 
   function remainingResidence(c: Contract): HTMLElement {
@@ -453,8 +559,7 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
     const c = st.contract!;
     return card('Đã nhận phòng xong', [
       h('p', null, `${st.tenantName} đã nhận phòng ${st.roomCode}. Hợp đồng ${c.contractCode} và biên bản bàn giao đã lưu.`),
-      h('p', null, c.depositAmount > 0 ? `Đã thu đủ ${money(st.depositCollected)} ₫ tiền cọc.` : 'Hợp đồng không có tiền cọc.',
-        st.signed ? ' Khách đã ký hợp đồng.' : ' Khách có thể ký bổ sung trong mục Hợp đồng.'),
+      h('p', null, c.depositAmount > 0 ? `Đã thu đủ ${money(st.depositCollected)} ₫ tiền cọc.` : 'Hợp đồng không có tiền cọc.'),
       h('p', null, st.accountLocked ? 'Tài khoản đã cấp đang khóa. Mở khóa trong mục Khách hàng trước khi hướng dẫn khách đăng nhập.'
         : st.accountDone ? `Khách chọn Đăng nhập trên Stayly, dùng số điện thoại ${st.tenantPhone || 'đã đăng ký'} và mật khẩu. Với tài khoản mới, đưa mật khẩu tạm đã hiển thị cho khách.`
           : 'Khách chưa có tài khoản. Có thể cấp sau trong mục Khách hàng để khách đăng nhập bằng số điện thoại.'),
@@ -465,7 +570,7 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
   }
 
   view.replaceChildren(
-    pageHead('Nhận khách thuê phòng', 'Chọn khách, lập hợp đồng, bàn giao phòng rồi thu đủ cọc nếu có. Từ lúc lập hợp đồng, bạn có thể quay lại tiếp tục hồ sơ đã lưu.'),
+    pageHead('Nhận khách thuê phòng', 'Chọn khách và phòng, ký hợp đồng, bàn giao và thu cọc, rồi giao thông tin tài khoản.'),
     stepsEl,
     h('div', { class: 'wizard' }, body, side),
   );

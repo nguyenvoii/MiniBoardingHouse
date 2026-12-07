@@ -46,7 +46,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -75,7 +74,6 @@ public class ContractService {
     private static final Set<String> STATUSES = ContractLifecycle.ALLOWED.keySet();
     private static final Set<String> EDITABLE = Set.of("DRAFT", "CHANGE_REQUESTED");
     private static final Set<String> PAYMENT_METHODS = Set.of("CASH", "TRANSFER", "BOTH");
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter CODE_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     private final RentalContractRepository repo;
@@ -434,20 +432,15 @@ public class ContractService {
             l.add(item.getItemName() + (item.getQuantity() == null ? "" : " (số lượng: " + item.getQuantity() + ")"));
         }
         l.add("");
-        l.add("Thời hạn thuê: từ " + c.getStartDate().format(DATE) + " đến " + c.getEndDate().format(DATE));
-        l.add("Ngày bàn giao: " + handover.format(DATE));
+        l.add("Thời hạn thuê: từ " + ContractText.date(c.getStartDate()) + " đến " + ContractText.date(c.getEndDate()));
+        l.add("Ngày bàn giao: " + ContractText.date(handover));
         l.add("Hợp đồng có hiệu lực kể từ khi đủ chữ ký của hai bên.");
-        l.add("Giá thuê: " + money(c.getMonthlyRentPrice()) + " đồng/tháng");
-        l.add("Tiền cọc: " + money(c.getDepositAmount()) + " đồng");
+        l.add("Giá thuê: " + ContractText.money(c.getMonthlyRentPrice(), 0) + " đồng/tháng");
+        l.add("Tiền cọc: " + ContractText.money(c.getDepositAmount(), 0) + " đồng");
         l.add("Chu kỳ thanh toán: " + c.getPaymentCycleMonths() + " tháng/lần");
         l.add("Ngày đóng tiền hằng tháng: ngày " + c.getPaymentDueDay());
-        l.add("Phương thức thanh toán: " + switch (nz(c.getPaymentMethod())) {
-            case "CASH" -> "Tiền mặt";
-            case "TRANSFER" -> "Chuyển khoản";
-            case "BOTH" -> "Tiền mặt hoặc chuyển khoản";
-            default -> "";
-        });
-        l.add("Phạt trễ hạn: " + money(c.getLateFeePerDay()) + " đồng/ngày");
+        l.add("Phương thức thanh toán: " + ContractText.paymentMethod(c.getPaymentMethod(), ""));
+        l.add("Phạt trễ hạn: " + ContractText.money(c.getLateFeePerDay(), 0) + " đồng/ngày");
         l.add("Điều khoản điện: " + nz(c.getElectricTerms()));
         l.add("Điều khoản nước: " + nz(c.getWaterTerms()));
         if (c.getServiceTerms() != null) l.add("Điều khoản dịch vụ chung: " + c.getServiceTerms());
@@ -756,6 +749,11 @@ public class ContractService {
 
     // ------------------------------------------------------------------ noi bo
 
+    @Transactional(readOnly = true)
+    public List<Integer> occupiedRoomIds() {
+        return repo.findOccupiedRoomIds(ContractLifecycle.OCCUPYING_ALL);
+    }
+
     RentalContract load(Integer id) {
         return repo.findById(id).orElseThrow(() -> BusinessException.notFound("Hợp đồng " + id));
     }
@@ -881,10 +879,6 @@ public class ContractService {
 
     private static String nz(String s) {
         return s == null ? "" : s;
-    }
-
-    private static String money(BigDecimal v) {
-        return v == null ? "0" : String.format(Locale.forLanguageTag("vi-VN"), "%,.0f", v);
     }
 
     private static BusinessException bad(String m) {

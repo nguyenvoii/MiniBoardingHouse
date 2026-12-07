@@ -5,7 +5,9 @@ import com.group7.minihouse.phi.dto.ContractDtos.PaymentTermsRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.UtilityTermsRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ReviseRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SignatureResponse;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SubmitResponse;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.VersionResponse;
 import com.group7.minihouse.phi.repository.ContractChangeRequestRepository;
 import com.group7.minihouse.phi.repository.ContractSignatureRepository;
 import com.group7.minihouse.phi.repository.ContractVersionRepository;
@@ -22,7 +24,10 @@ import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,6 +55,32 @@ public class ContractWorkflowService {
         this.changeRequests = changeRequests;
         this.tenantAccounts = tenantAccounts;
         this.em = em;
+    }
+
+    @Transactional(readOnly = true)
+    public List<VersionResponse> listVersions(Integer contractId) {
+        return versionHistory(contracts.load(contractId).getContractId());
+    }
+
+    @Transactional(readOnly = true)
+    public List<VersionResponse> listVersionsOfTenant(Integer contractId, Integer tenantId) {
+        return versionHistory(contracts.loadOfTenant(contractId, tenantId).getContractId());
+    }
+
+    private List<VersionResponse> versionHistory(Integer contractId) {
+        var rows = versions.findByContractContractIdOrderByVersionNoDesc(contractId);
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        Map<Integer, List<SignatureResponse>> byVersion = new HashMap<>();
+        for (var signature : signatures
+                .findByContractContractIdAndAddendumIdIsNullOrderBySignedAtAscSignatureIdAsc(contractId)) {
+            byVersion.computeIfAbsent(signature.getVersionNo(), key -> new ArrayList<>())
+                    .add(new SignatureResponse(signature.getParty(), signature.getSignedAt(), signature.getMethod()));
+        }
+        return rows.stream().map(version -> new VersionResponse(version.getVersionNo(), version.getCreatedAt(),
+                version.getReason(), version.getContentSnapshot(), byVersion.getOrDefault(version.getVersionNo(), List.of())))
+                .toList();
     }
 
     public SubmitResponse submit(Integer contractId, Integer actorId, String ip) {
@@ -287,11 +318,11 @@ public class ContractWorkflowService {
                 Điều kiện hoàn cọc: %s
                 Phương thức thanh toán: %s
                 """.formatted(c.getContractCode(), c.getRoom().getRoomCode(), c.getTenant().getFullName(),
-                c.getTenant().getTenantId(), c.getStartDate(), c.getEndDate(), c.getMonthlyRentPrice().toPlainString(),
-                c.getDepositAmount().toPlainString(), c.getPaymentCycleMonths(), c.getPaymentDueDay(),
-                c.getLateFeePerDay() == null ? "0" : c.getLateFeePerDay().toPlainString(),
+                c.getTenant().getTenantId(), ContractText.date(c.getStartDate()), ContractText.date(c.getEndDate()),
+                ContractText.money(c.getMonthlyRentPrice(), 2), ContractText.money(c.getDepositAmount(), 2),
+                c.getPaymentCycleMonths(), c.getPaymentDueDay(), ContractText.money(c.getLateFeePerDay(), 2),
                 orBlank(c.getElectricTerms()), orBlank(c.getWaterTerms()), orBlank(c.getServiceTerms()),
-                orBlank(c.getDepositRefundConditions()), orBlank(c.getPaymentMethod()));
+                orBlank(c.getDepositRefundConditions()), ContractText.paymentMethod(c.getPaymentMethod(), "Chưa chọn"));
     }
 
     private User user(Integer userId) {

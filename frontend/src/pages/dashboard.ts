@@ -8,6 +8,7 @@ import { date, money, monthLabel, isoDay } from '../lib/format';
 import type { Contract, Dashboard, Invoice, MonthSummary, Period, RevenueReport } from '../data/types';
 import { emptyState, errorState, pageHead, panel, plate, statusBadge, table } from '../ui/kit';
 import { routeLine, Stop } from '../ui/route';
+import { overstayText } from './contracts';
 
 export async function dashboardPage(view: HTMLElement): Promise<void> {
   const month = getMonth();
@@ -139,19 +140,11 @@ function endingSoon(all: Contract[]): Contract[] {
   return all.filter((c) => (c.endDate >= today && c.endDate <= limit && c.status !== 'EXPIRED') || c.status === 'EXPIRED').sort((a, b) => a.endDate.localeCompare(b.endDate));
 }
 
-function daysLeft(c: Contract): number {
-  const t = new Date(); t.setHours(0, 0, 0, 0);
-  return Math.round((new Date(`${c.endDate}T00:00:00`).getTime() - t.getTime()) / 86400000);
-}
-function overdueText(c: Contract): string {
-  const n = daysLeft(c);
-  return n < 0 ? `quá hạn ${-n} ngày (hết hạn ${date(c.endDate)}), khách còn ở` : `hết hạn ${date(c.endDate)}`;
-}
-
 function expiringPanel(list: Contract[], _dash: Dashboard | null): HTMLElement {
   const body = list.length
     ? h('div', null, ...list.map((c) => h('a', { class: 'list-row', href: `#/contracts?open=${c.contractId}` },
-        plate(c.roomCode), h('div', { class: 'grow' }, h('b', null, c.tenantName), h('span', null, overdueText(c))), icon('right', 16))))
+        plate(c.roomCode), h('div', { class: 'grow' }, h('b', null, c.tenantName),
+          c.status === 'EXPIRED' ? h('span', { class: 'st danger' }, overstayText(c)) : h('span', null, `Hết hạn ${date(c.endDate)}`)), icon('right', 16))))
     : emptyState('Không có hợp đồng sắp hết hạn', 'Các hợp đồng còn xa ngày hết hạn, không có hợp đồng quá hạn.');
   return panel('Hợp đồng sắp hết hạn', body, {
     sub: `${list.length} hợp đồng hết hạn trong 30 ngày tới hoặc đã quá hạn chưa thanh lý`, flush: true,
@@ -164,6 +157,7 @@ interface Lifecycle {
   prospects: number; vacant: number; unsigned: number; renting: number; totalRooms: number;
   openTickets: number; awaitingClose: number; checkoutOpen: number; endingSoon: number;
   unhanded: number; firstUnhanded: number | null; tempDue: number;
+  expired: Contract[];
 }
 
 async function loadLifecycle(): Promise<Lifecycle> {
@@ -193,7 +187,8 @@ async function loadLifecycle(): Promise<Lifecycle> {
     openTickets: t.filter((x) => x.status === 'OPEN' || x.status === 'ASSIGNED' || x.status === 'IN_PROGRESS').length,
     awaitingClose: t.filter((x) => x.status === 'RESOLVED').length,
     checkoutOpen: checkouts.items.filter((x) => x.status === 'PENDING' || x.status === 'INSPECTING').length,
-    endingSoon: endingSoon(contracts).length,
+    endingSoon: endingSoon(contracts).filter((c) => c.status !== 'EXPIRED').length,
+    expired: contracts.filter((c) => c.status === 'EXPIRED').sort((a, b) => a.endDate.localeCompare(b.endDate)),
   };
 }
 
@@ -214,7 +209,8 @@ function lifecyclePanel(l: Lifecycle, overdue: number): HTMLElement {
         { label: 'Người cần khai tạm trú', n: l.tempDue, href: '#/contracts', hot: l.tempDue > 0 }] },
     { name: 'Trả phòng', sub: l.checkoutOpen ? `${l.checkoutOpen} đang làm thủ tục` : 'Không có yêu cầu', action: { label: 'Mở Trả phòng', href: '#/checkout' },
       rows: [{ label: 'Yêu cầu trả phòng đang làm', n: l.checkoutOpen, href: '#/checkout', hot: l.checkoutOpen > 0 },
-        { label: 'Hợp đồng hết hạn trong 30 ngày', n: l.endingSoon, href: '#/contracts', hot: l.endingSoon > 0 }] },
+        { label: 'Hợp đồng hết hạn trong 30 ngày', n: l.endingSoon, href: '#/contracts', hot: l.endingSoon > 0 },
+        { label: 'Khách ở quá hạn', n: l.expired.length, href: '#/contracts?status=EXPIRED', hot: l.expired.length > 0 }] },
   ];
   const work = (c: LifeCol) => c.rows.filter((r) => r.hot).reduce((a, r) => a + r.n, 0);
   const stops: Stop[] = cols.map((c) => ({
@@ -228,5 +224,9 @@ function lifecyclePanel(l: Lifecycle, overdue: number): HTMLElement {
     h('div', { class: 'life-cols' }, ...cols.map((c) => h('div', { class: 'life-col' },
       ...c.rows.map((r) => h('a', { class: `life-row${r.hot ? ' hot' : ''}`, href: r.href }, h('span', null, r.label), h('b', null, String(r.n)))),
       h('a', { class: 'btn secondary sm', href: c.action.href }, c.action.label, icon('arrowRight', 14))))),
+    l.expired.length ? h('div', { class: 'panel-body' }, h('h3', null, 'Khách ở quá hạn'),
+      ...l.expired.map((c) => h('a', { class: 'list-row', href: `#/contracts?open=${c.contractId}` },
+        plate(c.roomCode), h('span', { class: 'grow' }, c.tenantName),
+        h('span', { class: 'st danger' }, icon('alert', 14), overstayText(c))))) : null,
   );
 }

@@ -14,6 +14,9 @@ public interface RentalContractRepository extends JpaRepository<RentalContract, 
 
     boolean existsByContractCode(String contractCode);
 
+    @Query("select distinct c.room.roomId from RentalContract c where c.status in :statuses order by c.room.roomId")
+    List<Integer> findOccupiedRoomIds(@Param("statuses") Set<String> statuses);
+
     /** Đếm hợp đồng đang giữ phòng, trừ hợp đồng excludeId (truyền 0 nếu không trừ). */
     default long countLiveByRoom(Integer roomId, Integer excludeId) {
         return countByRoomAndStatuses(roomId, excludeId, ContractLifecycle.OCCUPYING_ALL);

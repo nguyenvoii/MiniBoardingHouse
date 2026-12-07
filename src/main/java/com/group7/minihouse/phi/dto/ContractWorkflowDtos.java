@@ -4,6 +4,7 @@ import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 public final class ContractWorkflowDtos {
 
@@ -23,6 +24,9 @@ public final class ContractWorkflowDtos {
                                 String paymentMethod, String reason) {}
 
     public record SignatureResponse(String party, LocalDateTime signedAt, String method) {}
+
+    public record VersionResponse(Integer versionNo, LocalDateTime createdAt, String reason, String contentSnapshot,
+                                  List<SignatureResponse> signatures) {}
 
     public record ChangeRequestResponse(Integer requestId, Integer versionNo, String clauseText, String reason,
                                         LocalDateTime createdAt) {}

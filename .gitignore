@@ -35,3 +35,8 @@ DESIGN.md
 .impeccable/
 
 .worktrees/
+
+# Ảnh chụp và kết quả chạy kịch bản E2E (sinh lại mỗi lần chạy)
+audit/e2e/artifacts/
+audit/e2e/screens/
+audit/e2e/*.pdf
