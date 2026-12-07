@@ -31,6 +31,9 @@ public class FeeItemDetail {
     @Column(name = "subtotal", nullable = false, precision = 18, scale = 2)
     private BigDecimal subtotal;
 
+    @Column(name = "source_request_id")
+    private Integer sourceRequestId;
+
     public FeeItemDetail() {}
 
     public Integer getDetailId() { return detailId; }
@@ -50,5 +53,8 @@ public class FeeItemDetail {
 
     public BigDecimal getSubtotal() { return subtotal; }
     public void setSubtotal(BigDecimal subtotal) { this.subtotal = subtotal; }
+
+    public Integer getSourceRequestId() { return sourceRequestId; }
+    public void setSourceRequestId(Integer sourceRequestId) { this.sourceRequestId = sourceRequestId; }
 
 }

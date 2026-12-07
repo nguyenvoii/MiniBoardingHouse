@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 25 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 26 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -524,7 +524,8 @@ CREATE TABLE [fee_item_details] (
     [item_name] NVARCHAR(100) NOT NULL, -- Tiền phòng, Điện, Nước, Internet, Gửi xe 2 chiếc, Phụ thu...
     [quantity] DECIMAL(10,2) NOT NULL DEFAULT 1,
     [unit_price] DECIMAL(18,2) NOT NULL,
-    [subtotal] DECIMAL(18,2) NOT NULL
+    [subtotal] DECIMAL(18,2) NOT NULL,
+    [source_request_id] INT NULL
 );
 
 -- 33. Hóa đơn tiền phòng hàng tháng (Issued Invoices)
@@ -708,10 +709,19 @@ CREATE TABLE [maintenance_requests] (
     [description] NVARCHAR(MAX) NOT NULL,
     [issue_photo_url] NVARCHAR(500) NULL,
     [priority] NVARCHAR(20) NOT NULL DEFAULT 'NORMAL' CHECK ([priority] IN ('LOW', 'NORMAL', 'URGENT')),
-    [status] NVARCHAR(30) NOT NULL DEFAULT 'OPEN' 
-        CHECK ([status] IN ('OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED')),
+    [status] NVARCHAR(30) NOT NULL DEFAULT 'OPEN'
+        CONSTRAINT [CK_maintenance_requests_status] CHECK ([status] IN ('OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED', 'REJECTED')),
+    [charge_to] VARCHAR(10) NOT NULL DEFAULT 'UNDECIDED'
+        CONSTRAINT [CK_maintenance_requests_charge_to] CHECK ([charge_to] IN ('LANDLORD', 'TENANT', 'UNDECIDED')),
+    [charge_reason] NVARCHAR(255) NULL,
+    [charge_confirmed_by] INT NULL CONSTRAINT [FK_maintenance_requests_charge_confirmed_by] REFERENCES [users]([user_id]),
+    [charge_confirmed_at] DATETIME2 NULL,
+    [reject_reason] NVARCHAR(255) NULL,
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
+
+ALTER TABLE [fee_item_details] ADD CONSTRAINT [FK_fee_item_details_source_request]
+    FOREIGN KEY ([source_request_id]) REFERENCES [maintenance_requests]([request_id]) ON DELETE NO ACTION;
 
 -- 48. Phân công Nhân viên & Chi phí Sửa chữa Sự cố
 CREATE TABLE [maintenance_logs] (
@@ -915,6 +925,7 @@ GO
 CREATE UNIQUE INDEX UX_users_email ON [users] ([email]) WHERE [email] IS NOT NULL;
 CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_number] IS NOT NULL;
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
+CREATE UNIQUE INDEX UX_fee_item_source_request ON [fee_item_details] ([source_request_id]) WHERE [source_request_id] IS NOT NULL;
 -- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
 CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
     ON [rental_contracts] ([room_id])
@@ -983,7 +994,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 25), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 26), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -1736,6 +1747,96 @@ END;
 COMMIT;
 GO
 
+-- ---- patch_26_repair_charge.sql
+-- Ghi nhận bên chịu phí sửa chữa và liên kết yêu cầu với dòng tính tiền.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    DECLARE @maintenanceTable INT = OBJECT_ID(N'dbo.maintenance_requests', N'U');
+    IF NOT EXISTS (
+        SELECT 1 FROM sys.check_constraints
+        WHERE parent_object_id = @maintenanceTable AND name = N'CK_maintenance_requests_status'
+    )
+    BEGIN
+        DECLARE @dropChecks NVARCHAR(MAX) = (
+            SELECT N'ALTER TABLE dbo.maintenance_requests DROP CONSTRAINT ' + QUOTENAME(name) + N';'
+            FROM sys.check_constraints
+            WHERE parent_object_id = @maintenanceTable
+                AND (parent_column_id = COLUMNPROPERTY(@maintenanceTable, N'status', 'ColumnId')
+                    OR (parent_column_id = 0 AND definition LIKE N'%[[]status[]]%'
+                        AND definition LIKE N'%''OPEN''%' AND definition LIKE N'%''ASSIGNED''%'
+                        AND definition LIKE N'%''IN_PROGRESS''%' AND definition LIKE N'%''RESOLVED''%'
+                        AND definition LIKE N'%''CLOSED''%'))
+            FOR XML PATH(''), TYPE
+        ).value('.', 'NVARCHAR(MAX)');
+        IF @dropChecks <> N''
+            EXEC sys.sp_executesql @dropChecks;
+
+        EXEC sys.sp_executesql N'ALTER TABLE dbo.maintenance_requests WITH CHECK
+            ADD CONSTRAINT CK_maintenance_requests_status
+            CHECK ([status] IN (''OPEN'', ''ASSIGNED'', ''IN_PROGRESS'', ''RESOLVED'', ''CLOSED'', ''REJECTED''));';
+    END;
+
+    IF COL_LENGTH(N'dbo.maintenance_requests', N'charge_to') IS NULL
+        ALTER TABLE dbo.maintenance_requests ADD charge_to VARCHAR(10) NOT NULL DEFAULT 'UNDECIDED'
+            CONSTRAINT CK_maintenance_requests_charge_to CHECK (charge_to IN ('LANDLORD', 'TENANT', 'UNDECIDED'));
+    IF COL_LENGTH(N'dbo.maintenance_requests', N'charge_reason') IS NULL
+        ALTER TABLE dbo.maintenance_requests ADD charge_reason NVARCHAR(255) NULL;
+    IF COL_LENGTH(N'dbo.maintenance_requests', N'charge_confirmed_by') IS NULL
+        ALTER TABLE dbo.maintenance_requests ADD charge_confirmed_by INT NULL
+            CONSTRAINT FK_maintenance_requests_charge_confirmed_by REFERENCES dbo.users(user_id);
+    IF COL_LENGTH(N'dbo.maintenance_requests', N'charge_confirmed_at') IS NULL
+        ALTER TABLE dbo.maintenance_requests ADD charge_confirmed_at DATETIME2 NULL;
+    IF COL_LENGTH(N'dbo.maintenance_requests', N'reject_reason') IS NULL
+        ALTER TABLE dbo.maintenance_requests ADD reject_reason NVARCHAR(255) NULL;
+
+    IF COL_LENGTH(N'dbo.fee_item_details', N'source_request_id') IS NULL
+        ALTER TABLE dbo.fee_item_details ADD source_request_id INT NULL;
+
+    DECLARE @feeItemTable INT = OBJECT_ID(N'dbo.fee_item_details', N'U');
+    IF NOT EXISTS (
+        SELECT 1 FROM sys.foreign_keys
+        WHERE parent_object_id = @feeItemTable AND name = N'FK_fee_item_details_source_request'
+    )
+        EXEC sys.sp_executesql N'ALTER TABLE dbo.fee_item_details WITH CHECK
+            ADD CONSTRAINT FK_fee_item_details_source_request FOREIGN KEY (source_request_id)
+            REFERENCES dbo.maintenance_requests(request_id) ON DELETE NO ACTION;';
+
+    IF NOT EXISTS (
+        SELECT 1 FROM sys.indexes
+        WHERE object_id = @feeItemTable AND name = N'UX_fee_item_source_request'
+    )
+        EXEC sys.sp_executesql N'CREATE UNIQUE INDEX UX_fee_item_source_request
+            ON dbo.fee_item_details (source_request_id) WHERE source_request_id IS NOT NULL;';
+
+    -- BEGIN REPAIR TERMS BACKFILL
+    UPDATE dbo.contract_templates
+    SET terms_content = terms_content + NCHAR(13) + NCHAR(10)
+        + N'Chi phí sửa chữa: hư hỏng do hao mòn tự nhiên hoặc thiết bị cũ thì bên cho thuê chịu; hư hỏng do bên thuê gây ra thì bên thuê chịu. Khoản bên thuê chịu được bên cho thuê xác nhận rồi cộng vào hóa đơn tháng.'
+    WHERE is_default = 1
+        AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%chi phí sửa chữa%';
+    -- END REPAIR TERMS BACKFILL
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -1833,7 +1934,7 @@ GO
 
 -- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, các patch và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). 36 phòng, 46 khách, 36 hợp đồng
@@ -5035,6 +5136,12 @@ BEGIN
     FROM @legacyContracts AS l
     JOIN dbo.rental_contracts AS c ON c.contract_id = l.contract_id
     CROSS JOIN (VALUES ('TENANT'), ('LANDLORD')) AS p(party);
+    -- điều khoản chi phí sửa chữa, dùng chung khối cập nhật với patch 26
+    UPDATE dbo.contract_templates
+    SET terms_content = terms_content + NCHAR(13) + NCHAR(10)
+        + N'Chi phí sửa chữa: hư hỏng do hao mòn tự nhiên hoặc thiết bị cũ thì bên cho thuê chịu; hư hỏng do bên thuê gây ra thì bên thuê chịu. Khoản bên thuê chịu được bên cho thuê xác nhận rồi cộng vào hóa đơn tháng.'
+    WHERE is_default = 1
+        AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%chi phí sửa chữa%';
     COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, 36 phòng, 46 khách, 36 hợp đồng, 150 hóa đơn.';
 END

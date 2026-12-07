@@ -994,6 +994,10 @@ def rd(name):
 _, legacy_backfill = rd("patch_24_contract_workflow.sql").split("    -- BEGIN LEGACY BACKFILL\n")
 legacy_backfill, _ = legacy_backfill.split("    -- END LEGACY BACKFILL\n")
 
+# Dùng chung điều khoản sửa chữa với patch 26 vì mẫu hợp đồng được nạp sau patch.
+_, repair_terms_backfill = rd("patch_26_repair_charge.sql").split("    -- BEGIN REPAIR TERMS BACKFILL\n")
+repair_terms_backfill, _ = repair_terms_backfill.split("    -- END REPAIR TERMS BACKFILL\n")
+
 ORDER = [users, properties, floors, room_types, rooms, furn, templates, tenants, bookings, contracts, adjustments, c_notifs, residents, stays, vehicles,
          checkins, plans, svc_rates, rate_hist, custom_rates, rperiods, readings, meter_adj, anomalies, bperiods, fees, items, invoices, inv_notifs, txns,
          vouchers, partials, prepay, prepay_ded, debts, penalties, reminders, proc_logs, checkouts, co_insp, refunds, tickets, m_logs, eq_req, addons,
@@ -1010,7 +1014,7 @@ for cols in CO_INSP_ROWS:
 
 header = f"""-- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, các patch và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). {len(ROOM)} phòng, {len(tenants.rows)} khách, {len(contracts.rows)} hợp đồng
@@ -1064,7 +1068,8 @@ footer = f"""
     -- chỗ phòng đang cho thuê để khớp với hợp đồng hiện hành
     UPDATE [rooms] SET [status] = 'RENTED' WHERE [room_id] IN (SELECT [room_id] FROM [rental_contracts] WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED'));
     -- phiên bản và chữ ký LEGACY, dùng chung khối backfill với patch 24
-{legacy_backfill}    COMMIT;
+{legacy_backfill}    -- điều khoản chi phí sửa chữa, dùng chung khối cập nhật với patch 26
+{repair_terms_backfill}    COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, {len(ROOM)} phòng, {len(tenants.rows)} khách, {len(contracts.rows)} hợp đồng, {len(invoices.rows)} hóa đơn.';
 END
 GO
@@ -1074,7 +1079,7 @@ open(os.path.join(DB, "sample-data-test.sql"), "w", encoding="utf-8-sig", newlin
 
 # ------------------------------------------------------------------ ghép minihouse-full.sql
 SEP = "-- ============================================================================\n"
-# PATCHES tự nhận patch 25; patch này chạy sau khi patch 24 đã tạo contract_signatures.
+# PATCHES tự nhận các patch theo số thứ tự, gồm patch 26 trước khi nạp dữ liệu mẫu.
 PATCHES = sorted(f for f in os.listdir(DB) if f.startswith("patch_") and f[6:8].isdigit() and f != "patch_all.sql")
 PATCH_RANGE = f"{PATCHES[0][6:8]} đến {PATCHES[-1][6:8]}"
 FULL_HEAD = (SEP + "-- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU\n"

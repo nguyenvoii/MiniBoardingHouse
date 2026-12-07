@@ -511,7 +511,8 @@ CREATE TABLE [fee_item_details] (
     [item_name] NVARCHAR(100) NOT NULL, -- Tiền phòng, Điện, Nước, Internet, Gửi xe 2 chiếc, Phụ thu...
     [quantity] DECIMAL(10,2) NOT NULL DEFAULT 1,
     [unit_price] DECIMAL(18,2) NOT NULL,
-    [subtotal] DECIMAL(18,2) NOT NULL
+    [subtotal] DECIMAL(18,2) NOT NULL,
+    [source_request_id] INT NULL
 );
 
 -- 33. Hóa đơn tiền phòng hàng tháng (Issued Invoices)
@@ -695,10 +696,19 @@ CREATE TABLE [maintenance_requests] (
     [description] NVARCHAR(MAX) NOT NULL,
     [issue_photo_url] NVARCHAR(500) NULL,
     [priority] NVARCHAR(20) NOT NULL DEFAULT 'NORMAL' CHECK ([priority] IN ('LOW', 'NORMAL', 'URGENT')),
-    [status] NVARCHAR(30) NOT NULL DEFAULT 'OPEN' 
-        CHECK ([status] IN ('OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED')),
+    [status] NVARCHAR(30) NOT NULL DEFAULT 'OPEN'
+        CONSTRAINT [CK_maintenance_requests_status] CHECK ([status] IN ('OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED', 'REJECTED')),
+    [charge_to] VARCHAR(10) NOT NULL DEFAULT 'UNDECIDED'
+        CONSTRAINT [CK_maintenance_requests_charge_to] CHECK ([charge_to] IN ('LANDLORD', 'TENANT', 'UNDECIDED')),
+    [charge_reason] NVARCHAR(255) NULL,
+    [charge_confirmed_by] INT NULL CONSTRAINT [FK_maintenance_requests_charge_confirmed_by] REFERENCES [users]([user_id]),
+    [charge_confirmed_at] DATETIME2 NULL,
+    [reject_reason] NVARCHAR(255) NULL,
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
+
+ALTER TABLE [fee_item_details] ADD CONSTRAINT [FK_fee_item_details_source_request]
+    FOREIGN KEY ([source_request_id]) REFERENCES [maintenance_requests]([request_id]) ON DELETE NO ACTION;
 
 -- 48. Phân công Nhân viên & Chi phí Sửa chữa Sự cố
 CREATE TABLE [maintenance_logs] (
@@ -902,6 +912,7 @@ GO
 CREATE UNIQUE INDEX UX_users_email ON [users] ([email]) WHERE [email] IS NOT NULL;
 CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_number] IS NOT NULL;
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
+CREATE UNIQUE INDEX UX_fee_item_source_request ON [fee_item_details] ([source_request_id]) WHERE [source_request_id] IS NOT NULL;
 -- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
 CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
     ON [rental_contracts] ([room_id])

@@ -33,6 +33,7 @@ GO
 :r patch_23_room_one_live_contract.sql
 :r patch_24_contract_workflow.sql
 :r patch_25_contract_addenda.sql
+:r patch_26_repair_charge.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -82,7 +83,16 @@ FROM (VALUES
     ('24', 'contract_versions', NULL),
     ('24', 'contract_signatures', NULL),
     ('24', 'contract_change_requests', NULL),
-    ('25', 'contract_addenda', NULL)
+    ('25', 'contract_addenda', NULL),
+    ('26', 'maintenance_requests', NULL),
+    ('26', 'maintenance_requests', 'charge_to'),
+    ('26', 'maintenance_requests', 'charge_reason'),
+    ('26', 'maintenance_requests', 'charge_confirmed_by'),
+    ('26', 'maintenance_requests', 'charge_confirmed_at'),
+    ('26', 'maintenance_requests', 'reject_reason'),
+    ('26', 'fee_item_details', NULL),
+    ('26', 'fee_item_details', 'source_request_id'),
+    ('26', 'contract_templates', NULL)
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)
@@ -161,6 +171,48 @@ WHERE NOT EXISTS (
     SELECT 1 FROM sys.indexes
     WHERE object_id = OBJECT_ID(N'dbo.contract_addenda') AND name = N'UQ_contract_addenda_contract_no'
         AND is_unique = 1 AND has_filter = 0 AND is_disabled = 0
+)
+UNION ALL
+SELECT '26', 'maintenance_requests', 'thieu ' + x.check_name
+FROM (VALUES
+    ('CK_maintenance_requests_status', N'%''REJECTED''%'),
+    ('CK_maintenance_requests_charge_to', N'%''UNDECIDED''%')
+) AS x(check_name, required_value)
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.check_constraints
+    WHERE parent_object_id = OBJECT_ID(N'dbo.maintenance_requests') AND name = x.check_name
+        AND is_disabled = 0 AND is_not_trusted = 0 AND definition LIKE x.required_value
+)
+UNION ALL
+SELECT '26', x.tbl, 'thieu ' + x.fk_name
+FROM (VALUES
+    ('maintenance_requests', 'users', 'FK_maintenance_requests_charge_confirmed_by'),
+    ('fee_item_details', 'maintenance_requests', 'FK_fee_item_details_source_request')
+) AS x(tbl, target_tbl, fk_name)
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.foreign_keys
+    WHERE parent_object_id = OBJECT_ID('dbo.' + x.tbl) AND referenced_object_id = OBJECT_ID('dbo.' + x.target_tbl)
+        AND name = x.fk_name AND is_disabled = 0 AND is_not_trusted = 0 AND delete_referential_action = 0
+)
+UNION ALL
+SELECT '26', 'fee_item_details', 'thieu UX_fee_item_source_request'
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes AS i
+    JOIN sys.index_columns AS c ON c.object_id = i.object_id AND c.index_id = i.index_id
+    WHERE i.object_id = OBJECT_ID(N'dbo.fee_item_details') AND i.name = N'UX_fee_item_source_request'
+        AND i.is_unique = 1 AND i.has_filter = 1 AND i.is_disabled = 0
+        AND i.filter_definition LIKE N'%[[]source_request_id[]] IS NOT NULL%'
+        AND c.key_ordinal > 0
+    GROUP BY i.object_id, i.index_id
+    HAVING COUNT(*) = 1 AND MAX(COL_NAME(i.object_id, c.column_id)) = N'source_request_id'
+)
+UNION ALL
+SELECT '26', 'contract_templates', N'thiếu điều khoản chi phí sửa chữa trong mẫu mặc định'
+WHERE EXISTS (
+    SELECT 1 FROM dbo.contract_templates
+    WHERE is_default = 1
+        AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%chi phí sửa chữa%'
 );
 
 IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua cac patch.';

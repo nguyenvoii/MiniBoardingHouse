@@ -38,6 +38,22 @@ public class MaintenanceRequest {
     @Column(name = "status", nullable = false, length = 30)
     private String status;
 
+    @Column(name = "charge_to", nullable = false, length = 10)
+    private String chargeTo = "UNDECIDED";
+
+    @Column(name = "charge_reason", columnDefinition = "NVARCHAR(255)")
+    private String chargeReason;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = true)
+    @JoinColumn(name = "charge_confirmed_by")
+    private User chargeConfirmedBy;
+
+    @Column(name = "charge_confirmed_at")
+    private LocalDateTime chargeConfirmedAt;
+
+    @Column(name = "reject_reason", columnDefinition = "NVARCHAR(255)")
+    private String rejectReason;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -72,6 +88,21 @@ public class MaintenanceRequest {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public String getChargeTo() { return chargeTo; }
+    public void setChargeTo(String chargeTo) { this.chargeTo = chargeTo; }
+
+    public String getChargeReason() { return chargeReason; }
+    public void setChargeReason(String chargeReason) { this.chargeReason = chargeReason; }
+
+    public User getChargeConfirmedBy() { return chargeConfirmedBy; }
+    public void setChargeConfirmedBy(User chargeConfirmedBy) { this.chargeConfirmedBy = chargeConfirmedBy; }
+
+    public LocalDateTime getChargeConfirmedAt() { return chargeConfirmedAt; }
+    public void setChargeConfirmedAt(LocalDateTime chargeConfirmedAt) { this.chargeConfirmedAt = chargeConfirmedAt; }
+
+    public String getRejectReason() { return rejectReason; }
+    public void setRejectReason(String rejectReason) { this.rejectReason = rejectReason; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
