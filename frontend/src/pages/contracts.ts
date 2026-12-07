@@ -1,3 +1,4 @@
+import './contracts.css';
 import { optionPicker, roomOption } from '../ui/roomPicker';
 import { closingMeters } from '../ui/closingMeters';
 import { signedImageError, signedImagePicker, viewSignedImage } from '../ui/signedImage';
@@ -6,14 +7,15 @@ import { contractCharges } from './contractCharges';
 import { invoiceMoney } from './invoiceStatementView';
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
-import { api, ApiError, can, errText, Page } from '../lib/api';
+import { api, ApiError, can, errText, Page, PROPERTY_ID } from '../lib/api';
 import { restoreVi } from '../lib/vi';
 import { date, dateTime, money, isoDay } from '../lib/format';
 import { loadLive } from '../data/live';
 import type { Adjustment, Contract, ContractAddendum, ContractDetail, ContractSignature, ContractSubmit, ContractVersion } from '../data/types';
 import { tenantPicker } from '../ui/tenantPicker';
 import { primaryResidenceBox, primaryResidences, residentsBox, tempBadge } from '../ui/occupancy';
-import { addendumStatusBadge, confirmDialog, dl, emptyState, field, formError, input, openDialog, pageHead, plate, select, statusBadge, statusLabel, table, toast } from '../ui/kit';
+import { addendumStatusBadge, confirmDialog, dl, emptyState, errorState, field, formError, input, openDialog, pageHead, plate, select, skeletonRows, statusBadge, statusLabel, table, toast } from '../ui/kit';
+import { PAGE_SIZES, pager } from '../ui/pager';
 
 export const ADJ: Record<string, string> = {
   PRICE_CHANGE: 'Đổi giá thuê', DEPOSIT_CHANGE: 'Đổi tiền cọc', PAYMENT_SCHEDULE: 'Đổi chu kỳ và hạn trả', PAYMENT_TERMS: 'Sửa điều khoản thanh toán',
@@ -28,6 +30,17 @@ export const PAYMENT_METHODS: Array<[string, string]> = [
 
 export const PRE_EFFECTIVE = ['DRAFT', 'PENDING_TENANT_SIGN', 'CHANGE_REQUESTED', 'PENDING_LANDLORD_SIGN'];
 const CONTRACT_STATUSES = [...PRE_EFFECTIVE, 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED', 'CANCELLED'];
+const STATUS_GROUPS: Array<[string, string]> = [
+  ['ACTIVE,EXPIRING_SOON', 'Đang hiệu lực'],
+  ['PENDING_TENANT_SIGN,PENDING_LANDLORD_SIGN,CHANGE_REQUESTED', 'Chờ ký'],
+  ['EXPIRED,TERMINATED,CANCELLED', 'Đã kết thúc'],
+];
+const ENDING_OPTIONS: Array<[string, string]> = [['', 'Mọi thời hạn'], ['30', 'Trong 30 ngày'], ['60', 'Trong 60 ngày'], ['90', 'Trong 90 ngày']];
+const SORT_OPTIONS: Array<[string, string]> = [
+  ['createdAt:desc', 'Mới nhất'], ['endDate:asc', 'Sắp hết hạn trước'],
+  ['startDate:asc', 'Ngày bắt đầu'], ['roomCode:asc', 'Mã phòng'], ['rent:asc', 'Giá thuê tăng dần'],
+];
+const DEFAULT_SORT = SORT_OPTIONS[0][0];
 
 export function contractError(e: unknown): string {
   return e instanceof ApiError && e.status === 409 ? e.message : errText(e);
@@ -39,44 +52,196 @@ export function overstayText(c: Contract): string {
 }
 
 export async function contractsPage(view: HTMLElement, _p: Record<string, string>, query: URLSearchParams): Promise<void> {
-  const requestedStatus = query.get('status') ?? '';
-  const state = { keyword: '', status: CONTRACT_STATUSES.includes(requestedStatus) ? requestedStatus : '' };
-  const holder = h('div');
-  const q = input({ type: 'search', placeholder: 'Mã hợp đồng, tên khách hoặc phòng', 'aria-label': 'Tìm hợp đồng' });
-  const status = select([['', 'Mọi trạng thái'], ...CONTRACT_STATUSES.map((code): [string, string] => [code, statusLabel(code)])], state.status, { 'aria-label': 'Lọc theo trạng thái hợp đồng' });
-  const load = async () => {
-    const [r, residenceRows] = await Promise.all([
-      api.get<Page<Contract>>(`/api/contracts?keyword=${encodeURIComponent(state.keyword)}&status=${state.status}&size=50`),
-      primaryResidences().catch(() => null),
-    ]);
-    const residences = new Map(residenceRows?.map((row) => [row.contractId, row.residence]));
-    holder.replaceChildren(table<Contract>([
-      { key: 'c', label: 'Mã hợp đồng', render: (c) => h('span', { class: 'cell-main' }, c.contractCode) },
-      { key: 'r', label: 'Phòng', render: (c) => plate(c.roomCode), sort: (a, b) => a.roomCode.localeCompare(b.roomCode) },
-      { key: 't', label: 'Người thuê', render: (c) => c.tenantName },
-      { key: 'p', label: 'Thời hạn', render: (c) => `${date(c.startDate)} – ${date(c.endDate)}`, sort: (a, b) => a.endDate.localeCompare(b.endDate) },
-      { key: 'm', label: 'Giá thuê (₫)', num: true, render: (c) => money(c.monthlyRentPrice), sort: (a, b) => a.monthlyRentPrice - b.monthlyRentPrice },
-      { key: 's', label: 'Trạng thái', render: (c) => statusBadge(c.status) },
-      { key: 'tr', label: 'Tạm trú', render: (c) => {
-        const residence = residences.get(c.contractId);
-        return residence ? tempBadge(residence) : residenceRows ? '–' : 'Chưa tải được';
-      } },
-    ], r.items, { onRow: (c) => openContract(c.contractId, load),
-      empty: emptyState('Chưa có hợp đồng', state.keyword || state.status ? 'Không hợp đồng nào khớp bộ lọc.' : 'Lập hợp đồng đầu tiên từ một phòng đang trống.') }));
-  };
+  const requestedPage = Number(query.get('page'));
+  let page = Number.isSafeInteger(requestedPage) ? Math.max(0, Math.min(requestedPage - 1, 100_000)) : 0;
+  const requestedSize = Number(query.get('size'));
+  let size = PAGE_SIZES.includes(requestedSize) ? requestedSize : PAGE_SIZES[0];
+  const requestedStatuses = [...new Set((query.get('status') ?? '').split(',').map((code) => code.trim()))];
+  const statusOptions: Array<[string, string]> = [
+    ['', 'Mọi trạng thái'], ...STATUS_GROUPS,
+    ...CONTRACT_STATUSES.map((code): [string, string] => [code, code === 'ACTIVE' ? 'Chỉ đang hiệu lực' : statusLabel(code)]),
+  ];
+  let initialStatus = '';
+  if (requestedStatuses.every((code) => CONTRACT_STATUSES.includes(code))) {
+    initialStatus = statusOptions.find(([value]) => {
+      const codes = value.split(',');
+      return codes.length === requestedStatuses.length && codes.every((code) => requestedStatuses.includes(code));
+    })?.[0] ?? requestedStatuses.join(',');
+    if (!statusOptions.some(([value]) => value === initialStatus)) {
+      statusOptions.push([initialStatus, requestedStatuses.map(statusLabel).join(', ')]);
+    }
+  }
+  const search = input({ type: 'search', placeholder: 'Mã hợp đồng, tên khách hoặc phòng', value: query.get('keyword') ?? '' });
+  const status = select(statusOptions, initialStatus);
+  const ending = select(ENDING_OPTIONS, query.get('endingWithinDays') ?? '');
+  const order = select(SORT_OPTIONS, `${query.get('sort') ?? 'createdAt'}:${query.get('dir') ?? 'desc'}`);
+  const rangeInputs = [
+    { label: 'Ngày bắt đầu', from: 'startFrom', to: 'startTo', type: 'date' },
+    { label: 'Ngày kết thúc', from: 'endFrom', to: 'endTo', type: 'date' },
+    { label: 'Giá thuê (₫)', from: 'rentMin', to: 'rentMax', type: 'number' },
+  ].map(({ label, from, to, type }) => ({
+    label, from, to, type,
+    min: input({ type, value: query.get(from) ?? '', step: type === 'number' ? '0.01' : undefined }),
+    max: input({ type, value: query.get(to) ?? '', step: type === 'number' ? '0.01' : undefined }),
+  }));
+  const extra = h('details', { class: 'contract-filter-options' }, h('summary', null, 'Lọc thêm'),
+    h('div', { class: 'contract-filter-ranges' }, rangeInputs.map((range) => h('fieldset', null,
+      h('legend', null, range.label), h('div', { class: 'contract-filter-pair' },
+        field(`${range.label} từ`, range.min), field(`${range.label} đến`, range.max))))));
+  const resetButton = () => h('button', { type: 'button', class: 'btn secondary', onclick: clearFilters }, 'Xóa lọc');
+  const reset = resetButton();
+  const summary = h('p', { class: 'contract-filter-summary' });
+  const holder = h('div', { class: 'contract-list-results' });
+  let requestNo = 0;
   let timer: number | undefined;
-  q.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(() => { state.keyword = q.value.trim(); void load(); }, 300); });
-  status.addEventListener('change', () => { state.status = status.value; void load(); });
+  let residenceLoad: Promise<Awaited<ReturnType<typeof primaryResidences>> | null> | undefined;
+
+  function params() {
+    const out = new URLSearchParams();
+    const [sort, dir] = order.value.split(':');
+    for (const [key, value] of [
+      ['keyword', search.value.trim()], ['status', status.value], ['endingWithinDays', ending.value],
+      ...rangeInputs.flatMap((range) => [[range.from, range.min.value], [range.to, range.max.value]]),
+      ['sort', order.value === DEFAULT_SORT ? '' : sort], ['dir', order.value === DEFAULT_SORT ? '' : dir],
+      ['page', page ? String(page + 1) : ''], ['size', size === PAGE_SIZES[0] ? '' : String(size)],
+    ]) {
+      if (value) out.set(key, value);
+    }
+    return out;
+  }
+
+  function saveUrl(replace = false) {
+    const queryString = params().toString();
+    const hash = '#/contracts' + (queryString ? `?${queryString}` : '');
+    if (hash === location.hash) return;
+    // Lưu lịch sử mà không dựng lại trang khi nhập từ khóa. Quay lại vẫn đi qua router hash.
+    if (replace) history.replaceState(history.state, '', hash);
+    else history.pushState(history.state, '', hash);
+  }
+
+  function filterLabels() {
+    const labels: string[] = [];
+    if (search.value.trim()) labels.push(`Từ khóa “${search.value.trim()}”`);
+    if (status.value) labels.push(`Trạng thái ${status.selectedOptions[0].text}`);
+    if (ending.value) labels.push(`Hết hạn trong ${ending.value} ngày`);
+    for (const { label, type, min, max } of rangeInputs) {
+      const format = (value: string) => type === 'date' ? date(value) : money(Number(value));
+      if (min.value || max.value) labels.push(`${label} ${min.value ? format(min.value) : '…'} – ${max.value ? format(max.value) : '…'}`);
+    }
+    return labels;
+  }
+
+  function showLoading() {
+    holder.replaceChildren(h('div', { class: 'panel-body' },
+      h('p', { class: 'contract-list-status', role: 'status' }, 'Đang tải hợp đồng…')), skeletonRows(4));
+  }
+
+  async function load(focus?: 'size' | 'page'): Promise<void> {
+    if (!view.isConnected) return;
+    const request = ++requestNo;
+    const labels = filterLabels();
+    const sortLabel = order.value === DEFAULT_SORT ? [] : [`Sắp xếp ${order.selectedOptions[0].text}`];
+    const applied = [...labels, ...sortLabel];
+    reset.disabled = !applied.length;
+    summary.textContent = applied.length ? `Đang áp dụng · ${applied.join(' · ')}` : 'Chưa áp dụng bộ lọc.';
+    showLoading();
+    const searchParams = params();
+    searchParams.set('page', String(page));
+    searchParams.set('size', String(size));
+    searchParams.set('propertyId', String(PROPERTY_ID));
+    try {
+      const residence = residenceLoad ??= primaryResidences().catch(() => null);
+      const [result, residenceRows] = await Promise.all([
+        api.get<Page<Contract>>(`/api/contracts?${searchParams}`), residence,
+      ]);
+      if (request !== requestNo || !view.isConnected) return;
+      if (residenceRows === null) residenceLoad = undefined;
+
+      const lastPage = Math.max(0, result.totalPages - 1);
+      if (page > lastPage) {
+        page = lastPage;
+        saveUrl(true);
+        if (result.totalElements) {
+          await load(focus);
+          return;
+        }
+      }
+      const residences = new Map(residenceRows?.map((row) => [row.contractId, row.residence]));
+      const navigation = pager({ page, size, totalElements: result.totalElements, onChange: (nextPage, nextSize) => {
+        const target = nextSize === size ? 'page' : 'size';
+        page = nextPage;
+        size = nextSize;
+        saveUrl();
+        void load(target);
+      } });
+      holder.replaceChildren(table<Contract>([
+        { key: 'c', label: 'Mã hợp đồng', render: (c) => h('span', { class: 'cell-main' }, c.contractCode) },
+        { key: 'r', label: 'Phòng', render: (c) => plate(c.roomCode) },
+        { key: 't', label: 'Người thuê', render: (c) => c.tenantName },
+        { key: 'p', label: 'Thời hạn', render: (c) => `${date(c.startDate)} – ${date(c.endDate)}` },
+        { key: 'm', label: 'Giá thuê (₫)', num: true, render: (c) => money(c.monthlyRentPrice) },
+        { key: 's', label: 'Trạng thái', render: (c) => statusBadge(c.status) },
+        { key: 'tr', label: 'Tạm trú', render: (c) => {
+          const residence = residences.get(c.contractId);
+          return residence ? tempBadge(residence) : residenceRows ? '–' : 'Chưa tải được';
+        } },
+      ], result.items, { onRow: (c) => openContract(c.contractId, refresh),
+        empty: labels.length
+          ? emptyState('Không có hợp đồng khớp bộ lọc', `Đang lọc theo ${labels.join(' · ')}.`, resetButton())
+          : emptyState('Chưa có hợp đồng', 'Lập hợp đồng đầu tiên từ một phòng đang trống.'),
+      }), navigation);
+      if (focus && document.activeElement === document.body) {
+        navigation.querySelector<HTMLElement>(focus === 'size' ? 'select' : '[aria-current="page"]')?.focus();
+      }
+    } catch (e) {
+      if (request !== requestNo || !view.isConnected) return;
+      holder.replaceChildren(errorState(`Không tải được danh sách hợp đồng. ${errText(e)}`, refresh));
+    }
+  }
+
+  function refresh() {
+    residenceLoad = undefined;
+    void load();
+  }
+
+  function applyFilters() {
+    clearTimeout(timer);
+    if (!view.isConnected) return;
+    page = 0;
+    saveUrl();
+    void load();
+  }
+
+  function clearFilters() {
+    search.value = status.value = ending.value = '';
+    order.value = DEFAULT_SORT;
+    for (const { min, max } of rangeInputs) min.value = max.value = '';
+    applyFilters();
+  }
+
+  search.addEventListener('input', () => {
+    ++requestNo;
+    clearTimeout(timer);
+    showLoading();
+    timer = window.setTimeout(applyFilters, 300);
+  });
+  for (const control of [status, ending, order, ...rangeInputs.flatMap(({ min, max }) => [min, max])]) {
+    control.addEventListener('change', applyFilters);
+  }
 
   view.replaceChildren(
-    pageHead('Hợp đồng', 'Lập, gia hạn, đổi phòng và chấm dứt hợp đồng thuê.', [h('button', { class: 'btn secondary', onclick: manageContractTemplates }, 'Mẫu hợp đồng'), h('button', { class: 'btn', onclick: () => createContract(null, load) }, icon('plus', 16), 'Lập hợp đồng')]),
-    h('section', { class: 'panel panel-flush' }, h('div', { class: 'toolbar' }, h('div', { class: 'grow' }, q), status), holder),
+    pageHead('Hợp đồng', 'Lập, gia hạn, đổi phòng và chấm dứt hợp đồng thuê.', [h('button', { class: 'btn secondary', onclick: manageContractTemplates }, 'Mẫu hợp đồng'), h('button', { class: 'btn', onclick: () => createContract(null, refresh) }, icon('plus', 16), 'Lập hợp đồng')]),
+    h('section', { class: 'panel panel-flush' }, h('div', { class: 'contract-filters' },
+      h('div', { class: 'toolbar' }, h('div', { class: 'grow' }, field('Tìm hợp đồng', search)),
+        field('Trạng thái hợp đồng', status), field('Sắp hết hạn', ending), field('Sắp xếp', order), reset),
+      extra, summary), holder),
   );
   await load();
+  if (!view.isConnected) return;
   const open = query.get('open');
   const nw = query.get('new');
-  if (open) void openContract(Number(open), load);
-  else if (nw) createContract(Number(nw), load);
+  if (open) void openContract(Number(open), refresh);
+  else if (nw) void createContract(Number(nw), refresh);
 }
 
 async function createContract(roomId: number | null, done: () => void): Promise<void> {

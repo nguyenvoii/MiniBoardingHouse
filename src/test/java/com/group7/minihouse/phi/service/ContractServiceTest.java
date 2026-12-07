@@ -8,11 +8,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.group7.minihouse.phi.dto.ContractDtos.AdjustRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
+import com.group7.minihouse.phi.dto.ContractDtos.ContractSearch;
 import com.group7.minihouse.phi.dto.ContractDtos.CreateContractRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TerminateRequest;
@@ -42,8 +46,11 @@ import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -54,6 +61,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 
 /** UC41-51 hop dong thue phong (Mockito, khong can DB). */
@@ -112,6 +122,110 @@ class ContractServiceTest {
         when(defaultTemplates.setMaxResults(1)).thenReturn(defaultTemplates);
         when(defaultTemplates.setLockMode(LockModeType.PESSIMISTIC_WRITE)).thenReturn(defaultTemplates);
         when(defaultTemplates.getResultList()).thenReturn(List.of());
+    }
+
+    @Test
+    void searchPassesValidatedFiltersAndReturnsRepositoryPage() {
+        LocalDate before = LocalDate.now();
+        LocalDate startFrom = LocalDate.of(2026, 1, 1);
+        LocalDate startTo = LocalDate.of(2026, 12, 31);
+        LocalDate endFrom = LocalDate.of(2026, 6, 1);
+        LocalDate endTo = LocalDate.of(2027, 6, 1);
+        BigDecimal rentMin = new BigDecimal("1000000.25");
+        BigDecimal rentMax = new BigDecimal("3000000");
+        Set<String> statuses = Set.of("ACTIVE", "EXPIRING_SOON");
+        PageRequest page = PageRequest.of(1, 100, Sort.by(Sort.Order.asc("room.roomCode"), Sort.Order.desc("contractId")));
+        var row = mock(RentalContractRepository.SearchRow.class);
+        LocalDateTime signedAt = startFrom.atStartOfDay();
+        var tenantSignature = new ContractSignature();
+        tenantSignature.setSignatureId(12);
+        tenantSignature.setParty("TENANT");
+        tenantSignature.setSignedAt(signedAt);
+        tenantSignature.setMethod("PAPER");
+        tenantSignature.setSignatureUrl("scan.png");
+        var landlordSignature = new ContractSignature();
+        landlordSignature.setSignatureId(11);
+        landlordSignature.setParty("LANDLORD");
+        landlordSignature.setSignedAt(signedAt);
+        landlordSignature.setMethod("LEGACY");
+        RentalContract contract = contractWithStatus("ACTIVE");
+        when(row.getRentalContract()).thenReturn(contract);
+        when(row.getVersionNo()).thenReturn(2);
+        when(row.getTenantSignature()).thenReturn(tenantSignature);
+        when(row.getLandlordSignature()).thenReturn(landlordSignature);
+        when(repo.search(eq(3), eq("%p\\%\\_\\[%"), eq(false), eq(statuses), eq(ContractLifecycle.OCCUPYING_ALL),
+                any(LocalDate.class), any(LocalDate.class), eq(startFrom), eq(startTo), eq(endFrom), eq(endTo),
+                eq(rentMin), eq(rentMax), eq("TRANSFER"), eq(page)))
+                .thenReturn(new PageImpl<>(List.of(row), page, 101));
+
+        var response = service.search(new ContractSearch(3, " P%_[ ", "ACTIVE, EXPIRING_SOON,ACTIVE", 30,
+                startFrom.toString(), startTo.toString(), endFrom.toString(), endTo.toString(), rentMin, rentMax,
+                "BANK_TRANSFER", "roomCode", "asc", 1, 110));
+
+        var dates = ArgumentCaptor.forClass(LocalDate.class);
+        verify(repo).search(eq(3), eq("%p\\%\\_\\[%"), eq(false), eq(statuses), eq(ContractLifecycle.OCCUPYING_ALL),
+                dates.capture(), dates.capture(), eq(startFrom), eq(startTo), eq(endFrom), eq(endTo),
+                eq(rentMin), eq(rentMax), eq("TRANSFER"), eq(page));
+        var window = dates.getAllValues();
+        assertTrue(!window.get(0).isBefore(before) && !window.get(0).isAfter(LocalDate.now()));
+        assertEquals(window.get(0).plusDays(30), window.get(1));
+        assertEquals(101, response.getTotalElements());
+        assertEquals(2, response.getTotalPages());
+        assertEquals(1, response.getPage());
+        assertEquals(100, response.getSize());
+        assertEquals(List.of("HD1"), response.getItems().stream().map(ContractResponse::contractCode).toList());
+        var listed = response.getItems().get(0);
+        assertEquals(2, listed.version());
+        assertEquals(List.of("LANDLORD", "TENANT"), listed.signatures().stream().map(signature -> signature.party()).toList());
+        assertEquals(Boolean.TRUE, listed.signatures().get(1).hasPaperScan());
+        verifyNoInteractions(versions, signatures, changeRequests);
+    }
+
+    @Test
+    void searchKeepsUnfilteredDefaultsAndStableOrder() {
+        var page = PageRequest.of(0, 20, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("contractId")));
+        when(repo.search(isNull(), eq("%"), eq(true), eq(ContractLifecycle.ALLOWED.keySet()),
+                eq(ContractLifecycle.OCCUPYING_ALL), isNull(), isNull(), isNull(), isNull(), isNull(), isNull(),
+                isNull(), isNull(), isNull(), eq(page))).thenReturn(new PageImpl<>(List.of(), page, 0));
+
+        var response = service.search(new ContractSearch(null, null, " ", null, null, null, null, null, null,
+                null, null, "createdAt", "desc", -1, 0));
+
+        assertEquals(0, response.getTotalElements());
+        assertEquals(20, response.getSize());
+        assertTrue(response.getItems().isEmpty());
+    }
+
+    @Test
+    void searchRejectsInvalidFiltersBeforeQuerying() {
+        var invalid = new ArrayList<ContractSearch>();
+        invalid.add(new ContractSearch(null, null, "ACTIVE,UNKNOWN", null, null, null, null, null,
+                null, null, null, "createdAt", "desc", 0, 20));
+        invalid.add(new ContractSearch(null, null, "ACTIVE,", null, null, null, null, null,
+                null, null, null, "createdAt", "desc", 0, 20));
+        for (int days : List.of(0, 366)) {
+            invalid.add(new ContractSearch(null, null, null, days, null, null, null, null,
+                    null, null, null, "createdAt", "desc", 0, 20));
+        }
+        invalid.add(new ContractSearch(null, null, null, null, "2026-02-30", null, null, null,
+                null, null, null, "createdAt", "desc", 0, 20));
+        invalid.add(new ContractSearch(null, null, null, null, null, null, null, "1/6/2026",
+                null, null, null, "createdAt", "desc", 0, 20));
+        invalid.add(new ContractSearch(null, null, null, null, "2026-12-31", "2026-01-01", null, null,
+                null, null, null, "createdAt", "desc", 0, 20));
+        invalid.add(new ContractSearch(null, null, null, null, null, null, null, null,
+                BigDecimal.TEN, BigDecimal.ONE, null, "createdAt", "desc", 0, 20));
+        invalid.add(new ContractSearch(null, null, null, null, null, null, null, null,
+                null, null, "QR_CODE", "createdAt", "desc", 0, 20));
+        invalid.add(new ContractSearch(null, null, null, null, null, null, null, null,
+                null, null, null, "room.property", "desc", 0, 20));
+        invalid.add(new ContractSearch(null, null, null, null, null, null, null, null,
+                null, null, null, "createdAt", "sideways", 0, 20));
+
+        for (var filter : invalid) {
+            assertEquals(HttpStatus.BAD_REQUEST, assertThrows(BusinessException.class, () -> service.search(filter)).getStatus());
+        }
+        verifyNoInteractions(repo);
     }
 
     private static Room room(int id, String code, String status) {

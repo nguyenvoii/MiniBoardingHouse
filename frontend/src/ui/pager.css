@@ -1,0 +1,25 @@
+.pager, .pager-info, .pager-controls, .pager-buttons, .pager-size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pager {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.pager-info, .pager-controls, .pager-buttons { flex-wrap: wrap; }
+.pager-info { gap: 8px 16px; }
+.pager-size .select { width: auto; }
+.pager-buttons .btn { min-width: 40px; padding-inline: 10px; }
+.pager-gap { padding-inline: 2px; }
+
+@media (max-width: 640px) {
+  .pager { padding-inline: 12px; }
+  .pager-controls { width: 100%; }
+  .pager-numbers { order: 1; width: 100%; }
+  .pager-buttons .btn { min-width: 44px; }
+}

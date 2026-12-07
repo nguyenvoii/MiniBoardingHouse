@@ -5,6 +5,7 @@ import com.group7.minihouse.phi.dto.ContractAddendumDtos.CreateAddendumRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.AdjustRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractDetail;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
+import com.group7.minihouse.phi.dto.ContractDtos.ContractSearch;
 import com.group7.minihouse.phi.dto.ContractDtos.CreateContractRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.ExtendRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PaymentTermsRequest;
@@ -28,6 +29,7 @@ import com.group7.minihouse.shared.security.CurrentUser;
 import com.group7.minihouse.shared.storage.FileStorage;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.core.io.PathResource;
@@ -80,11 +82,24 @@ public class ContractController {
 
     @GetMapping("/api/contracts")
     @PreAuthorize(STAFF)
-    public ApiResponse<PageResponse<ContractResponse>> search(@RequestParam(required = false) String keyword,
-                                                              @RequestParam(required = false) String status,
-                                                              @RequestParam(defaultValue = "0") int page,
-                                                              @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(service.search(keyword, status, page, size));
+    public ApiResponse<PageResponse<ContractResponse>> search(
+            @RequestParam(required = false) Integer propertyId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer endingWithinDays,
+            @RequestParam(required = false) String startFrom,
+            @RequestParam(required = false) String startTo,
+            @RequestParam(required = false) String endFrom,
+            @RequestParam(required = false) String endTo,
+            @RequestParam(required = false) BigDecimal rentMin,
+            @RequestParam(required = false) BigDecimal rentMax,
+            @RequestParam(required = false) String paymentMethod,
+            @RequestParam(defaultValue = "createdAt") String sort,
+            @RequestParam(defaultValue = "desc") String dir,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.ok(service.search(new ContractSearch(propertyId, keyword, status, endingWithinDays,
+                startFrom, startTo, endFrom, endTo, rentMin, rentMax, paymentMethod, sort, dir, page, size)));
     }
 
     @GetMapping("/api/contracts/occupied-room-ids")

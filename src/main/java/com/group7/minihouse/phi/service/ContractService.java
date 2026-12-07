@@ -4,6 +4,7 @@ import com.group7.minihouse.phi.dto.ContractDtos.AdjustRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.AdjustmentResponse;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractDetail;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
+import com.group7.minihouse.phi.dto.ContractDtos.ContractSearch;
 import com.group7.minihouse.phi.dto.ContractDtos.CreateContractRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PaymentTermsRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
@@ -43,13 +44,17 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -74,6 +79,9 @@ public class ContractService {
     /** Khách còn chiếm phòng: hợp đồng hết hạn (EXPIRED) mà chưa trả phòng/chấm dứt vẫn phải kết thúc được. */
     private static final Set<String> OCCUPYING = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED");
     private static final Set<String> STATUSES = ContractLifecycle.ALLOWED.keySet();
+    private static final Map<String, String> SEARCH_SORTS = Map.of(
+            "createdAt", "createdAt", "startDate", "startDate", "endDate", "endDate",
+            "roomCode", "room.roomCode", "rent", "monthlyRentPrice");
     private static final Set<String> EDITABLE = Set.of("DRAFT", "CHANGE_REQUESTED");
     private static final Set<String> PAYMENT_METHODS = Set.of("CASH", "TRANSFER", "BOTH");
     private static final DateTimeFormatter CODE_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
@@ -226,17 +234,67 @@ public class ContractService {
     // ------------------------------------------------------------------ UC47: tra cuu
 
     @Transactional(readOnly = true)
-    public PageResponse<ContractResponse> search(String keyword, String status, int page, int size) {
-        String st = status == null ? "" : status.trim();
-        if (!st.isEmpty() && !STATUSES.contains(st)) {
+    public PageResponse<ContractResponse> search(ContractSearch filter) {
+        boolean allStatuses = filter.status() == null || filter.status().isBlank();
+        Set<String> statuses = allStatuses ? STATUSES
+                : Set.copyOf(Arrays.stream(filter.status().split(",", -1)).map(String::trim).toList());
+        if (!STATUSES.containsAll(statuses)) {
             throw bad("Trạng thái hợp đồng không hợp lệ");
         }
-        int s = size < 1 ? 20 : Math.min(size, 100);
-        PageRequest pageable = PageRequest.of(Math.min(Math.max(page, 0), 100_000), s,
-                Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "contractId")));
-        var result = repo.search(likePattern(keyword), st, pageable);
-        var workflow = workflowDetails(result.getContent());
-        return new PageResponse<>(result.map(c -> toResponse(c, workflow)));
+        Integer days = filter.endingWithinDays();
+        if (days != null && (days < 1 || days > 365)) {
+            throw bad("Số ngày sắp hết hạn phải từ 1 đến 365");
+        }
+        LocalDate today = days == null ? null : LocalDate.now();
+        LocalDate startFrom = searchDate(filter.startFrom(), "Ngày bắt đầu từ");
+        LocalDate startTo = searchDate(filter.startTo(), "Ngày bắt đầu đến");
+        LocalDate endFrom = searchDate(filter.endFrom(), "Ngày kết thúc từ");
+        LocalDate endTo = searchDate(filter.endTo(), "Ngày kết thúc đến");
+        if ((startFrom != null && startTo != null && startFrom.isAfter(startTo))
+                || (endFrom != null && endTo != null && endFrom.isAfter(endTo))) {
+            throw bad("Ngày từ phải trước hoặc bằng ngày đến");
+        }
+        if (filter.rentMin() != null && filter.rentMax() != null && filter.rentMin().compareTo(filter.rentMax()) > 0) {
+            throw bad("Giá thuê thấp nhất phải nhỏ hơn hoặc bằng giá thuê cao nhất");
+        }
+        String paymentMethod = switch (filter.paymentMethod() == null ? "" : filter.paymentMethod().trim()) {
+            case "" -> null;
+            case "CASH", "BOTH", "TRANSFER" -> filter.paymentMethod().trim();
+            case "BANK_TRANSFER" -> "TRANSFER";
+            default -> throw bad("Phương thức thanh toán chỉ nhận CASH, BANK_TRANSFER hoặc BOTH");
+        };
+        String sort = SEARCH_SORTS.get(filter.sort());
+        if (sort == null) throw bad("Tiêu chí sắp xếp hợp đồng không hợp lệ");
+        Sort.Direction direction = switch (filter.dir()) {
+            case "asc" -> Sort.Direction.ASC;
+            case "desc" -> Sort.Direction.DESC;
+            default -> throw bad("Chiều sắp xếp chỉ nhận asc hoặc desc");
+        };
+        int size = filter.size() < 1 ? 20 : Math.min(filter.size(), 100);
+        PageRequest pageable = PageRequest.of(Math.min(Math.max(filter.page(), 0), 100_000), size,
+                Sort.by(direction, sort).and(Sort.by(Sort.Direction.DESC, "contractId")));
+        var result = repo.search(filter.propertyId(), likePattern(filter.keyword()), allStatuses, statuses,
+                ContractLifecycle.OCCUPYING_ALL, today, today == null ? null : today.plusDays(days),
+                startFrom, startTo, endFrom, endTo, filter.rentMin(), filter.rentMax(), paymentMethod, pageable);
+        return new PageResponse<>(result.map(row -> {
+            var signatureViews = Stream.of(row.getTenantSignature(), row.getLandlordSignature())
+                    .filter(Objects::nonNull)
+                    .sorted(Comparator.comparing(ContractSignature::getSignedAt).thenComparing(ContractSignature::getSignatureId))
+                    .map(SignatureResponse::from).toList();
+            return toResponse(row.getRentalContract(), row.getVersionNo(), signatureViews, row.getOpenRequest());
+        }));
+    }
+
+    private static LocalDate searchDate(String text, String label) {
+        if (text == null || text.isBlank()) return null;
+        if (text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") && !text.startsWith("0000")) {
+            try {
+                return LocalDate.parse(text);
+            } catch (DateTimeParseException ignored) {
+                // Dùng cùng thông báo cho cả ngày không tồn tại và sai định dạng.
+            }
+        }
+        throw bad(label + " phải là ngày hợp lệ theo định dạng yyyy-MM-dd");
     }
 
     @Transactional(readOnly = true)
@@ -977,7 +1035,12 @@ public class ContractService {
 
     private static ContractResponse toResponse(RentalContract c, WorkflowDetails workflow) {
         Integer id = c.getContractId();
-        var request = workflow.changeRequests().get(id);
+        return toResponse(c, workflow.versions().get(id), List.copyOf(workflow.signatures().getOrDefault(id, List.of())),
+                workflow.changeRequests().get(id));
+    }
+
+    private static ContractResponse toResponse(RentalContract c, Integer version, List<SignatureResponse> signatures,
+                                               ContractChangeRequest request) {
         var open = request == null ? null : new ChangeRequestResponse(request.getRequestId(), request.getVersionNo(),
                 request.getClauseText(), request.getReason(), request.getCreatedAt());
         return new ContractResponse(c.getContractId(), c.getContractCode(), c.getRoom().getRoomId(),
@@ -987,7 +1050,7 @@ public class ContractService {
                 c.getPaymentMethod(), c.getLateFeePerDay(), c.getElectricTerms(), c.getWaterTerms(), c.getServiceTerms(),
                 c.getDepositRefundConditions(),
                 c.getDigitalSignatureUrl(), c.getPdfContractUrl(), c.getStatus(), c.getCreatedAt(),
-                workflow.versions().get(id), List.copyOf(workflow.signatures().getOrDefault(id, List.of())), open);
+                version, signatures, open);
     }
 
     static AdjustmentResponse toResponse(ContractAdjustment a) {

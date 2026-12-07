@@ -10,6 +10,11 @@ import java.util.List;
 /** DTO hop dong thue (UC41-51). */
 public final class ContractDtos {
 
+    public record ContractSearch(Integer propertyId, String keyword, String status, Integer endingWithinDays,
+                                 String startFrom, String startTo, String endFrom, String endTo,
+                                 BigDecimal rentMin, BigDecimal rentMax, String paymentMethod,
+                                 String sort, String dir, int page, int size) {}
+
     private ContractDtos() {}
 
     /** UC41. Gia thue/tien coc/chu ky/ngay han de trong thi lay mac dinh tu phong (gia, coc) va 1 thang, ngay 5. */

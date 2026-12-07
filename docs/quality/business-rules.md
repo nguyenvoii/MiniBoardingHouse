@@ -33,6 +33,15 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 - Mốc ngày thuộc hợp đồng, không thuộc khách: ngày bàn giao (`handover_date`), ngày kết thúc thực tế (`actual_end_date`). Ngày tạm trú của người ở cùng được kiểm tra theo mốc này.
 - Gia hạn và đổi giá không sửa trực tiếp hợp đồng đang hiệu lực mà tạo phụ lục (`contract_addenda`), cần đủ chữ ký hai bên mới có hiệu lực; hóa đơn tính tiền phòng theo phụ lục hiệu lực tại tháng đó (`ContractPricing.rentOn`). Hợp đồng quá hạn mà khách còn ở hiện cảnh báo số ngày quá hạn.
 
+## Danh sách hợp đồng: phân trang và bộ lọc
+
+- Màn Hợp đồng lấy danh sách của khu trọ đang chọn. Tìm theo mã hợp đồng, tên người thuê hoặc mã phòng. Bộ lọc trạng thái, hạn hợp đồng, khoảng ngày và khoảng giá được áp dụng đồng thời.
+- Nhóm **Đang hiệu lực** gồm `ACTIVE`, `EXPIRING_SOON`. Nhóm **Chờ ký** gồm `PENDING_TENANT_SIGN`, `PENDING_LANDLORD_SIGN`, `CHANGE_REQUESTED`. Nhóm **Đã kết thúc** gồm `EXPIRED`, `TERMINATED`, `CANCELLED`. Có thể chọn riêng từng trạng thái. Hợp đồng `EXPIRED` vẫn có thể giữ phòng cho đến khi thanh lý theo vòng đời hiện hành.
+- Bộ lọc **Sắp hết hạn** xét hợp đồng đang chiếm phòng có ngày kết thúc từ hôm nay đến hôm nay cộng số ngày đã chọn, tính cả hai mốc. Giao diện có mốc 30, 60 và 90 ngày. API nhận `endingWithinDays` từ 1 đến 365. Khoảng ngày bắt đầu, ngày kết thúc và giá thuê cũng tính cả hai mốc.
+- Danh sách mặc định hiển thị 20 dòng mới nhất, có thể chọn 50 hoặc 100. Sắp xếp áp dụng cho toàn bộ kết quả trước khi lấy trang, dùng `contractId` giảm dần để phân định các dòng trùng giá trị. Đổi bộ lọc, cách sắp xếp hoặc số dòng sẽ về trang đầu. URL giữ bộ lọc và số trang khi tải lại hoặc quay lại.
+- `GET /api/contracts` tiếp tục nhận `keyword`, `status` đơn, `page` tính từ 0 và `size` tối đa 100. Các tham số tùy chọn gồm `propertyId`, nhiều trạng thái phân cách bằng dấu phẩy, `endingWithinDays`, `startFrom`, `startTo`, `endFrom`, `endTo`, `rentMin`, `rentMax`, `paymentMethod`, `sort` và `dir`. Các ngày dùng `yyyy-MM-dd`. API nhận `BANK_TRANSFER` để lọc phương thức chuyển khoản lưu dưới mã `TRANSFER`.
+- Khi danh sách tải lỗi, màn hình hiện lỗi và nút **Thử lại**. Khi bộ lọc cho kết quả rỗng, màn hình hiển thị bộ lọc đang áp dụng và nút **Xóa lọc**.
+
 ## Trạng thái giao dịch thanh toán
 
 - `SUCCESS` đã thu. `PENDING` đang chờ xác nhận (QR, chuyển khoản, cổng thanh toán), chưa cộng vào hóa đơn. `FAILED` chỉ dùng cho lỗi thật. `REVERSED` đã hoàn/đảo. `CANCELLED` nhân viên hoặc khách hủy giao dịch chờ. Mã giao dịch không trùng (chỉ mục duy nhất có điều kiện). Dữ liệu cũ: giao dịch `FAILED` thuộc QR, cổng, chuyển khoản được chuyển thành `PENDING` ở patch 21. Nguồn: `PaymentStatuses`, patch 21.

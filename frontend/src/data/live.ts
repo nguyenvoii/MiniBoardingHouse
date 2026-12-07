@@ -80,7 +80,10 @@ export async function contractsByStatus(status: string): Promise<Contract[]> {
   // backend chặn 100 dòng mỗi trang: đọc hết các trang để phòng thứ 101 trở đi không hiện nhầm "Trống"
   const first = await api.get<Page<Contract>>(`/api/contracts?status=${status}&size=100&page=0`);
   const out = [...first.items];
-  for (let p = 1; p < first.totalPages && p < 20; p++) out.push(...(await api.get<Page<Contract>>(`/api/contracts?status=${status}&size=100&page=${p}`)).items);
+  for (let p = 1; p < first.totalPages; p++) {
+    const next = await api.get<Page<Contract>>(`/api/contracts?status=${status}&size=100&page=${p}`);
+    out.push(...next.items);
+  }
   return out;
 }
 
