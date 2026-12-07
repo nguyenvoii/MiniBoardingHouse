@@ -112,9 +112,8 @@
 .home-audience-switch button[aria-checked='true'] { background: var(--rail); color: var(--panel); }
 .home-audience-switch button:focus-visible {
   /* Nút chưa chọn dùng tabindex=-1 cho tới khi được chọn trong nhóm. */
-  outline: 3px solid var(--plate);
-  outline-offset: 0;
-  box-shadow: 0 0 0 2px var(--plate-ink);
+  outline: 3px solid var(--plate-ink);
+  outline-offset: 2px;
 }
 
 .login-form { display: grid; gap: 14px; min-width: 0; font-size: 16px; }

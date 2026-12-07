@@ -30,13 +30,14 @@ export function buildLoginForm({ onDone }: { onDone: () => void }): {
 
   function setAudience(a: Audience): void {
     const tenant = a === 'tenant';
-    identifierLabel.textContent = tenant ? 'Số điện thoại' : 'Email';
+    // Backend nhận email hoặc SĐT cho mọi tài khoản: chỉ đổi ví dụ, giữ bàn phím chữ để gõ được cả hai.
+    identifierLabel.textContent = 'Email hoặc số điện thoại';
     identifierHint.textContent = tenant
-      ? 'Mật khẩu tạm do chủ trọ cấp khi bạn ký hợp đồng; lần đầu bạn sẽ được yêu cầu đổi.'
-      : 'Tài khoản do chủ trọ tạo cho bạn.';
-    id.placeholder = tenant ? 'Nhập số điện thoại' : 'Nhập email';
-    id.autocomplete = tenant ? 'tel' : 'username';
-    id.inputMode = tenant ? 'tel' : 'email';
+      ? 'Thường là số điện thoại bạn đã đăng ký với chủ trọ. Mật khẩu tạm do chủ trọ cấp khi bạn ký hợp đồng; lần đầu bạn sẽ được yêu cầu đổi.'
+      : 'Dùng email hoặc số điện thoại của tài khoản do chủ trọ cấp.';
+    id.placeholder = tenant ? 'Ví dụ: 0901234567' : 'Ví dụ: ten@email.com';
+    id.autocomplete = 'username'; // trình quản lý mật khẩu dựa vào username để lưu và điền
+    id.inputMode = 'text';
   }
 
   form.addEventListener('submit', async (e) => {

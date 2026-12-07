@@ -34,9 +34,11 @@ async function assertAudience(page, staff) {
   assert.equal(await inactive.getAttribute('aria-checked'), 'false');
   assert.equal(await active.getAttribute('tabindex'), '0');
   assert.equal(await inactive.getAttribute('tabindex'), '-1');
-  const identifier = loginRoot(page).getByLabel(staff ? 'Email' : 'Số điện thoại', { exact: true });
-  assert.ok(await identifier.isVisible(), 'Đổi nhãn ô định danh theo nhóm');
-  assert.equal(await identifier.getAttribute('inputmode'), staff ? 'email' : 'tel');
+  const identifier = loginRoot(page).getByLabel('Email hoặc số điện thoại', { exact: true });
+  assert.ok(await identifier.isVisible(), 'Cả hai nhóm dùng một ô email hoặc số điện thoại');
+  assert.equal(await identifier.getAttribute('placeholder'), staff ? 'Ví dụ: ten@email.com' : 'Ví dụ: 0901234567', 'Ví dụ đổi theo nhóm');
+  assert.equal(await identifier.getAttribute('inputmode'), 'text', 'Bàn phím chữ để gõ được cả email lẫn số điện thoại');
+  assert.equal(await identifier.getAttribute('autocomplete'), 'username', 'Giữ username cho trình quản lý mật khẩu');
   assert.equal(await identifier.getAttribute('type'), 'text', 'Cùng ô nhập email hoặc số điện thoại');
   assert.deepEqual(await loginRoot(page).getByRole('listitem').allTextContents(), staff ? staffTasks : tenantTasks);
   assert.ok((await active.boundingBox()).height >= 44, 'Vùng chạm nút nhóm đủ 44 px');
@@ -83,7 +85,7 @@ try {
   await assertAudience(page, false);
   await radio(page, staffLabel).click();
 
-  await loginRoot(page).getByLabel('Email', { exact: true }).fill(admin);
+  await loginRoot(page).getByLabel('Email hoặc số điện thoại', { exact: true }).fill(admin);
   await password(page).fill('sai-mat-khau');
   const failed = loginResponse(page);
   await submit(page).click();
@@ -144,7 +146,7 @@ try {
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= 320), 'Không tràn ngang ở 320 px');
   await phone.setViewportSize({ width: 390, height: 844 });
 
-  await loginRoot(phone).getByLabel('Số điện thoại', { exact: true }).fill(account.phoneNumber);
+  await loginRoot(phone).getByLabel('Email hoặc số điện thoại', { exact: true }).fill(account.phoneNumber);
   await password(phone).fill(account.temporaryPassword);
   const tenantLogin = loginResponse(phone);
   await submit(phone).click();

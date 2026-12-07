@@ -66,7 +66,7 @@ export function mountHomeLogin(root: HTMLElement): void {
   radios.tenant.addEventListener('click', () => select('tenant'));
   group.addEventListener('keydown', (e) => {
     // Hai lựa chọn nên cả hai hướng đều chuyển sang nút còn lại.
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey) return; // Alt+Left là nút Back của trình duyệt
     e.preventDefault();
     select(selected === 'staff' ? 'tenant' : 'staff');
     radios[selected].focus();

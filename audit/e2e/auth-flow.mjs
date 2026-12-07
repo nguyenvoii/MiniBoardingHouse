@@ -22,7 +22,7 @@ const { browser, page, api, goto, status } = s;
 const login = async (pg, identifier, password) => {
   await pg.goto(`${base}/`);
   const home = pg.locator('#home-login');
-  await home.getByLabel('Email', { exact: true }).fill(identifier);
+  await home.getByLabel('Email hoặc số điện thoại', { exact: true }).fill(identifier);
   await home.getByLabel('Mật khẩu', { exact: true }).fill(password);
   const response = pg.waitForResponse((r) =>
     new URL(r.url()).pathname === '/api/auth/login' && r.request().method() === 'POST');
