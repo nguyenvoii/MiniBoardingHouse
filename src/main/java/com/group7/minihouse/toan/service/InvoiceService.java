@@ -4,7 +4,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -13,17 +15,24 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.group7.minihouse.toan.dto.InvoiceDtos.*;
+import com.group7.minihouse.phi.repository.BankAccountRepository;
+import com.group7.minihouse.phi.service.BankAccountService;
+import com.group7.minihouse.phi.service.BillingService;
 import com.group7.minihouse.shared.entity.CalculatedMonthlyFee;
 import com.group7.minihouse.shared.entity.FeeItemDetail;
 import com.group7.minihouse.shared.entity.Invoice;
 import com.group7.minihouse.shared.entity.InvoiceNotification;
+import com.group7.minihouse.shared.entity.MeterReading;
+import com.group7.minihouse.shared.entity.Property;
 import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.entity.UserActivityLog;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.util.PaymentStatuses;
 import com.group7.minihouse.toan.dto.CancelInvoiceRequest;
 import com.group7.minihouse.toan.dto.CancelInvoiceResponse;
+import com.group7.minihouse.toan.dto.InvoiceDtos.*;
+import com.group7.minihouse.toan.dto.InvoiceStatement;
+import com.group7.minihouse.toan.dto.InvoiceStatement.Line;
 import com.group7.minihouse.toan.repository.ToanPaymentTransactionRepository;
 import com.group7.minihouse.toan.repository.PartialPaymentLogRepository;
 import com.group7.minihouse.toan.repository.ToanUserActivityLogRepository;
@@ -46,6 +55,9 @@ public class InvoiceService {
     static final String ST_REMINDER = "REMINDER_BEFORE_DUE";
     static final String ST_OVERDUE = "OVERDUE_NOTICE";
     static final String ST_ADJUSTED = "INVOICE_ADJUSTED";
+    private static final String ELECTRIC = "Điện";
+    private static final String WATER = "Nước";
+    private static final DateTimeFormatter STATEMENT_MONTH = DateTimeFormatter.ofPattern("MM/yyyy");
 
     private final InvoiceRepository invoiceRepo;
     private final InvoiceNotificationRepository notificationRepo;
@@ -54,6 +66,7 @@ public class InvoiceService {
     private final ObjectProvider<InvoiceMailGateway> mailGateway;
     private final NotificationSender webNotifications;
     private final NotificationTemplateRepository notificationTemplates;
+    private final BankAccountRepository bankAccounts;
 
     @Value("${app.public-base-url:}")
     private String publicBaseUrl = "";
@@ -71,7 +84,8 @@ public class InvoiceService {
                           ToanPaymentTransactionRepository paymentTransactionRepo,
                           PartialPaymentLogRepository partialPaymentLogRepo,
                           ToanUserActivityLogRepository activityLogRepo, ToanUserRepository userRepo,
-                          NotificationSender webNotifications, NotificationTemplateRepository notificationTemplates) {
+                          NotificationSender webNotifications, NotificationTemplateRepository notificationTemplates,
+                          BankAccountRepository bankAccounts) {
         this.invoiceRepo = invoiceRepo;
         this.notificationRepo = notificationRepo;
         this.calculator = calculator;
@@ -83,6 +97,7 @@ public class InvoiceService {
         this.partialPaymentLogRepo = partialPaymentLogRepo;
         this.activityLogRepo = activityLogRepo;
         this.userRepo = userRepo;
+        this.bankAccounts = bankAccounts;
     }
 
     // ------------------------------------------------------------------ UC 79: phat hanh
@@ -225,9 +240,7 @@ public class InvoiceService {
     public InvoiceDetail detail(Integer invoiceId) {
         Invoice inv = find(invoiceId);
         CalculatedMonthlyFee f = inv.getCalculatedFee();
-        List<FeeLine> items = em.createQuery("select d from FeeItemDetail d "
-                        + "where d.calculatedFee.calculatedFeeId = :id order by d.detailId", FeeItemDetail.class)
-                .setParameter("id", f.getCalculatedFeeId()).getResultList().stream()
+        List<FeeLine> items = feeItems(f).stream()
                 .map(d -> new FeeLine(d.getItemName(), d.getQuantity(), d.getUnitPrice(), d.getSubtotal()))
                 .toList();
         return new InvoiceDetail(toResponse(inv), f.getRentAmount(), f.getElectricAmount(), f.getWaterAmount(),
@@ -235,43 +248,183 @@ public class InvoiceService {
                 nz(f.getLatePenaltyAmount()), items);
     }
 
-    /** HTML san sang in (Ctrl+P / luu PDF). Xuat PDF file that dung util xuat PDF chung. */
+    @Transactional(readOnly = true)
+    public InvoiceStatement statement(Integer invoiceId) {
+        return buildStatement(find(invoiceId), false);
+    }
+
+    @Transactional(readOnly = true)
+    public InvoiceStatement statementForTenant(Integer invoiceId, Integer tenantId) {
+        return buildStatement(findForTenant(invoiceId, tenantId), false);
+    }
+
     @Transactional(readOnly = true)
     public String printableHtml(Integer invoiceId) {
-        InvoiceDetail d = detail(invoiceId);
-        InvoiceResponse i = d.invoice();
-        StringBuilder sb = new StringBuilder();
-        sb.append("<!DOCTYPE html><html lang=\"vi\"><head><meta charset=\"UTF-8\"><title>")
-                .append(esc(i.invoiceCode())).append("</title><style>")
-                .append("body{font-family:Arial,sans-serif;max-width:720px;margin:24px auto}")
-                .append("table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:6px}")
-                .append("td.n,th.n{text-align:right}</style></head><body>")
-                .append("<h2>HOA DON TIEN PHONG ").append(esc(i.monthYear())).append("</h2>")
-                .append("<p>Ma hoa don: <b>").append(esc(i.invoiceCode())).append("</b><br>")
-                .append("Phong: ").append(esc(i.roomCode())).append("<br>")
-                .append("Khach thue: ").append(esc(i.tenantName())).append("<br>")
-                .append("Ngay phat hanh: ").append(i.issueDate()).append(" - Hạn thanh toán: ")
-                .append(i.dueDate()).append("</p>")
-                .append("<table><tr><th>Khoan muc</th><th class=\"n\">SL</th><th class=\"n\">Don gia</th>")
-                .append("<th class=\"n\">Thanh tien</th></tr>");
-        for (FeeLine l : d.items()) {
-            sb.append("<tr><td>").append(esc(l.itemName())).append("</td><td class=\"n\">")
-                    .append(l.quantity().stripTrailingZeros().toPlainString()).append("</td><td class=\"n\">")
-                    .append(l.unitPrice().toPlainString()).append("</td><td class=\"n\">")
-                    .append(l.subtotal().toPlainString()).append("</td></tr>");
+        return InvoiceStatementHtml.render(statement(invoiceId));
+    }
+
+    @Transactional(readOnly = true)
+    public String printableHtmlForTenant(Integer invoiceId, Integer tenantId) {
+        return InvoiceStatementHtml.render(statementForTenant(invoiceId, tenantId));
+    }
+
+    private Invoice findForTenant(Integer invoiceId, Integer tenantId) {
+        return invoiceRepo.findById(invoiceId)
+                .filter(inv -> tenantId.equals(inv.getTenant().getTenantId()))
+                .filter(inv -> !"CANCELLED".equals(inv.getPaymentStatus()))
+                .orElseThrow(() -> notFound("Hóa đơn"));
+    }
+
+    private List<FeeItemDetail> feeItems(CalculatedMonthlyFee fee) {
+        return em.createQuery("select d from FeeItemDetail d "
+                        + "where d.calculatedFee.calculatedFeeId = :id order by d.detailId", FeeItemDetail.class)
+                .setParameter("id", fee.getCalculatedFeeId()).getResultList();
+    }
+
+    private InvoiceStatement buildStatement(Invoice inv, boolean shared) {
+        CalculatedMonthlyFee fee = inv.getCalculatedFee();
+        Property property = fee.getBillingPeriod().getProperty();
+        YearMonth month = YearMonth.parse(fee.getBillingPeriod().getMonthYear());
+        String period = month.format(STATEMENT_MONTH);
+        List<FeeItemDetail> items = feeItems(fee);
+        List<Line> lines = new ArrayList<>();
+        if (items.isEmpty()) {
+            addStatementAmount(lines, "Tiền phòng", period, fee.getRentAmount());
+            addStatementAmount(lines, ELECTRIC, period, fee.getElectricAmount());
+            addStatementAmount(lines, WATER, period, fee.getWaterAmount());
+            addStatementAmount(lines, "Dịch vụ", period, fee.getServiceAmount());
+            addStatementAmount(lines, "Phụ thu", period, fee.getSurchargeAmount());
+            addStatementAmount(lines, "Phạt trễ hạn", period, fee.getLatePenaltyAmount());
+            addStatementAmount(lines, "Giảm trừ", period, nz(fee.getDiscountAmount()).negate());
+        } else {
+            var meters = statementMeters(inv, month, items);
+            for (FeeItemDetail item : items) {
+                lines.add(statementLine(item, period, meters.get(item), shared));
+            }
         }
-        sb.append("</table><p>Tien phong: ").append(d.rentAmount().toPlainString())
-                .append(" | Dien: ").append(d.electricAmount().toPlainString())
-                .append(" | Nuoc: ").append(d.waterAmount().toPlainString())
-                .append(" | Dich vu: ").append(d.serviceAmount().toPlainString())
-                .append(" | Phu thu: ").append(d.surchargeAmount().toPlainString())
-                .append(" | Mien giam: ").append(d.discountAmount().toPlainString())
-                .append(" | Phat cham: ").append(d.latePenaltyAmount().toPlainString()).append("</p>")
-                .append("<h3>Tong cong: ").append(i.totalAmount().toPlainString()).append("</h3>")
-                .append("<p>Da thanh toan: ").append(i.paidAmount().toPlainString())
-                .append(" - Con lai: ").append(i.remainingAmount().toPlainString())
-                .append(" (").append(i.paymentStatus()).append(")</p></body></html>");
-        return sb.toString();
+        BigDecimal itemTotal = lines.stream().map(Line::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal discount = nz(fee.getDiscountAmount());
+        BigDecimal total = inv.getTotalAmount();
+        addStatementAmount(lines, "Chênh lệch so với tổng hóa đơn", null, total.subtract(itemTotal));
+        boolean cancelled = "CANCELLED".equals(inv.getPaymentStatus());
+        return new InvoiceStatement(shared ? null : statementLandlord(property), property.getPropertyName(),
+                shared ? null : inv.getTenant().getFullName(), shared ? null : blankToNull(inv.getTenant().getPhoneNumber()),
+                shared ? null : fee.getRoom().getRoomCode(), shared ? null : fee.getContract().getContractCode(),
+                inv.getInvoiceCode(), inv.getIssueDate(), inv.getDueDate(),
+                "Tiền phòng tháng " + period, "Điện nước tháng " + period, List.copyOf(lines),
+                itemTotal.add(discount), discount, total, VietnameseMoneyWords.read(total),
+                calculator.paidOf(inv), calculator.remainingOf(inv), inv.getPaymentStatus(),
+                cancelled ? null : receivingAccount(property.getPropertyId()));
+    }
+
+    private static InvoiceStatement.Landlord statementLandlord(Property property) {
+        String name = blankToNull(property.getLandlordName());
+        String address = blankToNull(property.getLandlordAddress());
+        String phone = blankToNull(property.getLandlordPhone());
+        return name == null && address == null && phone == null ? null : new InvoiceStatement.Landlord(name, address, phone);
+    }
+
+    private InvoiceStatement.ReceivingAccount receivingAccount(Integer propertyId) {
+        return bankAccounts.findActiveByProperty(propertyId).stream()
+                .filter(b -> Boolean.TRUE.equals(b.getIsDefault())).findFirst()
+                .map(b -> new InvoiceStatement.ReceivingAccount(b.getBankName(), b.getAccountNumber(), b.getAccountHolder(),
+                        bankQrUrl(b.getQrImageUrl())))
+                .orElse(null);
+    }
+
+    private static String bankQrUrl(String url) {
+        return url != null && url.startsWith(BankAccountService.QR_URL_PREFIX)
+                && url.substring(BankAccountService.QR_URL_PREFIX.length()).matches("[a-zA-Z0-9_.-]+") ? url : null;
+    }
+
+    private static void addStatementAmount(List<Line> lines, String name, String period, BigDecimal amount) {
+        if (nz(amount).signum() != 0) {
+            lines.add(new Line(name, period, null, null, null, null, meterUnit(name), null, amount));
+        }
+    }
+
+    private static String meterUnit(String name) {
+        return switch (name) {
+            case ELECTRIC -> "kWh";
+            case WATER -> "m³";
+            default -> null;
+        };
+    }
+
+    private static Line statementLine(FeeItemDetail item, String period, MeterReading meter, boolean shared) {
+        String name = item.getItemName();
+        if (item.getSourceRequestId() != null && !name.startsWith(BillingService.ITEM_REPAIR)) {
+            name = BillingService.ITEM_REPAIR + name;
+        } else if (name.startsWith("✎ ")) {
+            name = "Khoản một lần: " + name.substring(2);
+        }
+        if (meter == null) {
+            return new Line(name, period, null, null, null, item.getQuantity(), meterUnit(name),
+                    item.getUnitPrice(), item.getSubtotal());
+        }
+        boolean electric = ELECTRIC.equals(name);
+        String meterRoomCode = shared || meter.getClosingContract() == null ? null : meter.getRoom().getRoomCode();
+        return new Line(name, period, meterRoomCode, electric ? meter.getOldElectric() : meter.getOldWater(),
+                electric ? meter.getNewElectric() : meter.getNewWater(),
+                item.getQuantity(), meterUnit(name), item.getUnitPrice(), item.getSubtotal());
+    }
+
+    /**
+     * BillingService ghi cặp Điện/Nước của phòng tính tiền trước (nếu có), rồi ghi các cặp chốt
+     * của hợp đồng theo readingId. Bảng tính lưu lượng dùng và đơn giá nhưng không lưu readingId.
+     */
+    private Map<FeeItemDetail, MeterReading> statementMeters(Invoice inv, YearMonth month, List<FeeItemDetail> items) {
+        List<FeeItemDetail> utilities = items.stream().filter(i -> i.getSourceRequestId() == null
+                && meterUnit(i.getItemName()) != null).toList();
+        if (utilities.isEmpty() || utilities.size() % 2 != 0 || "CANCELLED".equals(inv.getPaymentStatus())) {
+            return Map.of();
+        }
+        CalculatedMonthlyFee fee = inv.getCalculatedFee();
+        List<MeterReading> closing = em.createQuery("select m from MeterReading m join fetch m.room "
+                        + "where m.closingContract.contractId = :contract and m.period.startDate between :first and :last "
+                        + "order by m.readingId", MeterReading.class)
+                .setParameter("contract", fee.getContract().getContractId())
+                .setParameter("first", month.atDay(1)).setParameter("last", month.atEndOfMonth()).getResultList();
+        int pairs = utilities.size() / 2;
+        int regularPairs = pairs - closing.size();
+        if (regularPairs < 0 || regularPairs > 1) {
+            return Map.of();
+        }
+        Map<FeeItemDetail, MeterReading> matches = new HashMap<>();
+        if (regularPairs == 1) {
+            // Chọn kỳ của khu có ngày bắt đầu muộn nhất trong tháng, kể cả khi phòng chưa có chỉ số ở kỳ đó.
+            List<MeterReading> regular = em.createQuery("select m from MeterReading m "
+                            + "where m.room.roomId = :room and m.closingContract is null "
+                            + "and m.period.property.propertyId = :property and m.period.startDate = "
+                            + "(select max(p.startDate) from UtilityReadingPeriod p where p.property.propertyId = :property "
+                            + "and p.startDate between :first and :last)", MeterReading.class)
+                    .setParameter("room", fee.getRoom().getRoomId())
+                    .setParameter("property", fee.getBillingPeriod().getProperty().getPropertyId())
+                    .setParameter("first", month.atDay(1)).setParameter("last", month.atEndOfMonth()).getResultList();
+            if (regular.size() == 1) {
+                matchMeterPair(utilities, 0, regular.get(0), matches);
+            }
+        }
+        for (int i = 0; i < closing.size(); i++) {
+            matchMeterPair(utilities, i + regularPairs, closing.get(i), matches);
+        }
+        return matches;
+    }
+
+    private static void matchMeterPair(List<FeeItemDetail> items, int index, MeterReading reading,
+                                       Map<FeeItemDetail, MeterReading> matches) {
+        FeeItemDetail electric = items.get(2 * index);
+        FeeItemDetail water = items.get(2 * index + 1);
+        if (matchesReading(electric, ELECTRIC, reading.getUsedElectric())
+                && matchesReading(water, WATER, reading.getUsedWater())) {
+            matches.put(electric, reading);
+            matches.put(water, reading);
+        }
+    }
+
+    private static boolean matchesReading(FeeItemDetail item, String name, Integer used) {
+        return name.equals(item.getItemName()) && used != null && item.getQuantity() != null
+                && item.getQuantity().compareTo(BigDecimal.valueOf(used)) == 0;
     }
 
     // ------------------------------------------------------------------ UC 80, 81: gui email & website
@@ -319,10 +472,10 @@ public class InvoiceService {
         Invoice invoice = invoiceRepo.findByShareLink(SHARE_PREFIX + token)
                 .filter(value -> !"CANCELLED".equals(value.getPaymentStatus()))
                 .orElseThrow(() -> notFound("Hóa đơn chia sẻ"));
-        InvoiceResponse response = toResponse(invoice);
-        return new SharedInvoice(response.invoiceCode(), response.monthYear(), response.issueDate(),
-                response.dueDate(), response.totalAmount(), response.paidAmount(), response.remainingAmount(),
-                response.paymentStatus());
+        InvoiceStatement statement = buildStatement(invoice, true);
+        return new SharedInvoice(statement.invoiceCode(), invoice.getCalculatedFee().getBillingPeriod().getMonthYear(),
+                statement.issueDate(), statement.dueDate(), statement.totalAmount(), statement.paidAmount(),
+                statement.remainingAmount(), statement.paymentStatus(), statement);
     }
 
     @Transactional(readOnly = true)

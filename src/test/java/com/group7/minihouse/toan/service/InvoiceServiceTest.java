@@ -15,6 +15,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
+import com.group7.minihouse.phi.repository.BankAccountRepository;
 import com.group7.minihouse.shared.entity.Invoice;
 import com.group7.minihouse.shared.entity.NotificationTemplate;
 import com.group7.minihouse.shared.entity.Tenant;
@@ -44,13 +45,15 @@ class InvoiceServiceTest {
     @Mock private ToanUserRepository userRepo;
     @Mock private NotificationSender webNotifications;
     @Mock private NotificationTemplateRepository notificationTemplates;
+    @Mock private BankAccountRepository bankAccounts;
 
     private InvoiceService service;
 
     @BeforeEach
     void setUp() {
         service = new InvoiceService(invoiceRepo, notificationRepo, calculator, prepaymentService,
-                mailGateway, paymentTransactionRepo, partialPaymentLogRepo, activityLogRepo, userRepo, webNotifications, notificationTemplates);
+                mailGateway, paymentTransactionRepo, partialPaymentLogRepo, activityLogRepo, userRepo,
+                webNotifications, notificationTemplates, bankAccounts);
     }
 
     @Test

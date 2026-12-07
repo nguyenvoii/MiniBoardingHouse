@@ -67,6 +67,14 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 - Dư nợ theo phòng và người thuê là tổng số tiền còn phải trả trên các hóa đơn chưa tất toán. Kỳ này là hóa đơn mới nhất còn nợ theo hạn thanh toán, nợ kỳ trước là phần còn lại. Drawer lấy dư nợ từ hóa đơn tại thời điểm mở. Nguồn `DebtService`.
 - Bảng kê ưu tiên từng dòng đã lưu, dùng các cột thành phần khi hóa đơn cũ thiếu toàn bộ dòng chi tiết và hiện riêng chênh lệch với tổng hóa đơn nếu có. Phạt trong nhật ký theo dõi chỉ được tính vào công nợ khi đã ghi vào hóa đơn. Nguồn `DebtService`, `BillingService`.
 
+## Phiếu thu tiền phòng
+
+- Phiếu ghi bên cho thuê theo thông tin đã khai ở khu trọ, người thuê, phòng, mã hợp đồng, mã phiếu, ngày lập và hạn thanh toán. Kỳ tiền phòng và kỳ điện nước hiện cùng lấy tháng của kỳ tính tiền.
+- Bảng kê dùng dòng tiền phòng, điện nước, dịch vụ, phụ thu, khoản một lần, sửa chữa và giảm trừ đã lưu. Phiếu lấy tổng đã phát hành, số đã thanh toán, số phải trả và trạng thái từ hóa đơn. Nợ các kỳ khác được theo dõi riêng ở công nợ. Tài khoản nhận tiền lấy theo tài khoản mặc định đang hoạt động của khu trọ.
+- Chỉ số cũ và mới lấy từ bản ghi điện nước khớp phòng, kỳ và đoạn đã tính tiền. Dòng chỉ số chốt khớp hợp đồng và giữ riêng từng đoạn đã tính. Sản lượng và đơn giá lấy từ dòng tính tiền đã lưu để khớp số đã phát hành. Dữ liệu cũ thiếu bản ghi hoặc không đối chiếu được thì để trống chỉ số.
+- Phiếu A4 có chỗ cho người thuê và bên cho thuê ký, ghi rõ họ tên. Đây là phiếu thu/bảng kê, không phải hóa đơn điện tử.
+- Người thuê chỉ xem và in phiếu của chính mình qua tài khoản đã đăng nhập. Liên kết chia sẻ cung cấp bảng kê và thông tin nhận tiền, ẩn thông tin cá nhân, mã hợp đồng và mã phòng. Nguồn `InvoiceService` và `TenantInvoiceStatementController`.
+
 ## Quyền và dữ liệu
 
 - Khi bật `app.security.enabled`, API yêu cầu JWT trừ các đường dẫn công khai được cấu hình; quyền endpoint cần kiểm tra riêng bằng test/security audit. Nguồn: `SecurityConfig`, README.

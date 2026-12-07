@@ -16,6 +16,7 @@ import com.group7.minihouse.toan.dto.CancelInvoiceRequest;
 import com.group7.minihouse.toan.dto.CancelInvoiceResponse;
 import org.springframework.web.bind.annotation.*;
 import com.group7.minihouse.toan.dto.InvoiceDtos.*;
+import com.group7.minihouse.toan.dto.InvoiceStatement;
 import com.group7.minihouse.toan.service.InvoiceService;
 
 /** API hoa don (UC 76, 78-84). */
@@ -111,6 +112,12 @@ public class InvoiceController {
     public InvoiceDetail detail(@PathVariable("id") Integer id, @AuthenticationPrincipal AuthUser actor) {
         requireOwnInvoice(actor, id);
         return service.detail(id);
+    }
+
+    @GetMapping("/{id}/statement")
+    @PreAuthorize("hasAnyRole('LANDLORD','MANAGER','CASHIER')")
+    public InvoiceStatement statement(@PathVariable("id") Integer id) {
+        return service.statement(id);
     }
 
     @GetMapping(value = "/{id}/print", produces = MediaType.TEXT_HTML_VALUE + ";charset=UTF-8")

@@ -8,7 +8,7 @@ import type { Contract, ContractDetail, ContractVersion, MaintenanceCharge, Noti
 import { dl, emptyState, field, formError, maintenanceStatusBadge, openDialog, plate, select, statusBadge, toast } from '../ui/kit';
 import { signPad, ADJ, fmtVal, isNum, contractAddenda, contractError, contractVersions, overstayText } from './contracts';
 import { input } from '../ui/kit';
-import { invoiceAmount, invoiceBreakdown, invoiceMoney, invoicePeriod, type InvoiceBreakdown } from './invoices';
+import { invoiceAmount, invoiceMoney, invoiceStatementView, printInvoiceButton, type InvoiceStatement } from './invoiceStatementView';
 import { routeLine } from '../ui/route';
 import { openRepairForm, repairEstimate, type PricedItem } from './repairForm';
 
@@ -140,17 +140,23 @@ function requestCheckout(c: Contract, done: () => void): void {
 }
 
 async function openMyInvoice(i: MyInvoice): Promise<void> {
-  const detail = await api.get<InvoiceBreakdown>(`/api/me/debts/invoices/${i.invoiceId}/detail`).catch((e) => { toast(errText(e), 'err'); return null; });
-  if (!detail) return;
+  const path = `/api/me/invoices/${i.invoiceId}`;
+  let statement: InvoiceStatement;
+  try {
+    statement = await api.get<InvoiceStatement>(`${path}/statement`);
+  } catch (e) {
+    toast(`Không tải được phiếu thu. ${errText(e)}`, 'err');
+    return;
+  }
   const d = openDialog(`Hóa đơn ${i.invoiceCode}`, { width: 460 });
-  d.body.append(h('p', { class: 'muted' }, invoicePeriod(detail)), invoiceBreakdown(detail));
+  d.body.append(invoiceStatementView(statement));
   const pays = h('div', null, h('span', { class: 'muted' }, 'Đang tải lịch sử thanh toán…'));
   d.body.append(h('section', null, h('h3', { style: 'margin:10px 0 6px' }, 'Lịch sử thanh toán'), pays));
   const PAY_METHOD: Record<string, string> = { CASH: 'tiền mặt', BANK_TRANSFER: 'chuyển khoản', QR_CODE: 'mã QR', GATEWAY: 'cổng thanh toán', PREPAYMENT: 'trừ vào số dư' };
   void api.get<Array<{ id: number; method: string | null; status: string | null; amount: number; paidAt: string | null }>>(`/api/me/debts/invoices/${i.invoiceId}/payments`).then((l) => {
     pays.replaceChildren(l.length ? h('ul', { style: 'margin:0;padding-left:18px' }, ...l.map((x) => h('li', null, `${money(x.amount)} ₫ · ${PAY_METHOD[x.method ?? ''] ?? x.method ?? ''}${x.paidAt ? ` · ${dateTime(x.paidAt)}` : ''}${x.status && x.status !== 'SUCCESS' ? ' · chờ chủ trọ xác nhận' : ''}`))) : h('p', { class: 'muted', style: 'margin:0' }, 'Chưa có khoản thanh toán nào.'));
   }).catch((e) => pays.replaceChildren(formError(errText(e))));
-  d.foot.append(h('button', { class: 'btn', onclick: d.close }, 'Đóng'));
+  d.foot.append(printInvoiceButton(`${path}/print`), h('button', { class: 'btn', onclick: d.close }, 'Đóng'));
 }
 
 function openHistory(code: string, d0: ContractDetail): void {

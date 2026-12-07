@@ -34,7 +34,7 @@ public final class InvoiceDtos {
 
     public record SharedInvoice(String invoiceCode, String monthYear, LocalDate issueDate, LocalDate dueDate,
                                 BigDecimal totalAmount, BigDecimal paidAmount, BigDecimal remainingAmount,
-                                String paymentStatus) {}
+                                String paymentStatus, InvoiceStatement statement) {}
 
     public record NotificationResponse(Integer notificationId, Integer invoiceId, String channel,
                                        LocalDateTime sentAt, String status) {}
