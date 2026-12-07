@@ -66,7 +66,7 @@ await dlg.getByRole('button', { name: 'Sửa điều khoản' }).click();
 let te = page.getByRole('dialog').last();
 await te.getByLabel('Hạn trả (ngày)').fill('40'); // ngoài 1-28
 await te.getByRole('button', { name: 'Lưu', exact: true }).click();
-await te.locator('.form-error, [role=alert]').first().waitFor();
+assert.equal(await te.getByLabel('Hạn trả (ngày)').evaluate((e) => e.checkValidity()), false, 'ngày hạn ngoài 1-28 bị trình duyệt chặn, không gửi lên máy chủ');
 await te.getByLabel('Hạn trả (ngày)').fill('12');
 await te.getByLabel('Phạt trễ hạn (₫/ngày)').fill('20000');
 await te.getByLabel('Điều kiện hoàn cọc').fill('Hoàn đủ nếu phòng nguyên vẹn');

@@ -7,7 +7,7 @@ const name = `E2E Hồ sơ ${tag}`;
 const phone = `09${tag}00`;
 const cccd = `0${tag}5555`;
 
-// --- UC30: thêm hồ sơ đầy đủ trên UI, có lỗi ngày cư trú sai
+// --- UC30: thêm hồ sơ đầy đủ trên UI (ngày cư trú nay thuộc hợp đồng, không còn ở hồ sơ khách)
 await goto('/tenants');
 await page.getByRole('button', { name: 'Thêm khách hàng' }).first().click();
 let dlg = page.getByRole('dialog').last();
@@ -18,18 +18,13 @@ await dlg.getByLabel('Ngày sinh').fill('1994-03-09');
 await dlg.getByLabel('Địa chỉ thường trú').fill('12 Lê Lợi, Quận 1');
 await dlg.getByLabel('Người liên hệ khẩn cấp').fill('Nguyễn Văn Mẹ');
 await dlg.getByLabel('SĐT liên hệ khẩn cấp').fill('0912345678');
-await dlg.getByLabel('Bắt đầu cư trú').fill('2029-06-10');
-await dlg.getByLabel('Kết thúc cư trú').fill('2029-05-01');
-await dlg.getByRole('button', { name: 'Thêm khách hàng' }).click();
-await dlg.getByText('Ngày kết thúc cư trú không được trước ngày bắt đầu.').waitFor();
-await dlg.getByLabel('Kết thúc cư trú').fill('2030-06-09');
 await dlg.getByRole('button', { name: 'Thêm khách hàng' }).click();
 await page.getByText(`Đã thêm khách ${name}`).waitFor();
 const all = await api('GET', '/api/chi/tenants');
 const t = all.find((x) => x.identityNumber === cccd);
 assert.ok(t, 'khách có trong DB');
-assert.deepEqual([t.dob, t.permanentAddress, t.emergencyContactName, t.emergencyContactPhone, t.residenceStartDate, t.residenceEndDate],
-  ['1994-03-09', '12 Lê Lợi, Quận 1', 'Nguyễn Văn Mẹ', '0912345678', '2029-06-10', '2030-06-09']);
+assert.deepEqual([t.dob, t.permanentAddress, t.emergencyContactName, t.emergencyContactPhone],
+  ['1994-03-09', '12 Lê Lợi, Quận 1', 'Nguyễn Văn Mẹ', '0912345678']);
 // trùng CCCD/SĐT bị từ chối trên UI
 await page.getByRole('button', { name: 'Thêm khách hàng' }).first().click();
 dlg = page.getByRole('dialog').last();
@@ -61,14 +56,10 @@ await page.getByRole('dialog').last().getByRole('button', { name: 'Sửa hồ s�
 dlg = page.getByRole('dialog').last();
 await page.waitForFunction(() => [...document.querySelectorAll('dialog input')].some((i) => i.value === '12 Lê Lợi, Quận 1')); // đã nạp hồ sơ đầy đủ
 await dlg.getByLabel('Địa chỉ thường trú').fill('99 Nguyễn Huệ, Quận 1');
-await dlg.getByLabel('Kết thúc cư trú').fill('2029-06-01');
-await dlg.getByRole('button', { name: 'Lưu hồ sơ' }).click();
-await dlg.getByText('Ngày kết thúc cư trú không được trước ngày bắt đầu.').waitFor();
-await dlg.getByLabel('Kết thúc cư trú').fill('2031-06-09');
 await dlg.getByRole('button', { name: 'Lưu hồ sơ' }).click();
 await page.getByText('Đã lưu hồ sơ khách').waitFor();
 const t2 = await api('GET', `/api/chi/tenants/${t.tenantId}`);
-assert.deepEqual([t2.permanentAddress, t2.residenceEndDate, t2.emergencyContactName], ['99 Nguyễn Huệ, Quận 1', '2031-06-09', 'Nguyễn Văn Mẹ'], 'sửa lưu đúng, trường không đổi được giữ');
+assert.deepEqual([t2.permanentAddress, t2.emergencyContactName], ['99 Nguyễn Huệ, Quận 1', 'Nguyễn Văn Mẹ'], 'sửa lưu đúng, trường không đổi được giữ');
 log('UC31 sửa hồ sơ/cư trú OK');
 
 // --- UC32: CCCD hai mặt + xác minh
