@@ -12,12 +12,14 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.group7.minihouse.phi.service.BillingService;
 import com.group7.minihouse.phi.service.ContractEndService;
 import com.group7.minihouse.shared.entity.CheckoutInspection;
 import com.group7.minihouse.shared.entity.CheckoutRequest;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
 import com.group7.minihouse.shared.entity.DepositRefundVoucher;
 import com.group7.minihouse.shared.entity.Invoice;
+import com.group7.minihouse.shared.entity.Property;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.Tenant;
@@ -62,6 +64,7 @@ class CheckoutServiceTest {
     @Mock TenantRoomResolver resolver;
     @Mock ActorResolver actorResolver;
     @Mock DebtService debtService;
+    @Mock BillingService billingService;
     @Mock MeterReadingService meterService;
     @Mock ApplicationEventPublisher publisher;
     @Mock EntityManager em;
@@ -78,12 +81,13 @@ class CheckoutServiceTest {
     @BeforeEach
     void setUp() {
         service = new CheckoutService(checkoutRepo, inspectionRepo, voucherRepo, resolver, actorResolver, debtService,
-                new ContractEndService(publisher, em), meterService);
+                new ContractEndService(publisher, em), meterService, billingService);
         ReflectionTestUtils.setField(service, "em", em);
         room = new Room();
         room.setRoomId(7);
         room.setRoomCode("P101");
         room.setStatus("RENTED");
+        room.setProperty(new Property());
         contract = new RentalContract();
         contract.setContractId(1);
         contract.setContractCode("HD1");
@@ -116,6 +120,8 @@ class CheckoutServiceTest {
         when(em.createQuery(anyString(), eq(Invoice.class))).thenReturn(invoiceQuery);
         when(invoiceQuery.setParameter(anyString(), any())).thenReturn(invoiceQuery);
         when(invoiceQuery.getResultList()).thenReturn(List.of());
+        when(billingService.unbilledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
+        when(billingService.settledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
     }
 
     // ---- F2: hop dong EXPIRED van tra phong duoc
@@ -258,6 +264,66 @@ class CheckoutServiceTest {
     // ---- M3: phieu duoc tinh lai theo so lieu hien tai luc hoan tien
 
     @Test
+    void quyetToan_gomKhoanSuaChuaChuaLenHoaDon_vaoDamage() {
+        var repair = new BigDecimal("400000");
+        var inspection = new CheckoutInspection();
+        inspection.setDamageCompensationAmount(new BigDecimal("300000"));
+        when(inspectionRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(inspection));
+        when(billingService.unbilledRepairTotal(1)).thenReturn(repair);
+        when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
+        when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
+        when(ledger.getSingleResult()).thenReturn(new BigDecimal("1000000"));
+        var invoice = new Invoice();
+        invoice.setInvoiceId(20);
+        invoice.setInvoiceCode("HD20");
+        ReflectionTestUtils.setField(invoice, "remainingAmount", new BigDecimal("500000"));
+        when(invoiceQuery.getResultList()).thenReturn(List.of(invoice));
+
+        var result = service.settlement(50);
+
+        assertEquals(new BigDecimal("700000"), result.damageTotal());
+        assertEquals(new BigDecimal("500000"), result.deductedDebt());
+        assertEquals(new BigDecimal("500000"), result.deductedDamage());
+        assertEquals(new BigDecimal("200000"), result.tenantMustPay());
+        assertEquals(1, result.unpaidInvoices().size());
+        assertEquals("Sửa chữa chưa lên hóa đơn", result.items().get(1).label());
+        assertEquals(repair, result.items().get(1).amount());
+        verify(billingService, never()).settleUnbilledRepairs(any());
+    }
+
+    @Test
+    void hoanCoc_danhDauKhoanSuaChuaVaGiuSoLieuQuyetToan() {
+        var repair = new BigDecimal("150000");
+        when(billingService.unbilledRepairTotal(1)).thenReturn(repair);
+        when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
+        when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
+        when(ledger.getSingleResult()).thenReturn(new BigDecimal("1000000"));
+        when(query.getSingleResult()).thenReturn(1L);
+        var voucher = new DepositRefundVoucher();
+        voucher.setRefundId(9);
+        voucher.setCheckout(request);
+        voucher.setStatus("PENDING");
+        when(voucherRepo.findById(9)).thenReturn(Optional.of(voucher));
+        when(voucherRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(voucher));
+        when(voucherRepo.save(any(DepositRefundVoucher.class))).thenAnswer(i -> i.getArgument(0));
+
+        var refunded = service.payRefund(9);
+
+        assertEquals("REFUNDED", refunded.status());
+        assertEquals(repair, refunded.deductedDamageAmount());
+        assertEquals(new BigDecimal("850000"), refunded.actualRefundAmount());
+        verify(billingService).settleUnbilledRepairs(1);
+        when(billingService.unbilledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
+        when(billingService.settledRepairTotal(1)).thenReturn(repair);
+        var historical = service.settlement(50);
+        assertEquals(repair, historical.damageTotal());
+        assertEquals(repair, historical.items().get(0).amount());
+        assertEquals(BigDecimal.ZERO, historical.tenantMustPay());
+        assertThrows(BusinessException.class, () -> service.payRefund(9));
+        verify(billingService).settleUnbilledRepairs(1);
+    }
+
+    @Test
     void payRefundRecomputesTheVoucherFromCurrentNumbers() {
         // phieu cu: tru no 800.000, hoan 2.200.000; luc hoan no da duoc khach tra het (khong con hoa don no)
         DepositRefundVoucher v = new DepositRefundVoucher();
@@ -278,6 +344,7 @@ class CheckoutServiceTest {
         assertEquals("REFUNDED", r.status());
         assertEquals(0, new BigDecimal("3000000").compareTo(r.actualRefundAmount()));
         assertEquals(0, BigDecimal.ZERO.compareTo(r.deductedDebtAmount()));
+        verify(billingService).settleUnbilledRepairs(1);
     }
 
     // ---- chưa có hóa đơn tháng cuối thì không lập/chi phiếu hoàn cọc (cọc còn để trừ khoản tháng cuối)

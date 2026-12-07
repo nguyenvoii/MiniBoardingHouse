@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.group7.minihouse.phi.repository.FeeItemRepository;
+import com.group7.minihouse.phi.service.BillingService;
 import com.group7.minihouse.shared.entity.*;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.storage.FileStorage;
@@ -12,6 +14,7 @@ import com.group7.minihouse.viet.repository.*;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +27,9 @@ class MaintenanceInvoiceAdjustmentTest {
     private final NotificationSender notifications = mock(NotificationSender.class);
     private final EntityManager em = mock(EntityManager.class);
     private final MaintenanceService service = new MaintenanceService(requests, logs,
-            mock(IncidentCategoryRepository.class), mock(TenantRoomResolver.class), notifications, mock(FileStorage.class), mock(RepairPriceService.class));
+            mock(IncidentCategoryRepository.class), mock(TenantRoomResolver.class), notifications,
+            mock(FileStorage.class), mock(RepairPriceService.class), mock(FeeItemRepository.class),
+            mock(BillingService.class), Clock.systemUTC());
     private final MaintenanceRequest request = new MaintenanceRequest();
     private final Invoice invoice = new Invoice();
 

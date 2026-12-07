@@ -1,5 +1,7 @@
 package com.group7.minihouse.viet.service;
 
+import com.group7.minihouse.phi.repository.FeeItemRepository;
+import com.group7.minihouse.phi.service.BillingService;
 import com.group7.minihouse.shared.dto.PageResponse;
 import com.group7.minihouse.shared.entity.Invoice;
 import com.group7.minihouse.shared.entity.MaintenanceLog;
@@ -17,13 +19,16 @@ import com.group7.minihouse.viet.dto.MaintenanceDtos.InvoiceAdjustmentResponse;
 import com.group7.minihouse.viet.dto.MaintenanceDtos.MaintenanceResponse;
 import com.group7.minihouse.viet.dto.MaintenanceDtos.RatingRequest;
 import com.group7.minihouse.viet.dto.MaintenanceDtos.ResolveRequest;
+import com.group7.minihouse.viet.dto.MaintenanceDtos.SetChargeRequest;
 import com.group7.minihouse.viet.repository.IncidentCategoryRepository;
 import com.group7.minihouse.viet.repository.MaintenanceLogRepository;
 import com.group7.minihouse.viet.repository.MaintenanceRequestRepository;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -45,8 +50,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 public class MaintenanceService {
 
-    static final Set<String> STATUSES = Set.of("OPEN", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "CLOSED");
+    static final Set<String> STATUSES = Set.of("OPEN", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "CLOSED", "REJECTED");
     static final Set<String> PRIORITIES = Set.of("LOW", "NORMAL", "URGENT");
+    private static final Set<String> CHARGE_TARGETS = Set.of("LANDLORD", "TENANT", "UNDECIDED");
 
     public static final String PHOTO_ROUTE = "/api/auth/maintenance-photos";
     private static final String PHOTO_FOLDER = "maintenance";
@@ -61,10 +67,14 @@ public class MaintenanceService {
     private final NotificationSender notificationSender;
     private final FileStorage storage;
     private final RepairPriceService repairPrices;
+    private final FeeItemRepository feeItems;
+    private final BillingService billingService;
+    private final Clock clock;
 
     public MaintenanceService(MaintenanceRequestRepository requestRepository, MaintenanceLogRepository logRepository,
                               IncidentCategoryRepository categoryRepository, TenantRoomResolver tenantRoomResolver,
-                              NotificationSender notificationSender, FileStorage storage, RepairPriceService repairPrices) {
+                              NotificationSender notificationSender, FileStorage storage, RepairPriceService repairPrices,
+                              FeeItemRepository feeItems, BillingService billingService, Clock clock) {
         this.requestRepository = requestRepository;
         this.logRepository = logRepository;
         this.categoryRepository = categoryRepository;
@@ -72,6 +82,9 @@ public class MaintenanceService {
         this.notificationSender = notificationSender;
         this.storage = storage;
         this.repairPrices = repairPrices;
+        this.feeItems = feeItems;
+        this.billingService = billingService;
+        this.clock = clock;
     }
 
     /** tenantFromToken != null: nguoi thue tu gui (phong suy ra tu hop dong); null: nhan vien ghi nhan ho. */
@@ -141,7 +154,7 @@ public class MaintenanceService {
         r.setPriority(priority == null ? "NORMAL" : priority);
         r.setStatus("OPEN");
         r.setCreatedAt(LocalDateTime.now());
-        return MaintenanceResponse.from(requestRepository.save(r), null);
+        return MaintenanceResponse.from(requestRepository.save(r), null, false);
     }
 
     @Transactional(readOnly = true)
@@ -163,25 +176,28 @@ public class MaintenanceService {
         return new PageResponse<>(requestRepository
                 .search(st, pr, cat == null ? null : cat.toUpperCase(), roomId,
                         VietSupport.page(page, size, Sort.by(Sort.Direction.DESC, "createdAt")))
-                .map(r -> MaintenanceResponse.from(r, latestLog(r.getRequestId()))));
+                .map(r -> response(r, latestLog(r.getRequestId()))));
     }
 
     @Transactional(readOnly = true)
     public MaintenanceResponse get(Integer id) {
         MaintenanceRequest r = find(id);
-        return MaintenanceResponse.from(r, latestLog(id));
+        return response(r, latestLog(id));
     }
 
     @Transactional(readOnly = true)
     public List<MaintenanceResponse> mine(Integer tenantId) {
         return requestRepository.findByTenant_TenantIdOrderByCreatedAtDesc(tenantId).stream()
-                .map(r -> MaintenanceResponse.from(r, latestLog(r.getRequestId()))).toList();
+                .map(r -> response(r, latestLog(r.getRequestId()))).toList();
     }
 
     /** UC114: phan cong nhan vien xu ly. Co the phan cong lai khi chua RESOLVED. */
     @Transactional
     public MaintenanceResponse assign(Integer id, AssignRequest req) {
-        MaintenanceRequest r = find(id);
+        MaintenanceRequest r = findForUpdate(id);
+        if ("REJECTED".equals(r.getStatus())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Không thể phân công yêu cầu đã từ chối");
+        }
         if (Set.of("RESOLVED", "CLOSED").contains(r.getStatus())) {
             throw new BusinessException("Sự cố đã xử lý xong, không thể phân công");
         }
@@ -207,24 +223,24 @@ public class MaintenanceService {
             r.setStatus("ASSIGNED");
             requestRepository.save(r);
         }
-        return MaintenanceResponse.from(r, log);
+        return response(r, log);
     }
 
     /** UC114: bat dau xu ly. */
     @Transactional
     public MaintenanceResponse start(Integer id) {
-        MaintenanceRequest r = find(id);
+        MaintenanceRequest r = findForUpdate(id);
         if (!"ASSIGNED".equals(r.getStatus())) {
             throw new BusinessException("Chỉ bắt đầu xử lý được sự cố đã phân công (ASSIGNED)");
         }
         r.setStatus("IN_PROGRESS");
-        return MaintenanceResponse.from(requestRepository.save(r), latestLog(id));
+        return response(requestRepository.save(r), latestLog(id));
     }
 
     /** UC114: cap nhat chi phi va ket qua xu ly -> RESOLVED. */
     @Transactional
     public MaintenanceResponse resolve(Integer id, ResolveRequest req) {
-        MaintenanceRequest r = find(id);
+        MaintenanceRequest r = findForUpdate(id);
         if (!Set.of("ASSIGNED", "IN_PROGRESS").contains(r.getStatus())) {
             throw new BusinessException("Chỉ hoàn tất được sự cố đang ASSIGNED hoặc IN_PROGRESS");
         }
@@ -240,19 +256,97 @@ public class MaintenanceService {
         log.setCompletedAt(LocalDateTime.now());
         logRepository.save(log);
         r.setStatus("RESOLVED");
+        if ("UNDECIDED".equals(r.getChargeTo())) {
+            r.setChargeTo(defaultChargeTo(r));
+        }
         requestRepository.save(r);
-        return MaintenanceResponse.from(r, log);
+        return response(r, log);
     }
 
     /** UC114: chu tro/quan ly xac nhan hoan tat -> CLOSED. */
     @Transactional
     public MaintenanceResponse close(Integer id) {
-        MaintenanceRequest r = find(id);
+        MaintenanceRequest r = findForUpdate(id);
         if (!"RESOLVED".equals(r.getStatus())) {
             throw new BusinessException("Chỉ đóng được sự cố đã RESOLVED");
         }
         r.setStatus("CLOSED");
-        return MaintenanceResponse.from(requestRepository.save(r), latestLog(id));
+        return response(requestRepository.save(r), latestLog(id));
+    }
+
+    @Transactional
+    public MaintenanceResponse reject(Integer id, String reason, Integer actorId) {
+        MaintenanceRequest request = findForUpdate(id);
+        if (!Set.of("OPEN", "ASSIGNED").contains(request.getStatus())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Chỉ từ chối được yêu cầu mới hoặc đã phân công");
+        }
+        String note = VietSupport.blankToNull(reason);
+        if (note == null || note.length() < 10 || note.length() > 255) {
+            throw new BusinessException("Lý do từ chối phải từ 10 đến 255 ký tự");
+        }
+        request.setStatus("REJECTED");
+        request.setRejectReason(note);
+        return response(request, latestLog(id));
+    }
+
+    @Transactional
+    public MaintenanceResponse setCharge(Integer id, SetChargeRequest req, Integer actorId) {
+        MaintenanceRequest request = findForUpdate(id);
+        if (!Set.of("OPEN", "ASSIGNED", "IN_PROGRESS", "RESOLVED").contains(request.getStatus())
+                || request.getChargeConfirmedAt() != null) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Không thể đổi bên chịu phí ở trạng thái hiện tại");
+        }
+        String chargeTo = req == null ? null : req.chargeTo();
+        if (chargeTo == null || !CHARGE_TARGETS.contains(chargeTo)) {
+            throw new BusinessException("Bên chịu phí phải là LANDLORD, TENANT hoặc UNDECIDED");
+        }
+        String reason = VietSupport.blankToNull(req.reason());
+        if (!chargeTo.equals(defaultChargeTo(request)) && (reason == null || reason.length() < 10)) {
+            throw new BusinessException("Lý do đổi bên chịu phí phải có ít nhất 10 ký tự");
+        }
+        if (reason != null && reason.length() > 255) {
+            throw new BusinessException("Lý do đổi bên chịu phí tối đa 255 ký tự");
+        }
+        request.setChargeTo(chargeTo);
+        request.setChargeReason(reason);
+        return response(request, latestLog(id));
+    }
+
+    @Transactional
+    public MaintenanceResponse confirmCharge(Integer id, Integer actorId) {
+        MaintenanceRequest request = find(id);
+        em.lock(request.getRoom().getProperty(), LockModeType.PESSIMISTIC_WRITE);
+        em.refresh(request, LockModeType.PESSIMISTIC_WRITE);
+        if (request.getChargeConfirmedAt() != null) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Khoản sửa chữa đã được xác nhận");
+        }
+        if (!"TENANT".equals(request.getChargeTo()) || !Set.of("RESOLVED", "CLOSED").contains(request.getStatus())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Chỉ xác nhận khoản khách chịu sau khi sửa chữa xong");
+        }
+        MaintenanceLog log = latestLog(id);
+        if (log == null || log.getRepairCost() == null || log.getRepairCost().signum() <= 0) {
+            throw new BusinessException("Chi phí sửa chữa phải lớn hơn 0");
+        }
+        if (actorId == null) {
+            throw new BusinessException(HttpStatus.UNAUTHORIZED, "Không xác định được người xác nhận");
+        }
+        request.setChargeConfirmedBy(em.getReference(User.class, actorId));
+        request.setChargeConfirmedAt(LocalDateTime.now(clock));
+        billingService.addRepairCharge(id, actorId);
+        return response(request, log);
+    }
+
+    private static String defaultChargeTo(MaintenanceRequest request) {
+        var payers = MaintenanceDtos.readPricedItems(request.getPricedItems()).stream()
+                .map(RepairPriceService.PricedItem::payer).distinct().toList();
+        if (payers.equals(List.of("TENANT")) || payers.equals(List.of("LANDLORD"))) {
+            return payers.get(0);
+        }
+        return "UNDECIDED";
+    }
+
+    private MaintenanceResponse response(MaintenanceRequest request, MaintenanceLog log) {
+        return MaintenanceResponse.from(request, log, feeItems.existsBySourceRequestId(request.getRequestId()));
     }
 
     /**
@@ -338,7 +432,7 @@ public class MaintenanceService {
         }
         log.setTenantRating(req.rating());
         logRepository.save(log);
-        return MaintenanceResponse.from(r, log);
+        return response(r, log);
     }
 
     private MaintenanceLog latestLog(Integer requestId) {
@@ -347,5 +441,10 @@ public class MaintenanceService {
 
     private MaintenanceRequest find(Integer id) {
         return requestRepository.findById(id).orElseThrow(() -> BusinessException.notFound("Yêu cầu sửa chữa"));
+    }
+
+    private MaintenanceRequest findForUpdate(Integer id) {
+        return requestRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> BusinessException.notFound("Yêu cầu sửa chữa"));
     }
 }

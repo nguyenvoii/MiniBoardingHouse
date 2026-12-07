@@ -1,5 +1,7 @@
 package com.group7.minihouse.viet.service;
 
+import com.group7.minihouse.phi.repository.FeeItemRepository;
+import com.group7.minihouse.phi.service.BillingService;
 import com.group7.minihouse.shared.entity.IncidentCategory;
 import com.group7.minihouse.shared.entity.MaintenanceRequest;
 import com.group7.minihouse.shared.entity.Room;
@@ -15,6 +17,7 @@ import com.group7.minihouse.viet.repository.RepairPriceRepository;
 import com.group7.minihouse.viet.service.RepairPriceService.Selection;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -33,7 +36,8 @@ class MaintenancePricingTest {
     private final MaintenanceRequestRepository requests = mock(MaintenanceRequestRepository.class);
     private final MaintenanceService service = new MaintenanceService(requests, mock(MaintenanceLogRepository.class),
             categories, mock(TenantRoomResolver.class), mock(NotificationSender.class), mock(FileStorage.class),
-            new RepairPriceService(prices, categories, mock(com.group7.minihouse.phi.service.ActivityLogService.class)));
+            new RepairPriceService(prices, categories, mock(com.group7.minihouse.phi.service.ActivityLogService.class)),
+            mock(FeeItemRepository.class), mock(BillingService.class), Clock.systemUTC());
     private final RepairPrice faucet = new RepairPrice();
     private final RepairPrice drain = new RepairPrice();
 
@@ -68,7 +72,7 @@ class MaintenancePricingTest {
         faucet.setName("Thay vòi");
         drain.setActive(false);
 
-        var historical = MaintenanceResponse.from(saved.getValue(), null);
+        var historical = MaintenanceResponse.from(saved.getValue(), null, false);
         assertEquals(result.pricedItems(), historical.pricedItems());
         assertEquals(new BigDecimal("310000"), historical.estimatedCost());
     }

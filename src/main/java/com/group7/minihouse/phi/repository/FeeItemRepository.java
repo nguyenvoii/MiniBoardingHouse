@@ -7,4 +7,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface FeeItemRepository extends JpaRepository<FeeItemDetail, Integer> {
 
     List<FeeItemDetail> findByCalculatedFeeCalculatedFeeIdOrderByDetailId(Integer calculatedFeeId);
+
+    boolean existsBySourceRequestId(Integer sourceRequestId);
 }

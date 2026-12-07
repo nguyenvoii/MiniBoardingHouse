@@ -60,13 +60,16 @@ public final class CheckoutDtos {
                                     BigDecimal remainingAmount) {
     }
 
+    public record SettlementItem(String label, BigDecimal amount) {
+    }
+
     /** UC104, UC105: quyet toan - khau tru cong no va boi thuong vao tien coc. */
     public record SettlementResponse(Integer checkoutId, BigDecimal originalDeposit, BigDecimal debtTotal,
                                      BigDecimal damageTotal, BigDecimal deductedDebt, BigDecimal deductedDamage,
                                      BigDecimal refundable, BigDecimal tenantMustPay,
                                      List<UnpaidInvoiceItem> unpaidInvoices,
                                      BigDecimal contractDeposit, BigDecimal depositCollected,
-                                     boolean finalMonthBilled) {
+                                     boolean finalMonthBilled, List<SettlementItem> items) {
     }
 
     public record RefundVoucherResponse(Integer refundId, Integer checkoutId, BigDecimal originalDepositAmount,

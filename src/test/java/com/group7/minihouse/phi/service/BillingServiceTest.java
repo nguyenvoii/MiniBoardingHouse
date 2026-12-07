@@ -2,11 +2,14 @@ package com.group7.minihouse.phi.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -19,7 +22,10 @@ import com.group7.minihouse.phi.repository.ContractAddendumRepository;
 import com.group7.minihouse.phi.repository.FeeItemRepository;
 import com.group7.minihouse.shared.entity.CalculatedMonthlyFee;
 import com.group7.minihouse.shared.entity.ContractAddendum;
+import com.group7.minihouse.shared.entity.ContractAdjustment;
 import com.group7.minihouse.shared.entity.FeeItemDetail;
+import com.group7.minihouse.shared.entity.MaintenanceLog;
+import com.group7.minihouse.shared.entity.MaintenanceRequest;
 import com.group7.minihouse.shared.entity.MonthlyBillingPeriod;
 import com.group7.minihouse.shared.entity.Property;
 import com.group7.minihouse.shared.entity.RentalContract;
@@ -30,7 +36,9 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +65,9 @@ class BillingServiceTest {
     @Mock TypedQuery<Object> emptyQuery;
     @Mock TypedQuery<Long> countQuery;
     @Mock TypedQuery<RentalContract> contractQuery;
+    @Mock TypedQuery<Object[]> repairQuery;
+    @Mock TypedQuery<CalculatedMonthlyFee> repairFeeQuery;
+    @Mock TypedQuery<FeeItemDetail> retainedRepairQuery;
 
     BillingService service;
     Property property;
@@ -427,5 +438,197 @@ class BillingServiceTest {
     void servicePreviewRejectsBadInput() {
         assertThrows(BusinessException.class, () -> service.servicePreview(null, BigDecimal.TEN));
         assertThrows(BusinessException.class, () -> service.servicePreview("FIXED_ROOM", new BigDecimal("-1")));
+    }
+
+    @Test
+    void xacNhanHaiLan_motDong() {
+        MaintenanceLog log = repairLog(new BigDecimal("150000.25"));
+        var fee = draftFee();
+        stubRepairFees(List.of(fee));
+        List<FeeItemDetail> stored = new ArrayList<>();
+        when(itemRepo.saveAndFlush(any(FeeItemDetail.class))).thenAnswer(inv -> {
+            FeeItemDetail detail = inv.getArgument(0);
+            detail.setDetailId(41);
+            stored.add(detail);
+            return detail;
+        });
+        when(itemRepo.existsBySourceRequestId(3)).thenAnswer(inv -> !stored.isEmpty());
+        when(itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(20)).thenReturn(stored);
+
+        assertEquals(Optional.of(41), service.addRepairCharge(3, 5));
+        assertTrue(service.addRepairCharge(3, 5).isEmpty());
+        assertEquals(1, stored.size());
+        assertEquals(3, stored.get(0).getSourceRequestId());
+        assertEquals(BigDecimal.ONE, stored.get(0).getQuantity());
+        assertEquals(log.getRepairCost(), fee.getSurchargeAmount());
+        assertEquals(log.getRepairCost(), fee.getTotalCalculatedAmount());
+    }
+
+    @Test
+    void chiLANDLORDChiu_khongTaoDong() {
+        var log = repairLog(BigDecimal.TEN);
+        log.getRequest().setChargeTo("LANDLORD");
+
+        assertTrue(service.addRepairCharge(3, 5).isEmpty());
+        verify(repairQuery, never()).setParameter("request", 3);
+        verify(itemRepo, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void kyDaPhatHanh_vaoKyKeTiep() {
+        repairLog(BigDecimal.TEN);
+        var issued = draftFee();
+        issued.getBillingPeriod().setStatus("APPROVED");
+        var next = new CalculatedMonthlyFee();
+        next.setCalculatedFeeId(21);
+        var december = new MonthlyBillingPeriod();
+        december.setBillingPeriodId(11);
+        december.setStatus("DRAFT");
+        december.setMonthYear("2026-12");
+        next.setBillingPeriod(december);
+        // Kỳ tháng 11 vừa duyệt trong lúc chờ khóa kỳ, kỳ tháng 12 còn nháp.
+        stubRepairFees(List.of(issued, next));
+        List<FeeItemDetail> stored = new ArrayList<>();
+        when(itemRepo.saveAndFlush(any(FeeItemDetail.class))).thenAnswer(inv -> {
+            FeeItemDetail line = inv.getArgument(0);
+            line.setDetailId(42);
+            stored.add(line);
+            return line;
+        });
+        when(itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(21)).thenReturn(stored);
+
+        assertEquals(Optional.of(42), service.addRepairCharge(3, 5));
+        verify(repairFeeQuery).setParameter("month", "2026-11");
+        verify(repairFeeQuery).setParameter("contract", 100);
+        assertEquals(next, stored.get(0).getCalculatedFee());
+        assertNull(issued.getTotalCalculatedAmount());
+        assertEquals(0, BigDecimal.TEN.compareTo(next.getTotalCalculatedAmount()));
+    }
+
+    @Test
+    void tinhLaiKy_giuDongSuaChua() {
+        var fee = draftFee();
+        var contract = stubContractForCalculation(fee.getBillingPeriod());
+        fee.setContract(contract);
+        fee.setRoom(contract.getRoom());
+        var repair = item(BillingService.ITEM_REPAIR + "Sửa vòi nước", "1", "150000");
+        repair.setCalculatedFee(fee);
+        repair.setDetailId(41);
+        repair.setSourceRequestId(3);
+        when(em.createQuery(contains("i.sourceRequestId is not null"), eq(FeeItemDetail.class)))
+                .thenReturn(retainedRepairQuery);
+        when(retainedRepairQuery.setParameter("p", 10)).thenReturn(retainedRepairQuery);
+        when(retainedRepairQuery.getResultList()).thenReturn(List.of(repair));
+
+        service.calculate(10, null, null);
+        service.calculate(10, null, null);
+
+        verify(feeRepo, never()).save(any());
+        verify(itemRepo, never()).save(org.mockito.ArgumentMatchers.argThat(i -> i.getSourceRequestId() != null));
+        assertEquals(41, repair.getDetailId());
+        assertEquals(3, repair.getSourceRequestId());
+        assertEquals(new BigDecimal("150000.00"), fee.getSurchargeAmount());
+        assertEquals(fee.getRentAmount().add(new BigDecimal("150000.00")), fee.getTotalCalculatedAmount());
+    }
+
+    @Test
+    void chuaCoKy_roiKhiTinhKyThiThem() {
+        var log = repairLog(new BigDecimal("150000"));
+        stubRepairFees(List.of());
+        assertTrue(service.addRepairCharge(3, 5).isEmpty());
+        assertEquals(log.getRepairCost(), service.unbilledRepairTotal(100));
+
+        stubContractForCalculation(period("DRAFT"));
+        service.calculate(10, null, null);
+
+        var items = ArgumentCaptor.forClass(FeeItemDetail.class);
+        verify(itemRepo, org.mockito.Mockito.atLeastOnce()).save(items.capture());
+        var repairs = items.getAllValues().stream().filter(i -> i.getSourceRequestId() != null).toList();
+        assertEquals(1, repairs.size());
+        var repair = repairs.get(0);
+        assertEquals(3, repair.getSourceRequestId());
+        assertEquals("Sửa chữa: Thay vòi nước", repair.getItemName());
+        assertEquals(100, repair.getCalculatedFee().getContract().getContractId());
+        assertEquals(new BigDecimal("150000.00"), repair.getCalculatedFee().getSurchargeAmount());
+        verify(repairQuery).setParameter("before", LocalDateTime.of(2026, 12, 1, 0, 0));
+    }
+
+    @Test
+    void chiPhi0_khongTaoDong() {
+        repairLog(BigDecimal.ZERO);
+
+        assertTrue(service.addRepairCharge(3, 5).isEmpty());
+        assertEquals(BigDecimal.ZERO, service.unbilledRepairTotal(100));
+        verify(itemRepo, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void quyetToan_ghiDauTheoYeuCauSuaChua() {
+        var cost = new BigDecimal("150000.25");
+        repairLog(cost);
+        var contract = new RentalContract();
+        contract.setContractId(100);
+        when(em.getReference(RentalContract.class, 100)).thenReturn(contract);
+        var persisted = ArgumentCaptor.forClass(ContractAdjustment.class);
+
+        service.settleUnbilledRepairs(100);
+
+        verify(em).persist(persisted.capture());
+        var marker = persisted.getValue();
+        assertEquals(contract, marker.getContract());
+        assertEquals("REPAIR_SETTLED", marker.getAdjustmentType());
+        assertEquals("3", marker.getOldValue());
+        assertEquals(cost.toPlainString(), marker.getNewValue());
+    }
+
+    private MaintenanceLog repairLog(BigDecimal cost) {
+        var contract = ContractFixtures.completeContract();
+        contract.getRoom().setProperty(property);
+        var request = new MaintenanceRequest();
+        request.setRequestId(3);
+        request.setRoom(contract.getRoom());
+        request.setTenant(contract.getTenant());
+        request.setDescription("Thay vòi nước");
+        request.setChargeTo("TENANT");
+        request.setStatus("RESOLVED");
+        request.setChargeConfirmedAt(LocalDateTime.of(2026, 11, 16, 10, 0));
+        var log = new MaintenanceLog();
+        log.setRequest(request);
+        log.setRepairCost(cost);
+        when(em.find(MaintenanceRequest.class, 3)).thenReturn(request);
+        when(em.createQuery(contains("l.repairCost > 0"), eq(Object[].class))).thenReturn(repairQuery);
+        when(repairQuery.setParameter(anyString(), any())).thenReturn(repairQuery);
+        when(repairQuery.getResultList()).thenReturn(cost.signum() > 0
+                ? List.<Object[]>of(new Object[]{log, 100}) : List.of());
+        return log;
+    }
+
+    private void stubRepairFees(List<CalculatedMonthlyFee> fees) {
+        when(em.createQuery(contains("p.status = 'DRAFT'"), eq(CalculatedMonthlyFee.class))).thenReturn(repairFeeQuery);
+        when(repairFeeQuery.setParameter(anyString(), any())).thenReturn(repairFeeQuery);
+        when(repairFeeQuery.getResultList()).thenReturn(fees);
+        when(em.createQuery(contains("select count(i) from Invoice i"), eq(Long.class))).thenReturn(countQuery);
+        when(countQuery.setParameter(anyString(), any())).thenReturn(countQuery);
+        when(countQuery.getSingleResult()).thenReturn(0L);
+    }
+
+    private RentalContract stubContractForCalculation(MonthlyBillingPeriod period) {
+        var contract = ContractFixtures.completeContract();
+        contract.setContractId(100);
+        contract.setStatus("ACTIVE");
+        contract.setStartDate(LocalDate.of(2026, 10, 1));
+        contract.setEndDate(LocalDate.of(2027, 10, 1));
+        contract.setDepositAmount(BigDecimal.ZERO);
+        contract.getRoom().setProperty(property);
+        when(em.getReference(MonthlyBillingPeriod.class, 10)).thenReturn(period);
+        when(em.createQuery(anyString(), eq(RentalContract.class))).thenReturn(contractQuery);
+        when(contractQuery.setParameter(anyString(), any())).thenReturn(contractQuery);
+        when(contractQuery.getResultList()).thenReturn(List.of(contract));
+        when(em.createQuery(anyString(), eq(Long.class))).thenReturn(countQuery);
+        when(countQuery.setParameter(anyString(), any())).thenReturn(countQuery);
+        when(countQuery.getSingleResult()).thenReturn(0L);
+        when(feeRepo.save(any(CalculatedMonthlyFee.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(itemRepo.save(any(FeeItemDetail.class))).thenAnswer(inv -> inv.getArgument(0));
+        return contract;
     }
 }

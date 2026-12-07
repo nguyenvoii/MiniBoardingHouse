@@ -14,11 +14,13 @@ public interface CalculatedFeeRepository extends JpaRepository<CalculatedMonthly
     List<CalculatedMonthlyFee> findByPeriod(@Param("period") Integer period);
 
     @Modifying
-    @Query("delete from FeeItemDetail d where d.calculatedFee.billingPeriod.billingPeriodId = :period")
+    @Query("delete from FeeItemDetail d where d.calculatedFee.billingPeriod.billingPeriodId = :period "
+            + "and d.sourceRequestId is null")
     void deleteItemsOfPeriod(@Param("period") Integer period);
 
     @Modifying
-    @Query("delete from CalculatedMonthlyFee f where f.billingPeriod.billingPeriodId = :period")
+    @Query("delete from CalculatedMonthlyFee f where f.billingPeriod.billingPeriodId = :period "
+            + "and not exists (select d.detailId from FeeItemDetail d where d.calculatedFee = f)")
     void deleteFeesOfPeriod(@Param("period") Integer period);
 
     /** Trung binh tong tien cac ky khac cua cung phong (null neu chua co ky nao khac). */

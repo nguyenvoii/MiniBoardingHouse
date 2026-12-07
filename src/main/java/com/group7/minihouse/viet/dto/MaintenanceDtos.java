@@ -26,7 +26,7 @@ public final class MaintenanceDtos {
         }
     }
 
-    private static List<PricedItem> readPricedItems(String stored) {
+    public static List<PricedItem> readPricedItems(String stored) {
         if (stored == null) return List.of();
         try {
             return JSON.readValue(stored, ITEM_LIST);
@@ -47,6 +47,12 @@ public final class MaintenanceDtos {
     }
 
     public record ResolveRequest(BigDecimal repairCost, String resolutionNotes) {
+    }
+
+    public record RejectRequest(String reason) {
+    }
+
+    public record SetChargeRequest(String chargeTo, String reason) {
     }
 
     public record RatingRequest(Integer rating) {
@@ -75,8 +81,10 @@ public final class MaintenanceDtos {
     public record MaintenanceResponse(Integer requestId, Integer roomId, String roomCode, Integer tenantId,
                                       String tenantName, String category, String description, String issuePhotoUrl,
                                       String priority, String status, LocalDateTime createdAt, LogResponse log,
-                                      List<PricedItem> pricedItems, BigDecimal estimatedCost) {
-        public static MaintenanceResponse from(MaintenanceRequest r, MaintenanceLog log) {
+                                      List<PricedItem> pricedItems, BigDecimal estimatedCost, String chargeTo,
+                                      String chargeReason, boolean chargeConfirmed, LocalDateTime chargeConfirmedAt,
+                                      String rejectReason, boolean billed, BigDecimal repairCost) {
+        public static MaintenanceResponse from(MaintenanceRequest r, MaintenanceLog log, boolean billed) {
             List<PricedItem> items = readPricedItems(r.getPricedItems());
             BigDecimal estimate = items.isEmpty() ? null : items.stream()
                     .map(PricedItem::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -84,7 +92,9 @@ public final class MaintenanceDtos {
                     r.getTenant() == null ? null : r.getTenant().getTenantId(),
                     r.getTenant() == null ? null : r.getTenant().getFullName(), r.getCategory(),
                     r.getDescription(), r.getIssuePhotoUrl(), r.getPriority(), r.getStatus(), r.getCreatedAt(),
-                    log == null ? null : LogResponse.from(log), items, estimate);
+                    log == null ? null : LogResponse.from(log), items, estimate, r.getChargeTo(),
+                    r.getChargeReason(), r.getChargeConfirmedAt() != null, r.getChargeConfirmedAt(),
+                    r.getRejectReason(), billed, log == null ? null : log.getRepairCost());
         }
     }
 }

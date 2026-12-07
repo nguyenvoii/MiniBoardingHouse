@@ -2,6 +2,7 @@ package com.group7.minihouse.viet.service;
 
 import static com.group7.minihouse.viet.service.VietSupport.nz;
 
+import com.group7.minihouse.phi.service.BillingService;
 import com.group7.minihouse.shared.dto.PageResponse;
 import com.group7.minihouse.shared.entity.CheckoutInspection;
 import com.group7.minihouse.shared.entity.CheckoutRequest;
@@ -23,16 +24,19 @@ import com.group7.minihouse.viet.dto.CheckoutDtos.HandoverReport;
 import com.group7.minihouse.viet.dto.CheckoutDtos.InspectionRequest;
 import com.group7.minihouse.viet.dto.CheckoutDtos.InspectionResponse;
 import com.group7.minihouse.viet.dto.CheckoutDtos.RefundVoucherResponse;
+import com.group7.minihouse.viet.dto.CheckoutDtos.SettlementItem;
 import com.group7.minihouse.viet.dto.CheckoutDtos.SettlementResponse;
 import com.group7.minihouse.viet.dto.CheckoutDtos.UnpaidInvoiceItem;
 import com.group7.minihouse.viet.repository.CheckoutInspectionRepository;
 import com.group7.minihouse.viet.repository.CheckoutRequestRepository;
 import com.group7.minihouse.viet.repository.DepositRefundVoucherRepository;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.springframework.data.domain.Sort;
@@ -63,12 +67,14 @@ public class CheckoutService {
     private final DebtService debtService;
     private final ContractEndService endService;
     private final MeterReadingService meterService;
+    private final BillingService billingService;
 
     public CheckoutService(CheckoutRequestRepository checkoutRepository,
                            CheckoutInspectionRepository inspectionRepository,
                            DepositRefundVoucherRepository voucherRepository, TenantRoomResolver tenantRoomResolver,
                            ActorResolver actorResolver, DebtService debtService,
-                           ContractEndService endService, MeterReadingService meterService) {
+                           ContractEndService endService, MeterReadingService meterService,
+                           BillingService billingService) {
         this.meterService = meterService;
         this.checkoutRepository = checkoutRepository;
         this.inspectionRepository = inspectionRepository;
@@ -77,6 +83,7 @@ public class CheckoutService {
         this.actorResolver = actorResolver;
         this.debtService = debtService;
         this.endService = endService;
+        this.billingService = billingService;
     }
 
     // ---------- UC101: tiep nhan yeu cau ----------
@@ -271,21 +278,24 @@ public class CheckoutService {
     @Transactional(readOnly = true)
     public SettlementResponse settlement(Integer id) {
         CheckoutRequest c = find(id);
-        List<Invoice> unpaid = unpaidInvoices(c.getContract().getContractId());
+        Integer contractId = c.getContract().getContractId();
+        List<Invoice> unpaid = unpaidInvoices(contractId);
         BigDecimal debt = unpaid.stream().map(i -> nz(i.getRemainingAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        DepositRefundVoucher refunded = voucherRepository.findByCheckout_CheckoutId(id)
+                .filter(v -> "REFUNDED".equals(v.getStatus())).orElse(null);
+        BigDecimal repair = refunded == null ? billingService.unbilledRepairTotal(contractId)
+                : billingService.settledRepairTotal(contractId);
         BigDecimal damage = inspectionRepository.findByCheckout_CheckoutId(id)
-                .map(i -> nz(i.getDamageCompensationAmount())).orElse(BigDecimal.ZERO);
+                .map(i -> nz(i.getDamageCompensationAmount())).orElse(BigDecimal.ZERO).add(repair);
         // Chỉ hoàn phần cọc ĐÃ THU (phiếu thu cọc của hợp đồng), không phải số ghi trên hợp đồng
         BigDecimal contractDeposit = nz(c.getContract().getDepositAmount());
-        BigDecimal depositCollected = DepositLedger.collected(em, c.getContract().getContractId());
+        BigDecimal depositCollected = DepositLedger.collected(em, contractId);
         BigDecimal deposit = depositCollected.min(contractDeposit);
         BigDecimal deductedDebt = debt.min(deposit);
         BigDecimal deductedDamage = damage.min(deposit.subtract(deductedDebt));
         BigDecimal refundable = deposit.subtract(deductedDebt).subtract(deductedDamage);
         // Da hoan tien: hoa don da duoc gach no bang coc (UC105), nen so lieu chot lay tu phieu hoan coc,
         // phan no con lai (neu coc khong du) van la cac hoa don chua tra.
-        DepositRefundVoucher refunded = voucherRepository.findByCheckout_CheckoutId(id)
-                .filter(v -> "REFUNDED".equals(v.getStatus())).orElse(null);
         if (refunded != null) {
             deposit = nz(refunded.getOriginalDepositAmount());
             deductedDebt = nz(refunded.getDeductedDebtAmount());
@@ -294,10 +304,15 @@ public class CheckoutService {
             debt = deductedDebt.add(debt);
         }
         BigDecimal mustPay = debt.subtract(deductedDebt).add(damage.subtract(deductedDamage));
-        List<UnpaidInvoiceItem> items = unpaid.stream().map(i -> new UnpaidInvoiceItem(i.getInvoiceId(),
+        List<UnpaidInvoiceItem> invoices = unpaid.stream().map(i -> new UnpaidInvoiceItem(i.getInvoiceId(),
                 i.getInvoiceCode(), i.getDueDate(), i.getRemainingAmount())).toList();
+        List<SettlementItem> items = new ArrayList<>();
+        invoices.forEach(i -> items.add(new SettlementItem(i.invoiceCode(), i.remainingAmount())));
+        if (repair.signum() > 0) {
+            items.add(new SettlementItem("Sửa chữa chưa lên hóa đơn", repair));
+        }
         return new SettlementResponse(id, deposit, debt, damage, deductedDebt, deductedDamage, refundable, mustPay,
-                items, contractDeposit, depositCollected, finalMonthBilled(c));
+                invoices, contractDeposit, depositCollected, finalMonthBilled(c), List.copyOf(items));
     }
 
     /** Đã có hóa đơn cho tháng trả phòng chưa (tiền phòng theo ngày và điện nước phần tháng cuối). */
@@ -369,6 +384,9 @@ public class CheckoutService {
     public RefundVoucherResponse payRefund(Integer refundId) {
         DepositRefundVoucher v = voucherRepository.findById(refundId)
                 .orElseThrow(() -> BusinessException.notFound("Phiếu hoàn cọc"));
+        RentalContract contract = v.getCheckout().getContract();
+        em.lock(contract.getRoom().getProperty(), LockModeType.PESSIMISTIC_WRITE);
+        em.refresh(v, LockModeType.PESSIMISTIC_WRITE);
         if (!"PENDING".equals(v.getStatus())) {
             throw new BusinessException("Phiếu hoàn cọc này đã được hoàn tiền");
         }
@@ -380,6 +398,7 @@ public class CheckoutService {
         v.setDeductedDebtAmount(fresh.deductedDebt());
         v.setDeductedDamageAmount(fresh.deductedDamage());
         v.setActualRefundAmount(fresh.refundable());
+        billingService.settleUnbilledRepairs(contract.getContractId());
         v.setStatus("REFUNDED");
         v.setRefundDate(LocalDateTime.now());
         DepositRefundVoucher saved = voucherRepository.save(v);
