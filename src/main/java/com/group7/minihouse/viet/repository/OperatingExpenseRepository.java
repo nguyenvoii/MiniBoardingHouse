@@ -11,17 +11,19 @@ import org.springframework.data.repository.query.Param;
 
 public interface OperatingExpenseRepository extends JpaRepository<OperatingExpense, Integer> {
 
-    /** from/to luon khac null (service dat can mac dinh) de tranh loi suy kieu tham so null tren SQL Server. */
-    @Query("select e from OperatingExpense e where (:category is null or e.expenseCategory = :category)"
-            + " and e.expenseDate >= :from and e.expenseDate <= :to")
-    Page<OperatingExpense> search(@Param("category") String category, @Param("from") LocalDate from,
-                                  @Param("to") LocalDate to, Pageable pageable);
+    String FILTER = " where (:category is null or e.expenseCategory = :category)"
+            + " and e.expenseDate >= :from and e.expenseDate <= :to"
+            + " and (:pattern is null or lower(e.description) like lower(:pattern) escape '!')";
+
+    @Query("select e from OperatingExpense e" + FILTER)
+    Page<OperatingExpense> search(@Param("category") String category, @Param("pattern") String pattern,
+                                  @Param("from") LocalDate from, @Param("to") LocalDate to, Pageable pageable);
 
     /** Moi dong: [category, tong tien, so khoan chi]. */
-    @Query("select e.expenseCategory, sum(e.amount), count(e) from OperatingExpense e"
-            + " where e.expenseDate >= :from and e.expenseDate <= :to"
+    @Query("select e.expenseCategory, sum(e.amount), count(e) from OperatingExpense e" + FILTER
             + " group by e.expenseCategory order by sum(e.amount) desc")
-    List<Object[]> summarizeByCategory(@Param("from") LocalDate from, @Param("to") LocalDate to);
+    List<Object[]> summarizeByCategory(@Param("category") String category, @Param("pattern") String pattern,
+                                       @Param("from") LocalDate from, @Param("to") LocalDate to);
 
     @Query("select distinct e.expenseCategory from OperatingExpense e order by e.expenseCategory")
     List<String> findDistinctCategories();

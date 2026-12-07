@@ -68,7 +68,8 @@ const receipt = await api('POST', '/api/receipts', { transactionId: tx.transacti
 await dlg.getByRole('button', { name: 'Đóng', exact: true }).last().click();
 await page.getByRole('button', { name: 'Phiếu thu', exact: true }).click();
 dlg = page.getByRole('dialog').last();
-await dlg.getByRole('row').filter({ hasText: receipt.voucherCode }).getByRole('button', { name: 'Gửi xác nhận' }).click();
+await dlg.getByRole('row').filter({ hasText: receipt.voucherCode }).getByRole('button', { name: 'Gửi xác nhận', exact: true }).click();
+await page.getByRole('dialog', { name: 'Gửi xác nhận thanh toán', exact: true }).getByRole('button', { name: 'Gửi xác nhận thanh toán', exact: true }).click(); // bước xác nhận (T2.2)
 await toast('Đã gửi xác nhận thanh toán cho khách');
 assert.equal(await status(await s.token(), 'POST', '/api/receipts/999999/send-confirmation'), 404);
 log('UC89/90 phiếu thu + gửi xác nhận OK');

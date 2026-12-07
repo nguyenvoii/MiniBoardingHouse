@@ -18,7 +18,30 @@ public final class ReportDtos {
 
     public record MonthRow(int month, BigDecimal revenue, BigDecimal expense, BigDecimal profit) {}
 
-    /** UC118: 12 dong thang 1-12 cua nam + tong. */
+    public enum GroupBy { DAY, WEEK, MONTH }
+
+    public enum BorneBy { LANDLORD, TENANT_ADVANCE, SHARED }
+
+    public record PeriodRow(String label, LocalDate from, LocalDate to, BigDecimal revenue, BigDecimal expense,
+                            BigDecimal profit, BigDecimal landlordExpense, BigDecimal repairAdvanced) {}
+
+    public record Totals(BigDecimal revenue, BigDecimal expense, BigDecimal profit, BigDecimal landlordExpense,
+                         BigDecimal advanceNotRecovered) {}
+
+    public record Comparison(LocalDate from, LocalDate to, Totals totals, BigDecimal revenueChangePercent,
+                             BigDecimal expenseChangePercent, BigDecimal profitChangePercent,
+                             BigDecimal landlordExpenseChangePercent) {}
+
+    public record ExpenseGroup(String key, String label, String description, BorneBy borneBy,
+                               BigDecimal amount, long count) {}
+
+    public record RepairAdvance(BigDecimal advanced, BigDecimal recovered, BigDecimal pending, BigDecimal unbilled) {}
+
+    public record CustomerAdjustments(BigDecimal refunded, BigDecimal unusedRentCredit, BigDecimal discounts) {}
+
     public record RevenueReport(Integer propertyId, int year, List<MonthRow> months, BigDecimal totalRevenue,
-                                BigDecimal totalExpense, BigDecimal totalProfit) {}
+                                BigDecimal totalExpense, BigDecimal totalProfit, LocalDate from, LocalDate to,
+                                GroupBy groupBy, List<PeriodRow> periods, Totals totals, Comparison comparison,
+                                List<ExpenseGroup> expenseBreakdown, RepairAdvance repairAdvance,
+                                CustomerAdjustments customerAdjustments) {}
 }

@@ -1,0 +1,12 @@
+.date-range { display: grid; gap: 14px; }
+.date-range-presets, .date-range-fields { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+.date-range-fields { gap: 12px; }
+.date-range-fields .field { flex: 1 1 140px; min-width: 0; max-width: 220px; margin: 0; }
+.date-range-fields .input, .date-range-fields .select { min-width: 0; }
+.date-range-presets .btn[aria-pressed='true'] { background: var(--primary-faint); border-color: var(--primary); color: var(--primary); }
+.date-range-error { color: var(--danger); font-size: .875rem; }
+.date-range-error:empty { display: none; }
+@media (max-width: 520px) {
+  .date-range-fields .field { flex: 1 1 125px; max-width: none; }
+  .date-range-fields .btn { flex: 1 1 125px; }
+}

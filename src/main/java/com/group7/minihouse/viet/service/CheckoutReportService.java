@@ -6,11 +6,13 @@ import com.group7.minihouse.shared.entity.CheckoutRequest;
 import com.group7.minihouse.shared.entity.DepositRefundVoucher;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.export.TableData;
+import com.group7.minihouse.shared.util.ReportDateRange;
 import com.group7.minihouse.viet.dto.CheckoutReportDtos.CheckoutReportResponse;
 import com.group7.minihouse.viet.dto.CheckoutReportDtos.CheckoutReportRow;
 import com.group7.minihouse.viet.dto.CheckoutReportDtos.CheckoutReportTotals;
 import com.group7.minihouse.viet.repository.DepositRefundVoucherRepository;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -36,19 +38,37 @@ public class CheckoutReportService {
     @Transactional(readOnly = true)
     public CheckoutReportResponse report(String month) {
         YearMonth ym = parseMonth(month);
-        List<CheckoutReportRow> rows = voucherRepository.findForMonthReport(ym.atDay(1), ym.atEndOfMonth())
+        return report(ym.toString(), ym.atDay(1), ym.atEndOfMonth());
+    }
+
+    @Transactional(readOnly = true)
+    public CheckoutReportResponse reportRange(ReportDateRange range) {
+        return report(null, range.from(), range.to());
+    }
+
+    private CheckoutReportResponse report(String month, LocalDate from, LocalDate to) {
+        List<CheckoutReportRow> rows = voucherRepository.findForMonthReport(from, to)
                 .stream()
                 .map(CheckoutReportService::toRow)
                 .sorted(Comparator.comparing(CheckoutReportRow::checkoutDate)
                         .thenComparing(CheckoutReportRow::roomCode))
                 .toList();
-        return new CheckoutReportResponse(ym.toString(), rows, totals(rows));
+        return new CheckoutReportResponse(month, rows, totals(rows), from, to);
     }
 
     /** UC132: dữ liệu để xuất Excel/PDF; dòng cuối là dòng tổng. */
     @Transactional(readOnly = true)
     public TableData exportTable(String month) {
         CheckoutReportResponse r = report(month);
+        return exportTable(r, r.month());
+    }
+
+    @Transactional(readOnly = true)
+    public TableData exportRangeTable(ReportDateRange range) {
+        return exportTable(reportRange(range), range.from() + " đến " + range.to());
+    }
+
+    private static TableData exportTable(CheckoutReportResponse r, String label) {
         List<List<Object>> out = new ArrayList<>();
         for (CheckoutReportRow row : r.rows()) {
             out.add(java.util.Arrays.<Object>asList(row.roomCode(), row.tenantName(), row.checkoutDate(),
@@ -59,7 +79,7 @@ public class CheckoutReportService {
         out.add(java.util.Arrays.<Object>asList("TỔNG (" + r.rows().size() + " phiếu)", null, null,
                 t.totalDeposit(), t.totalDeductedDebt(), t.totalDeductedDamage(), t.totalRefunded(),
                 "Chưa hoàn: " + t.pendingCount() + " phiếu (" + t.pendingAmount().toPlainString() + ")", null));
-        return new TableData("Hoàn cọc " + r.month(), HEADERS, out);
+        return new TableData("Hoàn cọc " + label, HEADERS, out);
     }
 
     private static YearMonth parseMonth(String month) {

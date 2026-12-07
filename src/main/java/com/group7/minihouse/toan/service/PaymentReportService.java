@@ -1,9 +1,9 @@
 package com.group7.minihouse.toan.service;
 
-import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.export.TableData;
 import com.group7.minihouse.shared.export.TableExporter;
 import com.group7.minihouse.shared.util.PaymentStatuses;
+import com.group7.minihouse.shared.util.ReportDateRange;
 import com.group7.minihouse.toan.dto.PaymentReportDtos.*;
 import com.group7.minihouse.toan.repository.PaymentReportRepository;
 import com.group7.minihouse.toan.repository.ReceiptVoucherRepository;
@@ -12,7 +12,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,7 +32,7 @@ public class PaymentReportService {
     /** UC127: lấy báo cáo trong khoảng ngày bao gồm cả ngày kết thúc. */
     @Transactional(readOnly = true)
     public DailyPaymentReport report(LocalDate fromDate, LocalDate toDate) {
-        validate(fromDate, toDate);
+        new ReportDateRange(fromDate, toDate);
         LocalDateTime from = fromDate.atStartOfDay();
         LocalDateTime to = toDate.plusDays(1).atStartOfDay();
         List<DailyPaymentRow> rows = transactions.summarizeSuccessful(from, to).stream()
@@ -78,11 +77,6 @@ public class PaymentReportService {
         return exporter.toExcel(new TableData("Bao cao thu tien", List.of("Ngày", "Người thu", "Phương thức", "Số giao dịch", "Tổng tiền"), rows));
     }
 
-    private static void validate(LocalDate from, LocalDate to) {
-        if (from == null || to == null) throw new BusinessException("Vui lòng chọn ngày bắt đầu và ngày kết thúc");
-        if (from.isAfter(to)) throw new BusinessException(HttpStatus.BAD_REQUEST, "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc");
-        if (to.isAfter(from.plusMonths(12))) throw new BusinessException("Khoảng thời gian báo cáo không được vượt quá 12 tháng");
-    }
     private static BigDecimal money(Object value) { return value == null ? BigDecimal.ZERO : new BigDecimal(value.toString()); }
     private static LocalDate toDate(Object value) {
         if (value instanceof java.sql.Date d) return d.toLocalDate();

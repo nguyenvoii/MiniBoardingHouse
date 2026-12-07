@@ -1,0 +1,25 @@
+.report-range, .report-range > .stack { min-width: 0; }
+.report-notes { display: grid; gap: 6px; }
+.report-notes p { margin: 0; }
+.report-figures .label { min-height: 2lh; }
+.report-increase { color: var(--primary); }
+.report-decrease { color: var(--danger); }
+.report-legend { margin-bottom: 12px; }
+.report-expense-swatch { background: var(--plate); border: 1.2px solid var(--plate-ink); }
+.report-chart-scroll { overflow-x: auto; }
+.report-chart-scroll .chart { min-width: 520px; }
+.report-breakdown { display: grid; gap: 12px; }
+.report-breakdown p { margin: 0; }
+.report-advance { display: grid; gap: 6px; margin: 6px 0 0; font-size: .8125rem; }
+.report-advance div { display: flex; gap: 2px 8px; flex-wrap: wrap; justify-content: space-between; }
+.report-advance dt { color: var(--ink-3); }
+.report-advance dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.report-groups { margin: 0; padding: 0; list-style: none; }
+.report-groups li { display: grid; gap: 5px; padding-block: 12px; border-top: 1px solid var(--line); }
+.report-group-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
+.report-group-track { height: 6px; border-radius: 6px; background: var(--panel-2); overflow: hidden; }
+.report-group-track span { display: block; height: 100%; background: var(--primary); }
+.report-group-track .advance { background: var(--plate-ink); }
+@media (max-width: 520px) {
+  .report-figures .label { min-height: 0; }
+}

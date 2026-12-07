@@ -202,7 +202,7 @@ async function render(): Promise<void> {
     if (v.isConnected && document.activeElement === document.body) v.focus({ preventScroll: true });
   };
   // Chọn tháng chỉ có nghĩa ở các màn tính theo tháng; màn khác thì ẩn đi để khỏi gây hiểu nhầm.
-  const monthPages = ['/', '/billing', '/meters', '/invoices', '/payments', '/expenses', '/reports'];
+  const monthPages = ['/', '/billing', '/meters', '/invoices', '/payments'];
   const aware = kind === 'staff' && monthPages.some((p) => (p === '/' ? path === '/' : path === p || path.startsWith(p + '/')));
   document.body.dataset.monthAware = String(aware);
   if (kind === 'staff' && path.startsWith('/billing/')) {
@@ -213,7 +213,7 @@ async function render(): Promise<void> {
       const p = ps.find((x) => x.monthYear === getMonth());
       navigate(p ? `/billing/${p.billingPeriodId}` : '/billing');
     });
-  } else if (kind === 'staff') offMonth = onMonth(() => void run());
+  } else if (kind === 'staff' && path !== '/expenses' && path !== '/reports') offMonth = onMonth(() => void run());
   window.scrollTo({ top: 0 });
   await run();
 }

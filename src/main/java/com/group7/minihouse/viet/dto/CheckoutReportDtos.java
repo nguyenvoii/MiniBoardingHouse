@@ -28,6 +28,6 @@ public final class CheckoutReportDtos {
     }
 
     public record CheckoutReportResponse(String month, List<CheckoutReportRow> rows,
-                                         CheckoutReportTotals totals) {
+                                         CheckoutReportTotals totals, LocalDate from, LocalDate to) {
     }
 }

@@ -104,11 +104,11 @@ await page.waitForTimeout(900);
 await page.getByRole('row').filter({ hasText: fd.invoice.invoiceCode }).getByRole('button', { name: 'Xác nhận' }).first().click();
 let cf = page.getByRole('dialog').last();
 await cf.locator('input[type=number]').fill(String(tx.amountPaid - 1000)); // lệch tiền
-await cf.getByRole('button', { name: 'Xác nhận', exact: true }).click();
+await cf.getByRole('button', { name: 'Xác nhận thanh toán', exact: true }).click();
 await cf.locator('.form-error, [role=alert]').first().waitFor();
 assert.equal((await api('GET', `/api/invoices/${fd.invoice.invoiceId}`)).paidAmount, 0, 'lệch số tiền thì không cộng vào hóa đơn');
 await cf.locator('input[type=number]').fill(String(tx.amountPaid));
-await cf.getByRole('button', { name: 'Xác nhận', exact: true }).click();
+await cf.getByRole('button', { name: 'Xác nhận thanh toán', exact: true }).click();
 await page.waitForTimeout(1500);
 assert.equal((await api('GET', `/api/invoices/${fd.invoice.invoiceId}`)).paidAmount, tx.amountPaid, 'xác nhận đúng số tiền thì cộng vào hóa đơn');
 log('UC88 xác nhận chuyển khoản theo số thực nhận OK');

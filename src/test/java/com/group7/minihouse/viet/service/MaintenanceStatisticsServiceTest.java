@@ -62,8 +62,8 @@ class MaintenanceStatisticsServiceTest {
     }
 
     @Test
-    void khoangQua366NgayPhaiTuChoi() {
-        assertThrows(BusinessException.class, () -> service.statistics(FROM, FROM.plusDays(367)));
+    void khoangQuaBaNamPhaiTuChoi() {
+        assertThrows(BusinessException.class, () -> service.statistics(FROM, FROM.plusYears(3).plusDays(1)));
     }
 
     @Test

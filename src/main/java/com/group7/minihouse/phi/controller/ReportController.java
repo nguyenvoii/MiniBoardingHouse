@@ -35,26 +35,40 @@ public class ReportController {
 
     @GetMapping("/api/reports/revenue")
     public ApiResponse<RevenueReport> revenue(@RequestParam(required = false) Integer propertyId,
-                                              @RequestParam(required = false) Integer year) {
-        return ApiResponse.ok(service.revenueReport(propertyId, year));
+                                              @RequestParam(required = false) Integer year,
+                                              @RequestParam(required = false) String from,
+                                              @RequestParam(required = false) String to,
+                                              @RequestParam(required = false) String groupBy) {
+        return ApiResponse.ok(report(propertyId, year, from, to, groupBy));
     }
 
     /** format=xlsx (mac dinh) hoac pdf. */
     @GetMapping("/api/reports/revenue/export")
     public ResponseEntity<byte[]> export(@RequestParam(required = false) Integer propertyId,
                                          @RequestParam(required = false) Integer year,
+                                         @RequestParam(required = false) String from,
+                                         @RequestParam(required = false) String to,
+                                         @RequestParam(required = false) String groupBy,
                                          @RequestParam(defaultValue = "xlsx") String format) {
         boolean pdf = "pdf".equalsIgnoreCase(format);
         if (!pdf && !"xlsx".equalsIgnoreCase(format)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "format chỉ nhận xlsx hoặc pdf");
         }
-        RevenueReport r = service.revenueReport(propertyId, year);
-        var table = ReportService.toTable(r);
+        RevenueReport r = report(propertyId, year, from, to, groupBy);
+        var table = from == null ? ReportService.toTable(r) : ReportService.toRangeTable(r);
+        String name = from == null ? Integer.toString(r.year()) : r.from() + "_" + r.to();
         byte[] body = pdf ? exporter.toPdf(table) : exporter.toExcel(table);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(pdf ? TableExporter.PDF_TYPE : TableExporter.EXCEL_TYPE))
                 .header(HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename=\"doanh-thu-" + r.year() + "." + (pdf ? "pdf" : "xlsx") + "\"")
+                        "attachment; filename=\"doanh-thu-" + name + "." + (pdf ? "pdf" : "xlsx") + "\"")
                 .body(body);
+    }
+
+    private RevenueReport report(Integer propertyId, Integer year, String from, String to, String groupBy) {
+        if (from == null && to == null && groupBy == null) {
+            return service.revenueReport(propertyId, year);
+        }
+        return service.revenueReport(propertyId, from, to, groupBy);
     }
 }

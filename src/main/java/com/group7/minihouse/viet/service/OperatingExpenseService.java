@@ -52,10 +52,11 @@ public class OperatingExpenseService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<ExpenseResponse> search(String category, LocalDate from, LocalDate to, int page, int size) {
+    public PageResponse<ExpenseResponse> search(String category, String query, LocalDate from, LocalDate to, int page, int size) {
         checkRange(from, to);
         Sort sort = Sort.by(Sort.Direction.DESC, "expenseDate").and(Sort.by(Sort.Direction.DESC, "expenseId"));
-        return new PageResponse<>(repository.search(VietSupport.blankToNull(category), from == null ? MIN_DATE : from,
+        return new PageResponse<>(repository.search(VietSupport.blankToNull(category), searchPattern(query),
+                from == null ? MIN_DATE : from,
                 to == null ? MAX_DATE : to, VietSupport.page(page, size, sort)).map(ExpenseResponse::from));
     }
 
@@ -97,12 +98,13 @@ public class OperatingExpenseService {
     }
 
     @Transactional(readOnly = true)
-    public ExpenseSummary summary(LocalDate from, LocalDate to) {
+    public ExpenseSummary summary(String category, String query, LocalDate from, LocalDate to) {
         checkRange(from, to);
         List<CategoryTotal> byCategory = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
         long count = 0;
-        for (Object[] row : repository.summarizeByCategory(from == null ? MIN_DATE : from,
+        for (Object[] row : repository.summarizeByCategory(VietSupport.blankToNull(category), searchPattern(query),
+                from == null ? MIN_DATE : from,
                 to == null ? MAX_DATE : to)) {
             BigDecimal amount = nz((BigDecimal) row[1]);
             long n = ((Number) row[2]).longValue();
@@ -143,6 +145,15 @@ public class OperatingExpenseService {
         if (url != null && url.length() > URL_MAX) {
             throw new BusinessException("Đường dẫn chứng từ tối đa " + URL_MAX + " ký tự");
         }
+    }
+
+    private static String searchPattern(String query) {
+        String text = VietSupport.blankToNull(query);
+        if (text == null) return null;
+        if (text.length() > DESCRIPTION_MAX) {
+            throw new BusinessException("Từ khóa tìm nội dung tối đa " + DESCRIPTION_MAX + " ký tự");
+        }
+        return "%" + text.replace("!", "!!").replace("%", "!%").replace("_", "!_").replace("[", "![") + "%";
     }
 
     private static void checkRange(LocalDate from, LocalDate to) {

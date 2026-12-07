@@ -268,10 +268,11 @@ try {
 
   const month = monthRow(await api('GET', reportPath));
   assert.equal(Math.round(Number(month.revenue) * 100) - Math.round(revenueBefore * 100), Math.round(expectedTotal * 100));
-  await goto('/reports');
-  await page.getByLabel('Chọn năm báo cáo').selectOption(String(paymentYear));
-  const reportRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: `Tháng ${paymentMonth}`, exact: true }) });
-  assert.equal(await reportRow.getByRole('cell').nth(1).innerText(), amount(Math.round(Number(month.revenue))));
+  const mm = String(paymentMonth).padStart(2, '0');
+  const lastDay = new Date(paymentYear, paymentMonth, 0).getDate();
+  await page.goto(`${base}/#/reports?from=${paymentYear}-${mm}-01&to=${paymentYear}-${mm}-${lastDay}&by=month`);
+  const revenueCard = page.locator('.figure').filter({ hasText: 'Doanh thu' }).first();
+  await revenueCard.getByText(amount(Math.round(Number(month.revenue))), { exact: false }).waitFor();
   await screenshot(page, '16-doanh-thu-thang');
   log('Khoản sửa chữa 200.000 đồng vào đúng một dòng trên hai bảng kê, đã thu đủ và khớp doanh thu tháng');
 

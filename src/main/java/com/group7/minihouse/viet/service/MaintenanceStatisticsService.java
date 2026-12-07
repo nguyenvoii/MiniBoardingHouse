@@ -6,6 +6,7 @@ import com.group7.minihouse.chi.repository.RoomRepository;
 import com.group7.minihouse.shared.entity.IncidentCategory;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.export.TableData;
+import com.group7.minihouse.shared.util.ReportDateRange;
 import com.group7.minihouse.viet.dto.MaintenanceStatsDtos.CategoryStat;
 import com.group7.minihouse.viet.dto.MaintenanceStatsDtos.CountItem;
 import com.group7.minihouse.viet.dto.MaintenanceStatsDtos.MaintenanceHistoryItem;
@@ -31,7 +32,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MaintenanceStatisticsService {
 
-    static final int MAX_DAYS = 366;
     static final int TOP_ROOMS = 5;
     static final int HISTORY_LIMIT = 500;
 
@@ -50,7 +50,7 @@ public class MaintenanceStatisticsService {
     /** UC131: thống kê các sự cố tạo trong khoảng from..to (gồm cả hai ngày). */
     @Transactional(readOnly = true)
     public MaintenanceStatsResponse statistics(LocalDate from, LocalDate to) {
-        validateRange(from, to);
+        new ReportDateRange(from, to);
         LocalDateTime start = from.atStartOfDay();
         LocalDateTime end = to.plusDays(1).atStartOfDay();
 
@@ -121,18 +121,6 @@ public class MaintenanceStatisticsService {
         return new TableData("Lịch sử bảo trì phòng " + roomId,
                 List.of("Mã yêu cầu", "Nhóm sự cố", "Mô tả", "Ưu tiên", "Trạng thái", "Ngày tạo", "Người xử lý",
                         "Chi phí", "Điểm đánh giá", "Ngày xong", "Giờ xử lý"), rows);
-    }
-
-    private static void validateRange(LocalDate from, LocalDate to) {
-        if (from == null || to == null) {
-            throw new BusinessException("Thiếu from hoặc to (định dạng yyyy-MM-dd)");
-        }
-        if (from.isAfter(to)) {
-            throw new BusinessException("Ngày bắt đầu không được sau ngày kết thúc");
-        }
-        if (from.plusDays(MAX_DAYS).isBefore(to)) {
-            throw new BusinessException("Khoảng thời gian thống kê tối đa " + MAX_DAYS + " ngày");
-        }
     }
 
     private Map<String, String> categoryNames() {

@@ -75,6 +75,20 @@ export interface ContractDetail { contract: Contract; adjustments: Adjustment[] 
 export interface RevenueReport {
   propertyId: number | null; year: number; months: Array<{ month: number; revenue: number; expense: number; profit: number }>;
   totalRevenue: number; totalExpense: number; totalProfit: number;
+  from: string; to: string; groupBy: 'DAY' | 'WEEK' | 'MONTH';
+  periods: Array<{ label: string; from: string; to: string; revenue: number; expense: number; profit: number;
+    landlordExpense: number; repairAdvanced: number }>;
+  totals: RevenueTotals;
+  comparison: { from: string; to: string; totals: RevenueTotals; revenueChangePercent: number | null;
+    expenseChangePercent: number | null; profitChangePercent: number | null; landlordExpenseChangePercent: number | null };
+  expenseBreakdown: Array<{ key: string; label: string; description: string; borneBy: 'LANDLORD' | 'TENANT_ADVANCE' | 'SHARED';
+    amount: number; count: number }>;
+  repairAdvance: { advanced: number; recovered: number; pending: number; unbilled: number };
+  customerAdjustments: { refunded: number; unusedRentCredit: number; discounts: number };
+}
+
+interface RevenueTotals {
+  revenue: number; expense: number; profit: number; landlordExpense: number; advanceNotRecovered: number;
 }
 
 export interface Staff { userId: number; fullName: string; email: string | null; phoneNumber: string | null; status: string; roles: string[] }

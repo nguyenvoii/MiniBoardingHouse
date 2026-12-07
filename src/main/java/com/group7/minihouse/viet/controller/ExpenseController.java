@@ -38,18 +38,21 @@ public class ExpenseController {
     @GetMapping
     public ApiResponse<PageResponse<ExpenseResponse>> search(
             @RequestParam(required = false) String category,
+            @RequestParam(required = false) String q,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(service.search(category, from, to, page, size));
+        return ApiResponse.ok(service.search(category, q, from, to, page, size));
     }
 
     /** Tong chi phi theo nhom trong khoang ngay. */
     @GetMapping("/summary")
     public ApiResponse<ExpenseSummary> summary(
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String q,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return ApiResponse.ok(service.summary(from, to));
+        return ApiResponse.ok(service.summary(category, q, from, to));
     }
 
     @GetMapping("/categories")
