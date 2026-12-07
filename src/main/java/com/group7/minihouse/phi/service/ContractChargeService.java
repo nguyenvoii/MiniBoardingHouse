@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ContractChargeService {
     static final String CHARGE_SETTLED = "CHARGE_SETTLED";
     private static final Set<String> TYPES = Set.of("DAMAGE", "LOST_ITEM", "CLEANING", "OTHER", "DISCOUNT");
-    private static final Set<String> CHARGEABLE = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED", "TERMINATED");
+    private static final Set<String> CHARGEABLE = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED");
     private static final BigDecimal MAX_AMOUNT = new BigDecimal("100000000");
 
     private final ContractChargeRepository charges;
@@ -44,6 +44,7 @@ public class ContractChargeService {
 
     public record CreateRequest(String type, String description, BigDecimal amount, String note) {}
     public record CancelRequest(String reason) {}
+    public record ChargeOverview(boolean canCreate, List<ChargeResponse> charges, List<Integer> cancellableBilledIds) {}
 
     public record ChargeResponse(Integer chargeId, String type, String description, BigDecimal amount, String note,
                                  String status, Integer createdBy, LocalDateTime createdAt, Integer cancelledBy,
@@ -56,7 +57,8 @@ public class ContractChargeService {
         }
     }
 
-    @Transactional
+    // Giảm trừ vượt tổng chỉ bị từ chối vào kỳ. Khoản mới và nhật ký vẫn được lưu.
+    @Transactional(noRollbackFor = BillingService.ExcessContractDiscount.class)
     public ChargeResponse create(Integer contractId, CreateRequest request, AuthUser user, String ip) {
         Integer actor = requireManager(user);
         if (request == null || request.type() == null || !TYPES.contains(request.type())) {
@@ -76,9 +78,11 @@ public class ContractChargeService {
             throw bad("Ghi chú tối đa 255 ký tự");
         }
         RentalContract contract = lockContract(contractId);
-        if (!CHARGEABLE.contains(contract.getStatus()) || isSettled(contract)) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Chỉ ghi khoản phát sinh cho hợp đồng đang chiếm phòng "
-                    + "hoặc đã chấm dứt nhưng chưa quyết toán");
+        if ("TERMINATED".equals(contract.getStatus())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Hợp đồng đã chấm dứt: ghi bồi thường trong quyết toán trả phòng");
+        }
+        if (!canCreate(contract)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Chỉ ghi khoản phát sinh cho hợp đồng đang chiếm phòng và chưa hoàn cọc");
         }
         ContractCharge charge = new ContractCharge();
         charge.setContract(contract);
@@ -89,7 +93,8 @@ public class ContractChargeService {
         charge.setCreatedBy(actor);
         charge.setCreatedAt(LocalDateTime.now(clock));
         charge = charges.save(charge);
-        audit.log(actor, "CREATE_CONTRACT_CHARGE", "Ghi khoản #" + charge.getChargeId() + " cho hợp đồng #" + contractId, ip);
+        audit.log(actor, "CREATE_CONTRACT_CHARGE", "Ghi khoản #" + charge.getChargeId() + " cho hợp đồng #" + contractId
+                + " (" + charge.getType() + "): " + description + " — " + charge.signedAmount().toPlainString() + " đồng", ip);
         billing.addContractCharge(charge, actor, ip);
         return ChargeResponse.from(charge, false);
     }
@@ -98,6 +103,25 @@ public class ContractChargeService {
     public List<ChargeResponse> list(Integer contractId, AuthUser user) {
         requireManager(user);
         contract(contractId);
+        return listCharges(contractId);
+    }
+
+    @Transactional(readOnly = true)
+    public ChargeOverview overview(Integer contractId, AuthUser user) {
+        requireManager(user);
+        RentalContract contract = contract(contractId);
+        List<ChargeResponse> rows = listCharges(contractId);
+        List<Integer> cancellableBilledIds = rows.stream().anyMatch(c -> ContractCharge.BILLED.equals(c.status()) && !c.settled())
+                ? em.createQuery("""
+                        select d.sourceChargeId from FeeItemDetail d join d.calculatedFee f join f.billingPeriod p
+                        where f.contract = :contract and d.sourceChargeId is not null and p.status = 'DRAFT'
+                        and (d.subtotal <= 0 or f.totalCalculatedAmount >= d.subtotal)
+                        and not exists (select i.invoiceId from Invoice i where i.calculatedFee.billingPeriod = p)
+                        """, Integer.class).setParameter("contract", contract).getResultList() : List.of();
+        return new ChargeOverview(canCreate(contract), rows, cancellableBilledIds);
+    }
+
+    private List<ChargeResponse> listCharges(Integer contractId) {
         Set<String> settledIds = new HashSet<>(em.createQuery("""
                 select a.oldValue from ContractAdjustment a
                 where a.contract.contractId = :contract and a.adjustmentType = :type
@@ -117,14 +141,17 @@ public class ContractChargeService {
         lockContract(contractId);
         ContractCharge charge = charges.findByChargeIdAndContractContractId(chargeId, contractId)
                 .orElseThrow(() -> BusinessException.notFound("Khoản phát sinh " + chargeId));
-        if (!ContractCharge.PENDING.equals(charge.getStatus())) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Chỉ hủy được khoản phát sinh đang chờ tính tiền");
+        if (ContractCharge.BILLED.equals(charge.getStatus())) {
+            billing.removeContractCharge(charge);
+        } else if (!ContractCharge.PENDING.equals(charge.getStatus())) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Khoản phát sinh đã hủy");
         }
         charge.setStatus(ContractCharge.CANCELLED);
         charge.setCancelledBy(actor);
         charge.setCancelledAt(LocalDateTime.now(clock));
         charge.setCancelReason(reason);
-        audit.log(actor, "CANCEL_CONTRACT_CHARGE", "Hủy khoản #" + chargeId + " của hợp đồng #" + contractId, ip);
+        audit.log(actor, "CANCEL_CONTRACT_CHARGE", "Hủy khoản #" + chargeId + " của hợp đồng #" + contractId
+                + ". Lý do: " + reason, ip);
         return ChargeResponse.from(charge, false);
     }
 
@@ -186,6 +213,10 @@ public class ContractChargeService {
                 where x.contract = :contract and (x.status = 'FINALIZED' or exists
                     (select v.refundId from DepositRefundVoucher v where v.checkout = x and v.status = 'REFUNDED'))
                 """, Long.class).setParameter("contract", contract).getSingleResult() > 0;
+    }
+
+    private boolean canCreate(RentalContract contract) {
+        return CHARGEABLE.contains(contract.getStatus()) && !isSettled(contract);
     }
 
     private static Integer requireManager(AuthUser user) {

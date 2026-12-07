@@ -20,6 +20,7 @@ const data = async (pending) => {
 
 try {
   await mkdir(shots, { recursive: true });
+  // Mỗi lượt dùng phòng và hợp đồng mới, không tái sử dụng các khoản của lượt trước.
   const fx = await fixtureInvoice(api, { label: 'CHG', draftOnly: true });
   const period = `/api/billing/periods/${fx.billingPeriodId}`;
   const contractPath = `/api/contracts/${fx.contract.contractId}`;
@@ -29,7 +30,10 @@ try {
   const discountDescription = `Hỗ trợ tiền thuê ${tag}`;
   const pendingDescription = `Thay thẻ ra vào ${tag}`;
   const cancelDescription = `Vệ sinh nhập nhầm ${tag}`;
+  const excessDescription = `Giảm trừ vượt tiền phòng ${tag}`;
   const manualDescription = `Vệ sinh ghế ${tag}`;
+  const cancelReason = 'Đã kiểm tra và thống nhất với khách.';
+  const lockedMessage = 'Khoản đã nằm trong kỳ đã duyệt/đã phát hành, hãy dùng Điều chỉnh tổng tiền của hóa đơn';
   const feeOf = async (id) => {
     const result = await api('GET', `/api/billing/periods/${id}`);
     const fee = result.fees.find((f) => f.contractId === fx.contract.contractId);
@@ -60,7 +64,7 @@ try {
     await form.getByLabel('Ghi chú', { exact: true }).fill('Khoản phát sinh của hợp đồng thử nghiệm.');
     await button(form, 'Tiếp tục').click();
     const confirm = dialog(page, 'Xác nhận ghi khoản phát sinh');
-    await confirm.getByText(/hóa đơn kỳ tính tiền gần nhất/).waitFor();
+    await confirm.getByText(/kỳ tính tiền gần nhất từ tháng này trở đi/).waitFor();
     const created = post(charges);
     await button(confirm, 'Xác nhận ghi khoản').click();
     const charge = await data(created);
@@ -70,10 +74,57 @@ try {
     await row(detail, description).getByText(status === 'BILLED' ? 'Đã vào kỳ tính tiền' : 'Chờ tính tiền', { exact: true }).waitFor();
     return charge;
   };
+  const openCancel = async (detail, description) => {
+    await button(row(detail, description), `Hủy khoản ${description}`).click();
+    const form = dialog(page, 'Hủy khoản phát sinh');
+    await form.getByLabel('Lý do hủy', { exact: true }).fill(cancelReason);
+    return form;
+  };
   let detail = await openContract();
   const damage = await create(detail, 'DAMAGE', chargeDescription, 200000, 'BILLED');
   const discount = await create(detail, 'DISCOUNT', discountDescription, 50000.25, 'BILLED');
   await screenshot(page, '02-hop-dong-da-vao-ky');
+
+  const concurrentInputs = [
+    { type: 'OTHER', description: `Khoản song song A ${tag}`, amount: 11000 },
+    { type: 'OTHER', description: `Khoản song song B ${tag}`, amount: 23000 },
+  ];
+  const [first, second] = await Promise.all(concurrentInputs.map((input) => api('POST', charges, input)));
+  assert.notEqual(first.chargeId, second.chargeId);
+  const listed = await api('GET', charges);
+  const withConcurrent = await feeOf(fx.billingPeriodId);
+  for (const [charge, input] of [[first, concurrentInputs[0]], [second, concurrentInputs[1]]]) {
+    assert.equal(charge.status, 'BILLED');
+    assert.equal(listed.filter((c) => c.chargeId === charge.chargeId && c.description === input.description).length, 1);
+    const lines = withConcurrent.items.filter((i) => i.sourceChargeId === charge.chargeId);
+    assert.equal(lines.length, 1, 'Mỗi POST đồng thời có đúng một dòng bảng tính');
+    assert.equal(Number(lines[0].subtotal), input.amount);
+  }
+  assert.equal(Number(withConcurrent.totalCalculatedAmount), Number(before.totalCalculatedAmount) + 183999.75);
+
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
+  await goto('/contracts');
+  detail = await openContract();
+  const draftCancelForm = await openCancel(detail, first.description);
+  const draftCancelResponse = post(`${charges}/${first.chargeId}/cancel`);
+  await button(draftCancelForm, 'Xác nhận hủy khoản').click();
+  assert.equal((await data(draftCancelResponse)).status, 'CANCELLED');
+  await draftCancelForm.waitFor({ state: 'hidden' });
+  await row(detail, first.description).getByText('Đã hủy', { exact: true }).waitFor();
+  const afterCancel = await feeOf(fx.billingPeriodId);
+  assert.ok(!afterCancel.items.some((i) => i.sourceChargeId === first.chargeId));
+  assert.equal(Number(afterCancel.totalCalculatedAmount), Number(withConcurrent.totalCalculatedAmount) - concurrentInputs[0].amount);
+  await api('POST', `${charges}/${second.chargeId}/cancel`, { reason: cancelReason });
+
+  const beforeExcess = await feeOf(fx.billingPeriodId);
+  const excess = await s.raw('POST', charges, { type: 'DISCOUNT', description: excessDescription, amount: 100000000 });
+  assert.equal(excess.status(), 409);
+  assert.match((await excess.json()).message, /Giảm trừ vượt tổng tiền của phòng trong kỳ/);
+  const excessRow = (await api('GET', charges)).find((c) => c.description === excessDescription);
+  assert.equal(excessRow?.status, 'PENDING', 'Giảm trừ bị từ chối vào kỳ vẫn còn chờ');
+  const afterExcess = await feeOf(fx.billingPeriodId);
+  assert.ok(!afterExcess.items.some((i) => i.sourceChargeId === excessRow.chargeId));
+  assert.equal(Number(afterExcess.totalCalculatedAmount), Number(beforeExcess.totalCalculatedAmount));
 
   const customerToken = await tenantToken(s, fx.tenant.tenantId);
   assert.equal(await s.status(customerToken, 'GET', charges), 403);
@@ -109,6 +160,9 @@ try {
   assert.equal(computed.items.filter((i) => i.itemName.includes(manualDescription)).length, 1);
   assert.equal(Number(computed.totalCalculatedAmount), Number(before.totalCalculatedAmount) + 179999.75);
   await api('POST', `${period}/approve?force=true`);
+  const approvedCancel = await s.raw('POST', `${charges}/${damage.chargeId}/cancel`, { reason: cancelReason });
+  assert.equal(approvedCancel.status(), 409);
+  assert.equal((await approvedCancel.json()).message, lockedMessage);
   await api('POST', '/api/invoices/batch', { billingPeriodId: fx.billingPeriodId });
   const invoice = (await api('GET', `/api/invoices?propertyId=1&monthYear=${fx.month}`))
     .find((i) => i.roomCode === fx.room.roomCode);
@@ -140,14 +194,9 @@ try {
   const pending = await create(detail, 'LOST_ITEM', pendingDescription, 90000, 'PENDING');
   const cancelled = await create(detail, 'CLEANING', cancelDescription, 110000, 'PENDING');
   assert.equal(Number((await api('GET', `/api/invoices/${invoice.invoiceId}`)).totalAmount), Number(invoice.totalAmount));
+  assert.equal(await button(row(detail, chargeDescription), `Hủy khoản ${chargeDescription}`).count(), 0);
 
-  const openCancel = async (description) => {
-    await button(row(detail, description), `Hủy khoản ${description}`).click();
-    const form = dialog(page, 'Hủy khoản phát sinh');
-    await form.getByLabel('Lý do hủy', { exact: true }).fill('Đã kiểm tra và thống nhất với khách.');
-    return form;
-  };
-  const cancelForm = await openCancel(cancelDescription);
+  const cancelForm = await openCancel(detail, cancelDescription);
   const cancelResponse = post(`${charges}/${cancelled.chargeId}/cancel`);
   await button(cancelForm, 'Xác nhận hủy khoản').click();
   assert.equal((await data(cancelResponse)).status, 'CANCELLED');
@@ -160,22 +209,24 @@ try {
   do { startMonth.setUTCMonth(startMonth.getUTCMonth() + 1); }
   while (months.has(startMonth.toISOString().slice(0, 7)));
   const next = (await api('POST', '/api/billing/periods', { propertyId: 1, monthYear: startMonth.toISOString().slice(0, 7) })).period;
-  await api('POST', `/api/billing/periods/${next.billingPeriodId}/calculate`);
+  const nextResult = await api('POST', `/api/billing/periods/${next.billingPeriodId}/calculate`);
+  assert.ok(nextResult.warnings.some((w) => w.roomCode === fx.room.roomCode && w.message.includes('100000000 đồng')));
   const nextFee = await feeOf(next.billingPeriodId);
   assert.deepEqual(nextFee.items.filter((i) => i.sourceChargeId != null).map((i) => [i.sourceChargeId, Number(i.subtotal)]),
     [[pending.chargeId, 90000]]);
   assert.ok(!nextFee.items.some((i) => i.itemName.includes(manualDescription)));
 
-  // Drawer đang mở từ trước khi tính kỳ. Lỗi xung đột phải hiện nguyên văn và giữ lý do.
-  const staleForm = await openCancel(pendingDescription);
+  // Drawer đọc khoản khi còn chờ. Kỳ đã duyệt trước lúc gửi hủy phải trả lỗi nguyên văn.
+  const staleForm = await openCancel(detail, pendingDescription);
+  await api('POST', `/api/billing/periods/${next.billingPeriodId}/approve?force=true`);
   const staleResult = post(`${charges}/${pending.chargeId}/cancel`);
   await button(staleForm, 'Xác nhận hủy khoản').click();
   const failed = await staleResult;
   assert.equal(failed.status(), 409);
   const { message } = await failed.json();
-  assert.ok(message);
+  assert.equal(message, lockedMessage);
   await staleForm.getByRole('alert').getByText(message, { exact: true }).waitFor();
-  assert.equal(await staleForm.getByLabel('Lý do hủy', { exact: true }).inputValue(), 'Đã kiểm tra và thống nhất với khách.');
+  assert.equal(await staleForm.getByLabel('Lý do hủy', { exact: true }).inputValue(), cancelReason);
   await screenshot(page, '07-xung-dot-huy');
   console.log(`PASS contract-charge (${shots})`);
 } finally {

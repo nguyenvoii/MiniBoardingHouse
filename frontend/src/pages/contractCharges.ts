@@ -17,6 +17,8 @@ interface Charge {
   status: 'PENDING' | 'BILLED' | 'CANCELLED'; cancelReason: string | null; settled: boolean;
 }
 
+interface ChargeOverview { canCreate: boolean; charges: Charge[]; cancellableBilledIds: number[] }
+
 const STATUS = {
   PENDING: ['Chờ tính tiền', 'wait'],
   BILLED: ['Đã vào kỳ tính tiền', 'ok'],
@@ -25,13 +27,21 @@ const STATUS = {
 
 const chargeError = (e: unknown) => formError(e instanceof ApiError ? e.message : errText(e));
 
-export function contractCharges(contractPath: string, canCreate: boolean): HTMLElement {
+export function contractCharges(contractPath: string): HTMLElement {
   const path = `${contractPath}/charges`;
   const body = h('div');
+  const actions = h('div');
+  let loadSequence = 0;
   const load = async () => {
+    const sequence = ++loadSequence;
+    actions.replaceChildren();
     body.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Đang tải khoản phát sinh…'));
     try {
-      const charges = await api.get<Charge[]>(path);
+      const { canCreate, charges, cancellableBilledIds } = await api.get<ChargeOverview>(`${path}/overview`);
+      if (sequence !== loadSequence) return;
+      if (canCreate) actions.append(h('button', { class: 'btn', onclick: () => createCharge(path, load) },
+        icon('plus', 16), 'Ghi khoản phát sinh'));
+      const cancellable = new Set(cancellableBilledIds);
       body.replaceChildren(table<Charge>([
         { key: 'description', label: 'Khoản', render: (c) => h('div', null,
           h('b', null, c.description), h('div', { class: 'muted' }, CHARGE_TYPES[c.type]),
@@ -42,20 +52,19 @@ export function contractCharges(contractPath: string, canCreate: boolean): HTMLE
         { key: 'status', label: 'Trạng thái',
           render: (c) => h('span', { class: `st ${STATUS[c.status][1]}` }, c.settled ? 'Đã quyết toán' : STATUS[c.status][0]) },
         { key: 'action', label: '',
-          render: (c) => c.status === 'PENDING' ? h('button', {
+          render: (c) => !c.settled && (c.status === 'PENDING' || (c.status === 'BILLED' && cancellable.has(c.chargeId))) ? h('button', {
             class: 'btn secondary sm', 'aria-label': `Hủy khoản ${c.description}`,
             onclick: () => cancelCharge(path, c, load),
           }, 'Hủy khoản') : '' },
       ], charges, { empty: h('p', { class: 'muted' }, 'Chưa có khoản phát sinh.') }));
     } catch (e) {
+      if (sequence !== loadSequence) return;
       body.replaceChildren(chargeError(e), h('button', { class: 'btn secondary sm', onclick: load }, 'Thử lại'));
     }
   };
   void load();
   return h('section', null,
-    h('div', { class: 'toolbar' }, h('h3', null, 'Khoản phát sinh'), h('span', { class: 'grow' }),
-      canCreate ? h('button', { class: 'btn', onclick: () => createCharge(path, load) },
-        icon('plus', 16), 'Ghi khoản phát sinh') : null), body);
+    h('div', { class: 'toolbar' }, h('h3', null, 'Khoản phát sinh'), h('span', { class: 'grow' }), actions), body);
 }
 
 function createCharge(path: string, reload: () => Promise<void>): void {
@@ -77,8 +86,8 @@ function createCharge(path: string, reload: () => Promise<void>): void {
     }
     const payload = { type: type.value, description: description.value, amount: Number(amount.value), note: note.value };
     const effect = payload.type === 'DISCOUNT'
-      ? 'Khoản này sẽ được giảm trừ trên hóa đơn kỳ tính tiền gần nhất.'
-      : 'Khoản này sẽ cộng vào hóa đơn kỳ tính tiền gần nhất.';
+      ? 'Khoản này sẽ được giảm trừ trên hóa đơn kỳ tính tiền gần nhất từ tháng này trở đi.'
+      : 'Khoản này sẽ cộng vào hóa đơn kỳ tính tiền gần nhất từ tháng này trở đi.';
     if (!await confirmDialog('Xác nhận ghi khoản phát sinh',
       `${payload.description} · ${invoiceMoney(payload.amount)}. ${effect}`, 'Xác nhận ghi khoản')) return;
     try {
@@ -86,7 +95,15 @@ function createCharge(path: string, reload: () => Promise<void>): void {
       d.close();
       toast('Đã ghi khoản phát sinh');
       void reload();
-    } catch (e) { error.replaceChildren(chargeError(e)); }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.message.startsWith('Giảm trừ vượt tổng tiền của phòng trong kỳ ')) {
+        d.close();
+        toast(e.message, 'err');
+        void reload();
+        return;
+      }
+      error.replaceChildren(chargeError(e));
+    }
   }));
 }
 

@@ -6,7 +6,7 @@ import { api, errText, loadSession, Page } from '../lib/api';
 import { date, dateTime, money, monthLabel, isoDay } from '../lib/format';
 import type { Contract, ContractDetail, ContractVersion, MaintenanceCharge, Notification, QrInfo } from '../data/types';
 import { dl, emptyState, field, formError, maintenanceStatusBadge, openDialog, plate, select, statusBadge, toast } from '../ui/kit';
-import { signPad, ADJ, fmtVal, isNum, contractAddenda, contractError, contractVersions, overstayText } from './contracts';
+import { signPad, ADJ, adjustmentHistoryDetail, visibleAdjustment, contractAddenda, contractError, contractVersions, overstayText } from './contracts';
 import { input } from '../ui/kit';
 import { invoiceAmount, invoiceMoney, invoiceStatementView, printInvoiceButton, type InvoiceStatement } from './invoiceStatementView';
 import { routeLine } from '../ui/route';
@@ -162,11 +162,11 @@ async function openMyInvoice(i: MyInvoice): Promise<void> {
 }
 
 function openHistory(code: string, d0: ContractDetail): void {
-  const hist = d0.adjustments.filter((a) => !(isNum(a.oldValue) && isNum(a.newValue) && Number(a.oldValue) === Number(a.newValue)));
+  const hist = d0.adjustments.filter(visibleAdjustment);
   const d = openDialog(`Lịch sử hợp đồng ${code}`, { width: 480 });
   d.body.append(hist.length
     ? h('ol', { class: 'timeline' }, ...hist.map((a) => h('li', null, h('span', { class: 'pip' }),
-        h('div', null, h('b', null, ADJ[a.adjustmentType] ?? a.adjustmentType), h('span', null, `${a.oldValue ? fmtVal(a.oldValue) + ' → ' : ''}${fmtVal(a.newValue ?? '')} · ${dateTime(a.adjustedAt)}`)))))
+        h('div', null, h('b', null, ADJ[a.adjustmentType] ?? a.adjustmentType), h('span', null, adjustmentHistoryDetail(a))))))
     : h('p', { class: 'muted' }, 'Hợp đồng chưa có thay đổi nào kể từ lúc lập.'));
   d.foot.append(h('button', { class: 'btn', onclick: d.close }, 'Đóng'));
 }

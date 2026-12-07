@@ -2,6 +2,7 @@ package com.group7.minihouse.phi.controller;
 
 import com.group7.minihouse.phi.service.ContractChargeService;
 import com.group7.minihouse.phi.service.ContractChargeService.CancelRequest;
+import com.group7.minihouse.phi.service.ContractChargeService.ChargeOverview;
 import com.group7.minihouse.phi.service.ContractChargeService.ChargeResponse;
 import com.group7.minihouse.phi.service.ContractChargeService.CreateRequest;
 import com.group7.minihouse.shared.dto.ApiResponse;
@@ -25,6 +26,11 @@ public class ContractChargeController {
     @GetMapping
     public ApiResponse<List<ChargeResponse>> list(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user) {
         return ApiResponse.ok(service.list(id, user));
+    }
+
+    @GetMapping("/overview")
+    public ApiResponse<ChargeOverview> overview(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user) {
+        return ApiResponse.ok(service.overview(id, user));
     }
 
     @PostMapping

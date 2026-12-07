@@ -439,15 +439,17 @@ public class BillingService {
                     .map(l -> l.name().substring(MANUAL.length())).toList()));
         }
         Set<Integer> draftContracts = drafts.stream().map(d -> d.contract.getContractId()).collect(Collectors.toSet());
+        LocalDateTime nextMonthStart = ym.plusMonths(1).atDay(1).atStartOfDay();
         Map<Integer, List<RepairCharge>> newRepairs = draftContracts.isEmpty() ? Map.of() : repairQuery(
                 "and c.contractId in :contracts and r.chargeConfirmedAt < :before order by r.requestId")
                 .setParameter("contracts", draftContracts)
-                .setParameter("before", ym.plusMonths(1).atDay(1).atStartOfDay())
+                .setParameter("before", nextMonthStart)
                 .getResultList().stream().map(RepairCharge::from)
                 .collect(Collectors.groupingBy(RepairCharge::contractId));
         Map<Integer, List<ContractCharge>> pendingCharges = draftContracts.isEmpty() ? Map.of()
                 : chargeRepo.findByContractContractIdInAndStatusOrderByChargeId(draftContracts, ContractCharge.PENDING)
-                        .stream().collect(Collectors.groupingBy(c -> c.getContract().getContractId()));
+                        .stream().filter(c -> c.getCreatedAt().isBefore(nextMonthStart))
+                        .collect(Collectors.groupingBy(c -> c.getContract().getContractId()));
         MonthlyBillingPeriod periodRef = em.getReference(MonthlyBillingPeriod.class, periodId);
         for (Draft d : drafts) {
             Integer contractId = d.contract.getContractId();
@@ -477,18 +479,25 @@ public class BillingService {
             for (RepairCharge charge : newRepairs.getOrDefault(contractId, List.of())) {
                 items.add(itemRepo.save(repairItem(f, charge.log())));
             }
+            BigDecimal total = itemTotal(items);
             // Một hợp đồng có thể xuất hiện ở nhiều phòng trong tháng do đổi phòng.
             List<ContractCharge> charges = pendingCharges.getOrDefault(contractId, List.of());
             for (ContractCharge charge : charges) {
                 if (ContractCharge.PENDING.equals(charge.getStatus())) {
+                    BigDecimal signedAmount = charge.signedAmount();
+                    if (signedAmount.signum() < 0 && total.add(signedAmount).signum() < 0) {
+                        warnings.add(discountIssue(f, charge.getAmount()));
+                        continue;
+                    }
                     items.add(billContractCharge(f, charge, actorId, ip));
+                    total = total.add(signedAmount);
                 }
             }
-            recompute(f, items);
+            recomputeForCalculation(f, items);
         }
         // Nếu hợp đồng ra khỏi kỳ khi tính lại, giữ các dòng đã gắn nguồn của hợp đồng đó.
         for (List<FeeItemDetail> kept : retainedCharges.values()) {
-            recompute(kept.get(0).getCalculatedFee(), kept);
+            recomputeForCalculation(kept.get(0).getCalculatedFee(), kept);
         }
         audit(actorId, "CALCULATE_BILLING", "Tinh tien ky " + p.getMonthYear() + " (" + drafts.size() + " phong)", ip);
         List<CalculatedMonthlyFee> fees = feeRepo.findByPeriod(periodId);
@@ -700,30 +709,88 @@ public class BillingService {
     }
 
     /** Gọi sau khi khóa khu trọ trong giao dịch ghi khoản phát sinh. */
-    void addContractCharge(ContractCharge charge, Integer actorId, String ip) {
+    public void addContractCharge(ContractCharge charge, Integer actorId, String ip) {
         if (!ContractCharge.PENDING.equals(charge.getStatus())) {
             return;
         }
+        String month = YearMonth.from(charge.getCreatedAt()).toString();
         List<CalculatedMonthlyFee> fees = em.createQuery("""
                 select f from CalculatedMonthlyFee f join fetch f.billingPeriod p
                 where f.contract = :contract and f.room = :room
-                and p.property = :property and p.status = 'DRAFT'
+                and p.property = :property and p.status = 'DRAFT' and p.monthYear >= :month
                 and not exists (select i.invoiceId from Invoice i where i.calculatedFee.billingPeriod = p)
                 order by p.monthYear, f.calculatedFeeId
                 """, CalculatedMonthlyFee.class)
                 .setParameter("contract", charge.getContract())
                 .setParameter("room", charge.getContract().getRoom())
                 .setParameter("property", charge.getContract().getRoom().getProperty())
+                .setParameter("month", month)
                 .getResultList();
         for (CalculatedMonthlyFee fee : fees) {
             MonthlyBillingPeriod period = fee.getBillingPeriod();
             em.refresh(period, LockModeType.PESSIMISTIC_WRITE);
-            if (!"DRAFT".equals(period.getStatus()) || hasInvoicesInPeriod(period.getBillingPeriodId())) {
+            if (!"DRAFT".equals(period.getStatus()) || period.getMonthYear().compareTo(month) < 0
+                    || hasInvoicesInPeriod(period.getBillingPeriodId())) {
                 continue;
             }
-            billContractCharge(fee, charge, actorId, ip);
-            recompute(fee, itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(fee.getCalculatedFeeId()));
+            List<FeeItemDetail> items = new ArrayList<>(
+                    itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(fee.getCalculatedFeeId()));
+            BigDecimal signedAmount = charge.signedAmount();
+            if (signedAmount.signum() < 0 && itemTotal(items).add(signedAmount).signum() < 0) {
+                throw new ExcessContractDiscount(period.getMonthYear());
+            }
+            items.add(billContractCharge(fee, charge, actorId, ip));
+            recompute(fee, items);
             return;
+        }
+    }
+
+    /** Gọi trong giao dịch hủy đã khóa hợp đồng và khu trọ hiện tại. */
+    public void removeContractCharge(ContractCharge charge) {
+        FeeItemDetail item = itemRepo.findBySourceChargeId(charge.getChargeId())
+                .orElseThrow(() -> new BusinessException(HttpStatus.CONFLICT,
+                        "Khoản phát sinh đã tất toán hoặc không còn dòng trong bảng tính"));
+        CalculatedMonthlyFee fee = item.getCalculatedFee();
+        MonthlyBillingPeriod period = fee.getBillingPeriod();
+        // Dòng có thể thuộc khu trọ cũ nếu hợp đồng đã chuyển phòng.
+        lockPeriodForChanges(period);
+        if (!"DRAFT".equals(period.getStatus()) || hasInvoicesInPeriod(period.getBillingPeriodId())) {
+            throw new BusinessException(HttpStatus.CONFLICT,
+                    "Khoản đã nằm trong kỳ đã duyệt/đã phát hành, hãy dùng Điều chỉnh tổng tiền của hóa đơn");
+        }
+        Integer feeId = fee.getCalculatedFeeId();
+        List<FeeItemDetail> remaining = itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(feeId).stream()
+                .filter(i -> !charge.getChargeId().equals(i.getSourceChargeId())).toList();
+        if (itemTotal(remaining).signum() < 0 && item.getSubtotal().signum() > 0) {
+            throw new BusinessException(HttpStatus.CONFLICT,
+                    "Hủy khoản này sẽ làm âm tổng tiền của phòng trong kỳ " + period.getMonthYear() + ". Hãy kiểm tra các dòng giảm trừ");
+        }
+        itemRepo.delete(item);
+        itemRepo.flush();
+        recompute(fee, remaining);
+    }
+
+    static final class ExcessContractDiscount extends BusinessException {
+        ExcessContractDiscount(String month) {
+            super(HttpStatus.CONFLICT, "Giảm trừ vượt tổng tiền của phòng trong kỳ " + month
+                    + ". Khoản đã được ghi và đang chờ tính tiền.");
+        }
+    }
+
+    private static BigDecimal itemTotal(List<FeeItemDetail> items) {
+        return items.stream().map(FeeItemDetail::getSubtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private static Issue discountIssue(CalculatedMonthlyFee fee, BigDecimal amount) {
+        return new Issue(fee.getRoom().getRoomCode(), "Giảm trừ " + amount.stripTrailingZeros().toPlainString()
+                + " đồng vượt tổng tiền của phòng, khoản vẫn chờ tính tiền");
+    }
+
+    private static void recomputeForCalculation(CalculatedMonthlyFee fee, List<FeeItemDetail> items) {
+        recompute(fee, items);
+        if (fee.getTotalCalculatedAmount().signum() < 0) {
+            throw new BusinessException(HttpStatus.CONFLICT,
+                    "Tổng bảng tính của phòng " + fee.getRoom().getRoomCode() + " bị âm. Hãy kiểm tra các dòng giảm trừ");
         }
     }
 

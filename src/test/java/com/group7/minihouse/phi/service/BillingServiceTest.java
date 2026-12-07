@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -37,6 +38,7 @@ import com.group7.minihouse.shared.entity.ServiceRatePlan;
 import com.group7.minihouse.shared.entity.UtilityReadingPeriod;
 import com.group7.minihouse.shared.exception.BusinessException;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -725,6 +727,147 @@ class BillingServiceTest {
     }
 
     @Test
+    void themKhoanGiamTruVuotTong_tra409VaGiuKhoanCho() {
+        var fee = draftFee();
+        var contract = ContractFixtures.completeContract();
+        contract.getRoom().setProperty(property);
+        var charge = contractCharge(contract, "DISCOUNT", "3000000.01");
+        var rent = item(BillingService.ITEM_RENT, "1", "3000000");
+        BillingService.recompute(fee, List.of(rent));
+        stubRepairFees(List.of(fee));
+        when(itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(20)).thenReturn(List.of(rent));
+
+        var error = assertThrows(BusinessException.class, () -> service.addContractCharge(charge, 5, null));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        assertTrue(error.getMessage().startsWith("Giảm trừ vượt tổng tiền của phòng trong kỳ 2026-11"));
+        assertEquals(ContractCharge.PENDING, charge.getStatus());
+        assertMoney("3000000", fee.getTotalCalculatedAmount());
+        verify(itemRepo, never()).save(any());
+    }
+
+    @Test
+    void tinhKy_giuKhoanGiamTruVuotTongVaBaoPhongSoTien() {
+        var contract = stubContractForCalculation(period("DRAFT"));
+        var discount = contractCharge(contract, "DISCOUNT", "100000000");
+        when(chargeRepo.findByContractContractIdInAndStatusOrderByChargeId(any(), eq(ContractCharge.PENDING)))
+                .thenReturn(List.of(discount));
+
+        var result = service.calculate(10, null, null);
+
+        assertEquals(ContractCharge.PENDING, discount.getStatus());
+        assertTrue(result.warnings().stream().anyMatch(w -> contract.getRoom().getRoomCode().equals(w.roomCode())
+                && w.message().contains("100000000 đồng")));
+        var saved = ArgumentCaptor.forClass(CalculatedMonthlyFee.class);
+        verify(feeRepo).save(saved.capture());
+        var fee = saved.getValue();
+        assertEquals(fee.getRentAmount(), fee.getTotalCalculatedAmount());
+        assertTrue(fee.getTotalCalculatedAmount().signum() > 0);
+        verify(itemRepo, never()).save(org.mockito.ArgumentMatchers.argThat(i -> i.getSourceChargeId() != null));
+    }
+
+    @Test
+    void ghiKhoanMoi_khongChonKyNhapTruocThangTaoKhoan() {
+        var contract = ContractFixtures.completeContract();
+        contract.getRoom().setProperty(property);
+        var charge = contractCharge(contract, "DAMAGE", "120000");
+        charge.setCreatedAt(LocalDateTime.of(2026, 12, 1, 0, 0));
+        var oldFee = draftFee();
+        stubRepairFees(List.of(oldFee));
+
+        service.addContractCharge(charge, 5, null);
+
+        assertEquals(ContractCharge.PENDING, charge.getStatus());
+        verify(itemRepo, never()).save(any());
+        verify(repairFeeQuery).setParameter("month", "2026-12");
+        verify(em).createQuery(contains("p.monthYear >= :month"), eq(CalculatedMonthlyFee.class));
+    }
+
+    @Test
+    void tinhKy_boQuaKhoanMoiTaoDungDauThangSau() {
+        var contract = stubContractForCalculation(period("DRAFT"));
+        var charge = contractCharge(contract, "DAMAGE", "120000");
+        charge.setCreatedAt(LocalDateTime.of(2026, 12, 1, 0, 0));
+        when(chargeRepo.findByContractContractIdInAndStatusOrderByChargeId(any(), eq(ContractCharge.PENDING)))
+                .thenReturn(List.of(charge));
+
+        service.calculate(10, null, null);
+
+        assertEquals(ContractCharge.PENDING, charge.getStatus());
+        verify(itemRepo, never()).save(org.mockito.ArgumentMatchers.argThat(i -> i.getSourceChargeId() != null));
+    }
+
+    @Test
+    void huyKhoanTrongKyNhap_xoaDongVaTinhLaiTong() {
+        var fee = draftFee();
+        var charge = contractCharge(ContractFixtures.completeContract(), "DAMAGE", "120000");
+        var rent = item(BillingService.ITEM_RENT, "1", "3000000");
+        var line = item("Khoản phát sinh: Đền bộ khóa", "1", "120000");
+        line.setSourceChargeId(90);
+        line.setCalculatedFee(fee);
+        BillingService.recompute(fee, List.of(rent, line));
+        stubRepairFees(List.of());
+        when(itemRepo.findBySourceChargeId(90)).thenReturn(Optional.of(line));
+        when(itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(20)).thenReturn(List.of(rent, line));
+
+        service.removeContractCharge(charge);
+
+        var order = inOrder(em, itemRepo);
+        order.verify(em).lock(property, LockModeType.PESSIMISTIC_WRITE);
+        order.verify(em).refresh(fee.getBillingPeriod(), LockModeType.PESSIMISTIC_WRITE);
+        order.verify(itemRepo).findByCalculatedFeeCalculatedFeeIdOrderByDetailId(20);
+        order.verify(itemRepo).delete(line);
+        order.verify(itemRepo).flush();
+        assertMoney("3000000", fee.getTotalCalculatedAmount());
+        assertMoney("0", fee.getSurchargeAmount());
+    }
+
+    @Test
+    void huyKhoan_chanKyDaDuyetHoacDaCoHoaDonKeCaHoaDonDaHuy() {
+        var fee = draftFee();
+        var charge = contractCharge(ContractFixtures.completeContract(), "DAMAGE", "120000");
+        var line = item("Khoản phát sinh: Đền bộ khóa", "1", "120000");
+        line.setSourceChargeId(90);
+        line.setCalculatedFee(fee);
+        stubRepairFees(List.of());
+        when(itemRepo.findBySourceChargeId(90)).thenReturn(Optional.of(line));
+        fee.getBillingPeriod().setStatus("APPROVED");
+        var approved = assertThrows(BusinessException.class, () -> service.removeContractCharge(charge));
+
+        fee.getBillingPeriod().setStatus("DRAFT");
+        when(countQuery.getSingleResult()).thenReturn(1L);
+        var reopened = assertThrows(BusinessException.class, () -> service.removeContractCharge(charge));
+
+        assertEquals(HttpStatus.CONFLICT, approved.getStatus());
+        assertEquals(HttpStatus.CONFLICT, reopened.getStatus());
+        assertEquals("Khoản đã nằm trong kỳ đã duyệt/đã phát hành, hãy dùng Điều chỉnh tổng tiền của hóa đơn", approved.getMessage());
+        assertEquals(approved.getMessage(), reopened.getMessage());
+        verify(em).createQuery("select count(i) from Invoice i where i.calculatedFee.billingPeriod.billingPeriodId = :p", Long.class);
+        verify(itemRepo, never()).delete(any());
+    }
+
+    @Test
+    void huyKhoanThu_chanNeuTongConLaiBiAm() {
+        var fee = draftFee();
+        var charge = contractCharge(ContractFixtures.completeContract(), "DAMAGE", "120000");
+        var line = item("Khoản phát sinh: Đền bộ khóa", "1", "120000");
+        line.setSourceChargeId(90);
+        line.setCalculatedFee(fee);
+        var discount = item("Khoản phát sinh: Giảm trừ", "1", "-100000");
+        discount.setSourceChargeId(91);
+        BillingService.recompute(fee, List.of(line, discount));
+        stubRepairFees(List.of());
+        when(itemRepo.findBySourceChargeId(90)).thenReturn(Optional.of(line));
+        when(itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(20)).thenReturn(List.of(line, discount));
+
+        var error = assertThrows(BusinessException.class, () -> service.removeContractCharge(charge));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        assertMoney("20000", fee.getTotalCalculatedAmount());
+        verify(itemRepo, never()).delete(any());
+    }
+
+    @Test
     void khoanPhatSinhDaVaoKyNhap_chanSuaVaXoaDong() {
         var fee = draftFee();
         var line = item("Khoản phát sinh: Đền bộ khóa", "1", "120000");
@@ -747,6 +890,7 @@ class BillingServiceTest {
         charge.setType(type);
         charge.setDescription("Điều chỉnh khi nhận phòng");
         charge.setAmount(new BigDecimal(amount));
+        charge.setCreatedAt(LocalDateTime.of(2026, 11, 16, 10, 0));
         return charge;
     }
 

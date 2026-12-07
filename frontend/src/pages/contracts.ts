@@ -3,13 +3,14 @@ import { closingMeters } from '../ui/closingMeters';
 import { signedImageError, signedImagePicker, viewSignedImage } from '../ui/signedImage';
 import { contractTemplateField, manageContractTemplates } from './contractTemplates';
 import { contractCharges } from './contractCharges';
+import { invoiceMoney } from './invoiceStatementView';
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, ApiError, can, errText, Page } from '../lib/api';
 import { restoreVi } from '../lib/vi';
 import { date, dateTime, money, isoDay } from '../lib/format';
 import { loadLive } from '../data/live';
-import type { Contract, ContractAddendum, ContractDetail, ContractSignature, ContractSubmit, ContractVersion } from '../data/types';
+import type { Adjustment, Contract, ContractAddendum, ContractDetail, ContractSignature, ContractSubmit, ContractVersion } from '../data/types';
 import { tenantPicker } from '../ui/tenantPicker';
 import { primaryResidenceBox, primaryResidences, residentsBox, tempBadge } from '../ui/occupancy';
 import { addendumStatusBadge, confirmDialog, dl, emptyState, field, formError, input, openDialog, pageHead, plate, select, statusBadge, statusLabel, table, toast } from '../ui/kit';
@@ -17,7 +18,8 @@ import { addendumStatusBadge, confirmDialog, dl, emptyState, field, formError, i
 export const ADJ: Record<string, string> = {
   PRICE_CHANGE: 'Đổi giá thuê', DEPOSIT_CHANGE: 'Đổi tiền cọc', PAYMENT_SCHEDULE: 'Đổi chu kỳ và hạn trả', PAYMENT_TERMS: 'Sửa điều khoản thanh toán',
   UTILITY_TERMS: 'Sửa điều khoản điện nước', PDF_GENERATED: 'Tạo bản PDF', SIGNED: 'Ký hợp đồng', EXTENSION: 'Gia hạn', TENANT_CHANGE: 'Đổi người đứng tên',
-  ROOM_TRANSFER: 'Chuyển phòng', TERMINATED: 'Chấm dứt hợp đồng', CHARGE_SETTLED: 'Đã quyết toán khoản phát sinh',
+  ROOM_TRANSFER: 'Chuyển phòng', TERMINATED: 'Chấm dứt hợp đồng',
+  CHARGE_SETTLED: 'Khoản phát sinh đã tất toán', REPAIR_SETTLED: 'Sửa chữa đã tất toán',
 };
 
 export const PAYMENT_METHODS: Array<[string, string]> = [
@@ -153,7 +155,7 @@ async function openContract(id: number, reload: () => void): Promise<void> {
   if (!detail) return;
   const c = detail.contract;
   const path = `/api/contracts/${id}`;
-  const history = detail.adjustments.filter((a) => !(isNum(a.oldValue) && isNum(a.newValue) && Number(a.oldValue) === Number(a.newValue)));
+  const history = detail.adjustments.filter(visibleAdjustment);
   const live = c.status === 'ACTIVE' || c.status === 'EXPIRING_SOON';
   const draft = c.status === 'DRAFT';
   const canManage = can('LANDLORD', 'MANAGER');
@@ -182,7 +184,7 @@ async function openContract(id: number, reload: () => void): Promise<void> {
     ...(requested && c.openChangeRequest ? [h('section', null, h('h3', null, 'Yêu cầu sửa của khách'),
       dl([['Điều khoản muốn sửa', c.openChangeRequest.clauseText], ['Lý do', c.openChangeRequest.reason]]))] : []),
     status,
-    ...(canManage ? [contractCharges(path, occupying || c.status === 'TERMINATED')] : []),
+    ...(canManage ? [contractCharges(path)] : []),
     h('section', null, h('h3', null, 'Phiên bản'), contractVersions(path)),
     h('section', null, h('h3', null, 'Phụ lục'), contractAddenda(path, false, refresh)),
     ...(occupying ? [
@@ -192,7 +194,7 @@ async function openContract(id: number, reload: () => void): Promise<void> {
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Lịch sử thay đổi'),
       history.length
         ? h('ol', { class: 'timeline' }, ...history.map((a) => h('li', null, h('span', { class: 'pip' }),
-            h('div', null, h('b', null, ADJ[a.adjustmentType] ?? a.adjustmentType), h('span', null, `${a.oldValue ? fmtVal(a.oldValue) + ' → ' : ''}${fmtVal(a.newValue ?? '')} · ${dateTime(a.adjustedAt)}`)))))
+            h('div', null, h('b', null, ADJ[a.adjustmentType] ?? a.adjustmentType), h('span', null, adjustmentHistoryDetail(a))))))
         : h('p', { class: 'muted' }, 'Chưa có thay đổi nào.')),
   );
 
@@ -259,9 +261,20 @@ async function openContract(id: number, reload: () => void): Promise<void> {
   }
 }
 
-export const isNum = (v: string | null): v is string => v !== null && /^-?\d+(\.\d+)?$/.test(v);
+const isNum = (v: string | null): v is string => v !== null && /^-?\d+(\.\d+)?$/.test(v);
 /** Số trong lịch sử (3000000.00) hiện dạng 3.000.000; chữ và ngày giữ nguyên. */
-export const fmtVal = (v: string): string => (isNum(v) && v.replace(/[-.]/g, '').length >= 5 ? money(v) : v);
+const fmtVal = (v: string): string => (isNum(v) && v.replace(/[-.]/g, '').length >= 5 ? money(v) : v);
+const settledAdjustment = (a: Adjustment): boolean => a.adjustmentType === 'CHARGE_SETTLED' || a.adjustmentType === 'REPAIR_SETTLED';
+
+export function visibleAdjustment(a: Adjustment): boolean {
+  return settledAdjustment(a) || !(isNum(a.oldValue) && isNum(a.newValue) && Number(a.oldValue) === Number(a.newValue));
+}
+
+export function adjustmentHistoryDetail(a: Adjustment): string {
+  const time = dateTime(a.adjustedAt);
+  if (settledAdjustment(a)) return isNum(a.newValue) ? `${invoiceMoney(Number(a.newValue))} · ${time}` : time;
+  return `${a.oldValue ? fmtVal(a.oldValue) + ' → ' : ''}${fmtVal(a.newValue ?? '')} · ${time}`;
+}
 
 async function sendMsg(id: number): Promise<string> {
   const r = await api.post<unknown>(`/api/contracts/${id}/send`);

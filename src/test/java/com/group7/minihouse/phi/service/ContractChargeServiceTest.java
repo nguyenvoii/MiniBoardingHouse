@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -90,7 +91,8 @@ class ContractChargeServiceTest {
         assertEquals(LANDLORD.userId(), landlordCharge.createdBy());
         assertEquals(new BigDecimal("0.01"), landlordCharge.amount());
         verify(billing).addContractCharge(any(ContractCharge.class), eq(5), eq("127.0.0.1"));
-        verify(audit).log(eq(5), eq("CREATE_CONTRACT_CHARGE"), any(), eq("127.0.0.1"));
+        verify(audit).log(eq(5), eq("CREATE_CONTRACT_CHARGE"),
+                contains("(DAMAGE): Thay tay nắm cửa — 100000000 đồng"), eq("127.0.0.1"));
     }
 
     @Test
@@ -112,7 +114,7 @@ class ContractChargeServiceTest {
         contract.setStatus("DRAFT");
         assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.create(CONTRACT, request("100"), MANAGER, null)).getStatus());
-        contract.setStatus("TERMINATED");
+        contract.setStatus("ACTIVE");
         when(checkoutQuery.getSingleResult()).thenReturn(1L);
         assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.create(CONTRACT, request("100"), MANAGER, null)).getStatus());
@@ -120,17 +122,24 @@ class ContractChargeServiceTest {
     }
 
     @Test
-    void chiHuyKhoanChoVaLuuNguoiHuy() {
+    void tuChoiHopDongDaChamDutDuChuaHoanCoc() {
+        contract.setStatus("TERMINATED");
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.create(CONTRACT, request("100"), MANAGER, null));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        assertEquals("Hợp đồng đã chấm dứt: ghi bồi thường trong quyết toán trả phòng", error.getMessage());
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    void huyKhoanChoVaLuuNguoiHuy() {
         var charge = pendingCharge();
         when(repo.findByChargeIdAndContractContractId(CHARGE, CONTRACT)).thenReturn(Optional.of(charge));
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(BusinessException.class,
                 () -> service.cancel(CONTRACT, CHARGE, new CancelRequest("ngắn"), MANAGER, null)).getStatus());
         var reason = new CancelRequest("Hai bên đã thống nhất bỏ khoản này");
-        charge.setStatus(ContractCharge.BILLED);
-        assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
-                () -> service.cancel(CONTRACT, CHARGE, reason, MANAGER, null)).getStatus());
-        charge.setStatus(ContractCharge.PENDING);
-
         var cancelled = service.cancel(CONTRACT, CHARGE, reason, MANAGER, null);
 
         assertEquals(ContractCharge.CANCELLED, cancelled.status());
@@ -139,7 +148,27 @@ class ContractChargeServiceTest {
         assertEquals(LocalDateTime.now(CLOCK), cancelled.cancelledAt());
         assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.cancel(CONTRACT, CHARGE, reason, MANAGER, null)).getStatus());
-        verify(em, org.mockito.Mockito.times(3)).lock(contract.getRoom().getProperty(), LockModeType.PESSIMISTIC_WRITE);
+        verify(em, org.mockito.Mockito.times(2)).lock(contract.getRoom().getProperty(), LockModeType.PESSIMISTIC_WRITE);
+        verify(billing, never()).removeContractCharge(any());
+    }
+
+    @Test
+    void huyKhoanDaVaoKy_goDongVaGhiLyDoSauKhiKhoaKhuTro() {
+        var charge = pendingCharge();
+        charge.setStatus(ContractCharge.BILLED);
+        when(repo.findByChargeIdAndContractContractId(CHARGE, CONTRACT)).thenReturn(Optional.of(charge));
+        var reason = new CancelRequest("Đã thống nhất với khách sau khi kiểm tra");
+
+        var cancelled = service.cancel(CONTRACT, CHARGE, reason, MANAGER, "127.0.0.1");
+
+        assertEquals(ContractCharge.CANCELLED, cancelled.status());
+        assertEquals(MANAGER.userId(), cancelled.cancelledBy());
+        assertEquals(reason.reason(), cancelled.cancelReason());
+        assertEquals(LocalDateTime.now(CLOCK), cancelled.cancelledAt());
+        var order = inOrder(em, billing, audit);
+        order.verify(em).lock(contract.getRoom().getProperty(), LockModeType.PESSIMISTIC_WRITE);
+        order.verify(billing).removeContractCharge(charge);
+        order.verify(audit).log(eq(5), eq("CANCEL_CONTRACT_CHARGE"), contains(reason.reason()), eq("127.0.0.1"));
     }
 
     @Test
