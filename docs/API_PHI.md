@@ -140,7 +140,7 @@ Nguồn số lượng thật cho dịch vụ gửi xe và dịch vụ theo đầ
 
 ## 6. Thanh toán hóa đơn (UC85-88)
 
-Nhân viên thu ngân (LANDLORD, MANAGER, CASHIER). Cần đăng nhập để biết ai nhận tiền. Giao dịch chờ xác nhận được lưu ở trạng thái `FAILED` (DB chỉ có SUCCESS/FAILED/REVERSED) và chỉ cộng vào hóa đơn khi chuyển SUCCESS. Trả dư thì dùng chức năng thanh toán dư của Toàn.
+Nhân viên thu ngân (LANDLORD, MANAGER, CASHIER). Cần đăng nhập để biết ai nhận tiền. Giao dịch chờ xác nhận được lưu ở trạng thái `PENDING` (các trạng thái: SUCCESS, PENDING, FAILED, REVERSED, CANCELLED) và chỉ cộng vào hóa đơn khi chuyển SUCCESS. Trả dư thì dùng chức năng thanh toán dư của Toàn.
 
 | API | Mô tả |
 |---|---|

@@ -45,3 +45,21 @@ Tài liệu này ghi lại các lỗi đã xảy ra hoặc đã được xác mi
 - Finding chỉ được gọi là confirmed bug khi có tái hiện, log/data evidence hoặc test chứng minh.
 - Risk/design issue/business decision phải ghi nhãn riêng, không trộn với confirmed bug.
 - Sau mỗi nhóm audit phải tự-review: workflow nào chưa chạy thật, test nào chỉ kiểm tra mock, và pattern tương tự đã được tìm ở đâu.
+
+## RL-005 — Dùng `FAILED` và `REVERSED` để biểu diễn giao dịch đang chờ hoặc đã hủy
+
+- Mức độ: P1 — số liệu thu tiền và báo cáo sai ngữ nghĩa.
+- Tái hiện: khách tạo thanh toán QR; giao dịch được lưu `FAILED` dù chưa có lỗi gì (ghi chú trong `docs/API_PHI.md` từng nói rõ "DB chỉ có SUCCESS/FAILED/REVERSED"). Hủy giao dịch chờ cũng đi qua `REVERSED`, lẫn với hoàn tiền thật.
+- Root cause: CHECK constraint của DB chỉ có 3 giá trị nên code mượn `FAILED`/`REVERSED` cho trạng thái nghiệp vụ khác; mọi báo cáo và màn hình phải đoán nghĩa.
+- Khắc phục: patch 21 thêm `PENDING` và `CANCELLED`, chuyển dữ liệu cũ, thêm chỉ mục duy nhất cho mã giao dịch; service và UI dùng `PaymentStatuses`.
+- Verification: kịch bản `audit/e2e/payments-pending-flow.mjs`; patch chạy hai lần trên bản sao DB thật cho cùng số liệu; hai kịch bản cũ còn khẳng định `FAILED` đã được sửa thành `PENDING`.
+- Phòng tránh: không mượn giá trị trạng thái cho nghĩa khác; khi enum không đủ thì sửa schema bằng patch có kiểm số liệu trước và sau.
+- Còn mở: cách tính tổng thu thuần của báo cáo thanh toán (thành công trừ đảo) có thể trừ hai lần với khoản đảo thật; chưa có tái hiện nên chưa gọi là bug.
+
+## RL-006 — `USE [MiniBoardingHouseDB]` trong patch ghi vào DB thật
+
+- Mức độ: P1 — thay đổi schema ngoài ý muốn lên DB thật khi chỉ định thử trên DB tạm.
+- Tái hiện: chạy `db/patch_all.sql` với `-d <DB tạm>`; file này có dòng `USE [MiniBoardingHouseDB]` nên lệnh vẫn thực thi trên DB thật. Patch 01-05 và 20 cũng chứa dòng `USE`, và `patch_all.sql` gọi chúng bằng `:r`.
+- Root cause: tham số `-d` của `sqlcmd` bị câu lệnh `USE` bên trong script ghi đè.
+- Khắc phục (quy trình): chạy từng patch qua một script bọc, loại dòng `USE`, từ chối chạy nếu còn tên DB thật ngoài chú thích; dùng DB tên `MBH_P123_*`. Các cột của patch 19 đã vô tình được thêm vào DB thật trong một lần chạy sai và được giữ lại vì chỉ thêm cột, việc xóa bị coi là rủi ro hơn.
+- Phòng tránh: tìm dòng `USE [` trong patch trước khi chạy lên DB không phải đích; dùng DB tạm và so số liệu trước/sau; không dùng `patch_all.sql` để thử.

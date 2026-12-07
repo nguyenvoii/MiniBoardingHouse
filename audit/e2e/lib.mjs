@@ -53,6 +53,20 @@ export async function start(role = { identifier: 'admin@minihouse.local', passwo
   return { browser, ctx, page, token, raw, api, goto, loginApi, staffToken, status };
 }
 
+/** Đưa hợp đồng DRAFT qua luồng 2 bên (Task 6) tới ACTIVE: đủ nội dung -> gửi khách -> khách ký tại quầy -> chủ trọ ký. */
+export async function activateContract(api, contract, room, propertyId = 1) {
+  const prop = (await api('GET', '/api/chi/properties')).find((x) => x.propertyId === propertyId);
+  assert.ok(prop, `khu trọ ${propertyId}`);
+  await api('PUT', `/api/chi/properties/${propertyId}`, { propertyName: prop.propertyName, address: prop.address, totalFloors: prop.totalFloors, supportPhone: prop.supportPhone, landlordName: 'Nguyễn Văn Chủ', landlordAddress: '12 Nguyễn Trãi, Quận 1', landlordIdentityNumber: '079123456789', landlordPhone: '0901000111', houseRules: 'Giữ yên tĩnh sau 22h.' });
+  await api('POST', `/api/chi/furnishings/apply-standard/${room.roomId ?? room}`);
+  const tpl = (await api('GET', '/api/chi/contract-templates'))[0];
+  await api('PUT', `/api/contracts/${contract.contractId}/payment-terms`, { templateId: tpl.templateId, paymentMethod: 'BOTH' });
+  await api('PUT', `/api/contracts/${contract.contractId}/utility-terms`, { electricTerms: '3.500 đồng/kWh theo công tơ riêng', waterTerms: '15.000 đồng/m3 theo công tơ riêng' });
+  await api('POST', `/api/contracts/${contract.contractId}/submit`);
+  await api.sign(`/api/contracts/${contract.contractId}/sign-in-person`);
+  return api.sign(`/api/contracts/${contract.contractId}/landlord-sign`);
+}
+
 /** Fixture qua API (không phải bằng chứng E2E, chỉ dựng dữ liệu): phòng + khách + hợp đồng đã nhận phòng + hóa đơn đã phát hành. */
 export async function fixtureInvoice(api, { rent = 3000000, label = 'INV', tenant: existing = null, issueDate = null, dueDate = null, draftOnly = false } = {}) {
   const periods = await api('GET', '/api/meter-periods?propertyId=1');
@@ -65,16 +79,7 @@ export async function fixtureInvoice(api, { rent = 3000000, label = 'INV', tenan
   const ph = `09${tag}${String(Math.floor(Math.random() * 90) + 10)}`;
   const tenant = existing ?? await api('POST', '/api/chi/tenants', { fullName: `E2E Khách ${label} ${tag}`, phoneNumber: ph, identityNumber: `0${tag}${ph.slice(-4)}`, dob: '1995-01-01' });
   const contract = await api('POST', '/api/contracts', { roomId: room.roomId, tenantId: tenant.tenantId, startDate: `${month}-01`, endDate: `${y + 2}-12-31`, monthlyRentPrice: rent, depositAmount: rent, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000 });
-  // Hợp đồng phải đi hết luồng 2 bên (Task 6): đủ nội dung -> gửi khách -> khách ký tại quầy -> chủ trọ ký -> ACTIVE
-  const prop = await api('GET', '/api/chi/properties/default');
-  await api('PUT', '/api/chi/properties/1', { propertyName: prop.propertyName, address: prop.address, totalFloors: prop.totalFloors, supportPhone: prop.supportPhone, landlordName: 'Nguyễn Văn Chủ', landlordAddress: '12 Nguyễn Trãi, Quận 1', landlordIdentityNumber: '079123456789', landlordPhone: '0901000111', houseRules: 'Giữ yên tĩnh sau 22h.' });
-  await api('POST', `/api/chi/furnishings/apply-standard/${room.roomId}`);
-  const tpl = (await api('GET', '/api/chi/contract-templates'))[0];
-  await api('PUT', `/api/contracts/${contract.contractId}/payment-terms`, { templateId: tpl.templateId, paymentMethod: 'BOTH' });
-  await api('PUT', `/api/contracts/${contract.contractId}/utility-terms`, { electricTerms: '3.500 đồng/kWh theo công tơ riêng', waterTerms: '15.000 đồng/m3 theo công tơ riêng' });
-  await api('POST', `/api/contracts/${contract.contractId}/submit`);
-  await api.sign(`/api/contracts/${contract.contractId}/sign-in-person`);
-  await api.sign(`/api/contracts/${contract.contractId}/landlord-sign`);
+  await activateContract(api, contract, room);
   await api('POST', `/api/contracts/${contract.contractId}/deposit`, { amount: rent });
   await api('POST', '/api/chi/checkin-inspections', { roomId: room.roomId, tenantId: tenant.tenantId, contractId: contract.contractId, checkinDate: `${month}-01`, initialElectricMeter: 100, initialWaterMeter: 10, keyHandedCount: 2, furnishingsCondition: 'Phòng sạch', tenantConfirmed: true });
   const last = new Date(y, m, 0).getDate();

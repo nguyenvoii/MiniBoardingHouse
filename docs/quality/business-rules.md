@@ -4,15 +4,30 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 
 ## Nhận khách thuê phòng
 
-- Chủ trọ hoặc quản lý chọn khách, lập hợp đồng, bàn giao phòng rồi thu đủ cọc nếu hợp đồng có cọc. Khách tự ký trên màn hình, có thể ký và nhận tài khoản sau. Nguồn: `frontend/src/pages/checkin.ts`, `docs/KICH_BAN_KHACH_A.md`.
+- Thứ tự nhận khách: chọn phòng và khách, lập hợp đồng và ký hai bên, bàn giao phòng và thu cọc, rồi cấp tài khoản. Bàn giao chỉ làm được khi hợp đồng đã `ACTIVE`. Không còn "ký sau". Nguồn: `frontend/src/pages/checkin.ts`, mục Hợp đồng hai bên bên dưới.
 - Bước chọn khách chỉ hiển thị khách chưa có phòng đang thuê. Nguồn: `tenantPicker({ available: true })` trong `frontend/src/pages/checkin.ts`.
 - Chỉ phòng có trạng thái `VACANT` được chọn để lập hợp đồng; service cũng kiểm tra trạng thái và hợp đồng còn hiệu lực. Nguồn: `ContractService.create()`.
 - Hợp đồng phải có ngày kết thúc sau ngày bắt đầu; giá, cọc, chu kỳ và ngày đến hạn được kiểm tra ở service. Nguồn: `ContractService.create()` và `checkPricing()`.
-- Phòng chuyển sang `RENTED` khi lập hợp đồng. Biên bản bàn giao yêu cầu ghi tình trạng phòng và đồ đạc. Khi biên bản gắn hợp đồng, hợp đồng phải còn ghi nhận khách đang ở và khớp phòng, khách. Mỗi cặp hợp đồng và phòng có tối đa một biên bản. Khi trả phòng, dùng biên bản của phòng đang trả. Xác nhận của khách mặc định bỏ trống. Nguồn: `ContractService.create()`, `CheckinInspectionService`, `CheckoutService`.
+- Phòng chuyển sang `RENTED` khi hợp đồng thành `ACTIVE` (hai bên đã ký), không phải lúc lập nháp; hợp đồng nháp hoặc đang chờ ký vẫn giữ chỗ phòng (xem Hợp đồng hai bên). Biên bản bàn giao yêu cầu ghi tình trạng phòng và đồ đạc. Khi biên bản gắn hợp đồng, hợp đồng phải còn ghi nhận khách đang ở và khớp phòng, khách. Mỗi cặp hợp đồng và phòng có tối đa một biên bản. Khi trả phòng, dùng biên bản của phòng đang trả. Xác nhận của khách mặc định bỏ trống. Nguồn: `ContractService.create()`, `CheckinInspectionService`, `CheckoutService`.
 - Số điện và nước lúc nhận mặc định theo mốc gần nhất của từng công tơ, xét lần ghi chỉ số, biên bản trả phòng đã hoàn tất, lần nhận phòng trước và lần thay công tơ. Ngày thay chỉ lưu ngày nên ưu tiên số lúc lắp nếu trùng ngày ghi. Nếu chưa có lịch sử thì lấy số khởi đầu đã khai báo hoặc 0. Có thể sửa theo công tơ thực tế. Backend chặn số thấp hơn mốc có lịch sử và dùng số lúc lắp khi đã ghi nhận thay công tơ. Nguồn: `RoomMeterReferenceService`, `CheckinInspectionService`.
 - Cọc có thể thu nhiều lần; chưa thu đủ thì không thể hoàn tất nhận phòng. Nếu cọc bằng 0 thì không cần thu. Nguồn: `frontend/src/pages/checkin.ts`, `docs/KICH_BAN_KHACH_A.md`.
 - Tài khoản người thuê đăng nhập bằng số điện thoại và mật khẩu tạm chỉ hiện một lần khi cấp/cấp lại. Nguồn: tenant account service/UI và `docs/KICH_BAN_KHACH_A.md`.
 - Từ lúc lập hợp đồng, có thể mở lại hồ sơ ở màn Nhận khách theo phòng, tên khách hoặc mã hợp đồng. Màn nhận khách đọc biên bản, cọc, chữ ký và tài khoản đã lưu để mở bước cần làm. Nút Hoàn tất hiển thị tổng kết dựa trên các dữ liệu đã lưu. Nguồn: `frontend/src/pages/checkin.ts`.
+
+## Hợp đồng hai bên
+
+- Vòng đời: `DRAFT` (nhân viên soạn) -> `PENDING_TENANT_SIGN` (gửi khách; hệ thống tạo tài khoản khách và mật khẩu tạm nếu chưa có) -> `PENDING_LANDLORD_SIGN` (khách đã ký) -> `ACTIVE` (chủ trọ đã ký) -> `EXPIRING_SOON` -> `EXPIRED` -> `TERMINATED`. Khách yêu cầu sửa: `CHANGE_REQUESTED`, nhân viên sửa điều khoản thì sinh phiên bản mới và gửi lại. `CANCELLED` chỉ từ các trạng thái trước khi có hiệu lực, cần lý do từ 10 ký tự. Nguồn: `ContractLifecycle`, `ContractWorkflowService`.
+- Hợp đồng nháp không hiện cho khách. Khách ký từ xa hoặc ký tại quầy trên đúng phiên bản mới nhất; phiên bản và chữ ký từng bên được lưu (`contract_versions`, `contract_signatures`). Hợp đồng cũ đang hiệu lực trước patch 24 có phiên bản 1 và chữ ký loại `LEGACY`.
+- Bên cho thuê ký bởi `LANDLORD` hoặc `MANAGER`. `CASHIER` chỉ gửi khách và làm chứng ký tại quầy, không ký thay chủ trọ. Chữ ký lần hai bị chặn.
+- Gửi khách chỉ được khi đủ nội dung: thông tin bên cho thuê và nội quy ở khu trọ, mẫu hợp đồng, thiết bị phòng, phương thức thanh toán, điều khoản điện nước. Thiếu thì báo đúng mục còn thiếu.
+- Mỗi phòng chỉ có một hợp đồng chiếm phòng (nháp, chờ ký, đang hiệu lực...) tại một thời điểm; lập thêm bị từ chối (409), có chỉ mục duy nhất ở DB (patch 23). Danh sách phòng chiếm lấy từ `GET /api/contracts/occupied-room-ids`.
+- Mốc ngày thuộc hợp đồng, không thuộc khách: ngày bàn giao (`handover_date`), ngày kết thúc thực tế (`actual_end_date`). Ngày tạm trú của người ở cùng được kiểm tra theo mốc này.
+- Gia hạn và đổi giá không sửa trực tiếp hợp đồng đang hiệu lực mà tạo phụ lục (`contract_addenda`), cần đủ chữ ký hai bên mới có hiệu lực; hóa đơn tính tiền phòng theo phụ lục hiệu lực tại tháng đó (`ContractPricing.rentOn`). Hợp đồng quá hạn mà khách còn ở hiện cảnh báo số ngày quá hạn.
+
+## Trạng thái giao dịch thanh toán
+
+- `SUCCESS` đã thu. `PENDING` đang chờ xác nhận (QR, chuyển khoản, cổng thanh toán), chưa cộng vào hóa đơn. `FAILED` chỉ dùng cho lỗi thật. `REVERSED` đã hoàn/đảo. `CANCELLED` nhân viên hoặc khách hủy giao dịch chờ. Mã giao dịch không trùng (chỉ mục duy nhất có điều kiện). Dữ liệu cũ: giao dịch `FAILED` thuộc QR, cổng, chuyển khoản được chuyển thành `PENDING` ở patch 21. Nguồn: `PaymentStatuses`, patch 21.
+- Doanh thu tháng tính theo giao dịch `SUCCESS` (và các khoản thu đủ điều kiện) theo ngày thanh toán, không theo tháng hóa đơn. Báo cáo doanh thu có bộ nhớ đệm ngắn (mặc định 30 giây), nên số liệu có thể chậm vài chục giây sau khi thu tiền.
 
 ## Tạm trú
 
@@ -57,7 +72,10 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 - Chủ trọ quản lý đơn giá theo nhóm sự cố. Nhân viên và người thuê thấy các hạng mục đang niêm yết thuộc nhóm đang dùng. Một yêu cầu có thể chọn nhiều hạng mục cùng nhóm, hoặc chọn nhóm và mô tả sự cố ngoài bảng giá.
 - Nhật ký ghi người tạo phòng, có ghi kèm bộ nội thất chuẩn nếu được chọn, và người thêm, cập nhật hoặc đổi trạng thái hạng mục trong bảng giá sửa chữa.
 - Máy chủ tính dự kiến từ đơn giá niêm yết nhân số lượng, làm tròn từng dòng đến đồng. Yêu cầu lưu tên, đơn giá, đơn vị, số lượng và bên chịu phí mặc định tại thời điểm tạo. Yêu cầu ngoài bảng giá và yêu cầu cũ chưa có chi phí dự kiến.
-- Bên chịu phí là nhãn mặc định. Chi phí thực tế được nhập khi ghi kết quả xử lý. Việc báo sự cố không tự tạo khoản thu.
+- Bên chịu phí (`LANDLORD`, `TENANT`, `UNDECIDED`) mặc định theo bảng giá khi hoàn tất; đổi khác mặc định phải ghi lý do từ 10 ký tự. Chủ trọ hoặc quản lý đổi được cho đến khi đã xác nhận, kể cả khi yêu cầu đã đóng.
+- Chi phí thực tế nhập khi ghi kết quả xử lý. Khoản khách chịu chỉ vào hóa đơn khi `LANDLORD` hoặc `MANAGER` bấm xác nhận, với điều kiện bên chịu là khách, yêu cầu `RESOLVED` hoặc `CLOSED`, chi phí lớn hơn 0 và có hợp đồng chiếm phòng của đúng khách và phòng đó (không thì 409 và không ghi xác nhận). Báo sự cố, hoàn tất hay đóng không tự tạo khoản thu.
+- Khi xác nhận, hệ thống thêm một dòng "Sửa chữa: ..." (nằm ở phụ thu) vào bảng tính của kỳ `DRAFT` sớm nhất từ tháng xác nhận, chưa có hóa đơn. Kỳ đã duyệt hoặc đã phát hành không bao giờ bị sửa: khi đó khoản chờ kỳ sau hoặc quyết toán trả phòng (cộng vào đền bù, ghi dấu `REPAIR_SETTLED` để không tính lại). Mỗi yêu cầu chỉ có tối đa một dòng (chỉ mục duy nhất `source_request_id`); tính lại kỳ giữ dòng này.
+- Từ chối: chỉ khi `OPEN` hoặc `ASSIGNED`, lý do 10 đến 255 ký tự; khách thấy lý do; không phát sinh chi phí.
 
 ## Cần xác nhận trước khi thay đổi
 

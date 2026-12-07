@@ -93,7 +93,7 @@ const fd = await fixtureInvoice(api, { label: 'PV' });
 const tokD = await tenantToken(s, fd.tenant.tenantId);
 const qr = (await s.raw('POST', '/api/me/payments/qr', { invoiceId: fd.invoice.invoiceId, method: 'QR_CODE' }, tokD).then((r) => r.json())).data;
 const tx = qr.payment;
-assert.equal(tx.status, 'FAILED', 'giao dịch QR chờ xác nhận, chưa cộng vào hóa đơn');
+assert.equal(tx.status, 'PENDING', 'giao dịch QR chờ xác nhận, chưa cộng vào hóa đơn');
 assert.equal((await api('GET', `/api/invoices/${fd.invoice.invoiceId}`)).paidAmount, 0);
 await closeAll(); await goto('/billing'); await goto('/payments'); await page.waitForTimeout(1000);
 await page.getByPlaceholder(/Mã giao dịch hoặc mã hóa đơn/).fill(fd.invoice.invoiceCode);

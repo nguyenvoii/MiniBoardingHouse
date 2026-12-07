@@ -2,7 +2,7 @@
 // phân bổ điện nước chung, điều chỉnh dòng phí, bất thường, tổng hợp.
 import { start, assert, tag, log, base } from './lib.mjs';
 import { gotoMonth } from './lib2.mjs';
-import { tenantToken } from './lib.mjs';
+import { tenantToken, activateContract } from './lib.mjs';
 
 const s = await start();
 const { page, api, goto, status } = s;
@@ -37,6 +37,7 @@ const mkRoom = async (n) => {
   const ph = `09${tag}${50 + n}`;
   const tenant = await api('POST', '/api/chi/tenants', { fullName: `E2E Khách B${n} ${tag}`, phoneNumber: ph, identityNumber: `0${tag}${5000 + n}`, dob: '1995-01-01' });
   const contract = await api('POST', '/api/contracts', { roomId: room.roomId, tenantId: tenant.tenantId, startDate: `${month}-01`, endDate: `${y + 1}-12-31`, monthlyRentPrice: 3000000, depositAmount: 3000000, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000 });
+  await activateContract(api, contract, room, P);
   await api('POST', `/api/contracts/${contract.contractId}/deposit`, { amount: 3000000 });
   await api('POST', '/api/chi/checkin-inspections', { roomId: room.roomId, tenantId: tenant.tenantId, contractId: contract.contractId, checkinDate: `${month}-01`, initialElectricMeter: 100, initialWaterMeter: 10, keyHandedCount: 2, furnishingsCondition: 'Sạch', tenantConfirmed: true });
   return { room, tenant, contract };
