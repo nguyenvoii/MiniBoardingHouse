@@ -525,13 +525,14 @@ export function signPad<T>(path: string, title: string, done: (result: T) => voi
   const cancel = h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy');
   const send = async (form: FormData) => {
     saving = true;
-    try {
-      const result = await api.uploadForm<T>(path, form);
-      d.close();
-      toast('Đã lưu chữ ký');
-      done(result);
-    } finally { saving = false; }
+    let result: T;
+    try { result = await api.uploadForm<T>(path, form); } finally { saving = false; }
+    d.close();
+    toast('Đã lưu chữ ký');
+    window.setTimeout(() => done(result), 0); // lỗi của bước sau không được hiện như lỗi lưu chữ ký
   };
+  // Hộp thoại có thể bị đóng (Esc, nền, X) trong lúc đang gửi: lỗi phải hiện bằng toast chứ không vẽ vào DOM đã gỡ
+  const fail = (message: string, render: () => void) => { if (d.body.isConnected) render(); else toast(message, 'err'); };
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
     if (!dirty) { err.replaceChildren(formError('Hãy ký vào khung trước khi lưu.')); return; }
@@ -543,7 +544,7 @@ export function signPad<T>(path: string, title: string, done: (result: T) => voi
     if (options.versionNo !== undefined) form.append('versionNo', String(options.versionNo));
     if (picker) form.append('method', 'PAD');
     try { await send(form); }
-    catch (x) { err.replaceChildren(formError(contractError(x))); }
+    catch (x) { fail(contractError(x), () => err.replaceChildren(formError(contractError(x)))); }
   }));
 
   if (!picker) {
@@ -565,7 +566,7 @@ export function signPad<T>(path: string, title: string, done: (result: T) => voi
         const url = await api.blobUrl(`/api/contracts/${options.paperContractId}/pdf`);
         if (!url) throw new Error('Không tải được PDF hợp đồng.');
         tab.location.replace(url);
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        window.setTimeout(() => URL.revokeObjectURL(url), 600_000);
       } catch (e) {
         tab.close();
         paperError.replaceChildren(signedImageError(e));
@@ -594,7 +595,7 @@ export function signPad<T>(path: string, title: string, done: (result: T) => voi
     if (options.versionNo !== undefined) form.append('versionNo', String(options.versionNo));
     try { await send(form); }
     catch (e) {
-      paperError.replaceChildren(signedImageError(e));
+      fail(contractError(e), () => paperError.replaceChildren(signedImageError(e)));
       picker.input.disabled = false;
     }
   }));

@@ -259,13 +259,15 @@ function uploadInvoiceScan(path: string, done: () => void): void {
     error.replaceChildren();
     try {
       await api.upload(path, file);
-      d.close();
-      toast('Đã tải ảnh bản ký');
-      done();
     } catch (e) {
-      error.replaceChildren(signedImageError(e));
+      // Hộp thoại có thể đã bị đóng trong lúc gửi: lỗi phải hiện bằng toast chứ không vẽ vào DOM đã gỡ
+      if (d.body.isConnected) error.replaceChildren(signedImageError(e)); else toast(errText(e), 'err');
       picker.input.disabled = false;
+      return;
     }
+    d.close();
+    toast('Đã tải ảnh bản ký');
+    done();
   }));
 }
 

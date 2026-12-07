@@ -134,6 +134,11 @@ public class ContractController {
     @GetMapping("/api/contracts/{id}/pdf")
     @PreAuthorize(SIGNING_STAFF)
     public ResponseEntity<byte[]> pdf(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user) {
+        // Thu ngân chỉ cần PDF để in cho hai bên ký tại quầy: bản hợp đồng có CCCD/địa chỉ, nên chỉ cho khi đang chờ ký
+        boolean cashierOnly = user != null && !user.hasRole("LANDLORD") && !user.hasRole("MANAGER");
+        if (cashierOnly) {
+            service.requirePrintableForCashier(id);
+        }
         return pdfResponse(service.pdf(id, actor(user)), id);
     }
 

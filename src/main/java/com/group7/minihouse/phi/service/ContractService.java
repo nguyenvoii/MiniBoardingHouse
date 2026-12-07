@@ -398,6 +398,15 @@ public class ContractService {
 
     // ------------------------------------------------------------------ UC45: PDF
 
+    /** Thu ngân chỉ in hợp đồng đang chờ ký (ký tại quầy); các trạng thái khác chỉ chủ trọ và quản lý được tải. */
+    @Transactional(readOnly = true)
+    public void requirePrintableForCashier(Integer id) {
+        String status = load(id).getStatus();
+        if (!"PENDING_TENANT_SIGN".equals(status) && !"PENDING_LANDLORD_SIGN".equals(status)) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Thu ngân chỉ in được hợp đồng đang chờ ký");
+        }
+    }
+
     /** Tao noi dung PDF theo mau (khong luu file; moi lan tai se dung lai du lieu moi nhat). */
     @Transactional(readOnly = true) // SRS 13#11: GET khong ghi DB; pdf_contract_url duoc dat luc lap hop dong
     public byte[] pdf(Integer id, Integer actorId) {
