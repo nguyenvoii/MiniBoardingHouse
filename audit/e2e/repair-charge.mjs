@@ -109,7 +109,7 @@ try {
   const ticket = await data(resolved);
   assert.deepEqual([ticket.status, ticket.chargeTo, ticket.chargeConfirmed, Number(ticket.repairCost)], ['RESOLVED', 'TENANT', false, cost]);
   await resolve.waitFor({ state: 'hidden' });
-  const resolvedDetail = await openTicket(manager, description, 'Hoàn thành');
+  const resolvedDetail = await openTicket(manager, description, 'Chờ xác nhận hoàn tất');
   await visible(resolvedDetail, `${amount(cost)} ₫`);
   await screenshot(manager, '04-hoan-thanh');
   const closed = response(manager, 'PATCH', `${requestPath}/close`);

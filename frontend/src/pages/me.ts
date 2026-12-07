@@ -306,6 +306,8 @@ interface MyTicket extends MaintenanceCharge { requestId: number; roomCode: stri
 
 function repairChargeNote(t: MyTicket): string | null {
   if (t.status === 'REJECTED') return t.rejectReason ? `Lý do từ chối: ${t.rejectReason}` : null;
+  // Chỉ nói về ai chịu phí khi đã sửa xong và có chi phí thật; trước đó ghi chú còn sớm và có thể đổi
+  if (!['RESOLVED', 'CLOSED'].includes(t.status) || !(Number(t.repairCost) > 0)) return null;
   if (t.chargeTo === 'LANDLORD') return 'Chủ trọ chịu';
   if (t.chargeTo !== 'TENANT') return null;
   if (!t.chargeConfirmed) return 'Chờ chủ trọ xác nhận chi phí';
@@ -337,7 +339,7 @@ export async function meSupportPage(view: HTMLElement): Promise<void> {
           h('div', { class: 'inv-top' }, h('b', null, SUPPORT_CATEGORIES.find((c) => c[0] === t.category)?.[1] ?? t.category), maintenanceStatusBadge(t.status)),
           h('span', null, t.description),
           h('span', { class: 'muted' }, `Phòng ${t.roomCode} · ${dateTime(t.createdAt)}`),
-          repairEstimate(t.pricedItems, t.estimatedCost),
+          t.status === 'REJECTED' ? null : repairEstimate(t.pricedItems, t.estimatedCost),
           t.repairCost != null ? h('span', null, `Chi phí thực tế ${invoiceMoney(t.repairCost)}`) : null,
           chargeNote ? h('span', null, chargeNote) : null,
           t.log?.resolutionNotes ? h('span', { class: 'muted' }, `Kết quả: ${t.log.resolutionNotes}`) : null,

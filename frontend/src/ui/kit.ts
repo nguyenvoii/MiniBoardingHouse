@@ -136,7 +136,9 @@ export function statusBadge(code: string | null | undefined): HTMLElement {
   return h('span', { class: `st ${d.tone}` }, icon(d.icon, 14), d.label);
 }
 
-export function maintenanceStatusBadge(code: string): HTMLElement {
+/** Khách thấy "Hoàn thành" cho cả RESOLVED và CLOSED; nhân viên cần tách RESOLVED (còn phải bấm Xác nhận hoàn tất). */
+export function maintenanceStatusBadge(code: string, staff = false): HTMLElement {
+  if (staff && code === 'RESOLVED') return h('span', { class: 'st wait' }, icon('check', 14), 'Chờ xác nhận hoàn tất');
   return statusBadge(code === 'CLOSED' ? 'RESOLVED' : code);
 }
 

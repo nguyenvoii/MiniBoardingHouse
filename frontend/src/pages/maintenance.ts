@@ -1,7 +1,7 @@
 import { showPhotos } from '../ui/photo';
 import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
-import { api, can, errText, loadSession, Page, PROPERTY_ID } from '../lib/api';
+import { ApiError, api, can, errText, loadSession, Page, PROPERTY_ID } from '../lib/api';
 import { dateTime, money } from '../lib/format';
 import type { Invoice, MaintenanceCharge, Staff } from '../data/types';
 import { invoiceMoney } from './invoices';
@@ -15,7 +15,8 @@ interface Ticket extends MaintenanceCharge {
 }
 interface Category { categoryId: number; categoryCode: string; categoryName: string; categoryType: string; active?: boolean; isActive?: boolean }
 
-const TICKET_STATUSES = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'REJECTED'];
+const TICKET_STATUSES = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED', 'REJECTED'];
+const STAFF_FILTER_LABEL: Record<string, string> = { RESOLVED: 'Chờ xác nhận hoàn tất', CLOSED: 'Hoàn thành' };
 const CHARGE_LABEL: Record<MaintenanceCharge['chargeTo'], string> = {
   LANDLORD: 'Chủ trọ chịu', TENANT: 'Khách chịu', UNDECIDED: 'Chưa quyết',
 };
@@ -32,25 +33,28 @@ export async function maintenancePage(view: HTMLElement): Promise<void> {
   const holder = h('div');
   const cats = await api.get<Category[]>('/api/incident-categories?type=INCIDENT');
   const catName = (code: string) => cats.find((c) => c.categoryCode === code)?.categoryName ?? code;
-  const status = select([['', 'Mọi trạng thái'], ...TICKET_STATUSES.map((code): [string, string] => [code, statusLabel(code)])], '', { 'aria-label': 'Lọc theo trạng thái sự cố' });
+  const status = select([['', 'Mọi trạng thái'], ...TICKET_STATUSES.map((code): [string, string] => [code, STAFF_FILTER_LABEL[code] ?? statusLabel(code)])], '', { 'aria-label': 'Lọc theo trạng thái sự cố' });
   const tickets = (code: string) => api.get<Page<Ticket>>(`/api/maintenance-requests?status=${code}&size=100`);
   const load = async () => {
     const selected = state.status;
-    const pages = await Promise.all((selected === 'RESOLVED' ? ['RESOLVED', 'CLOSED'] : [selected]).map(tickets));
+    const page = await tickets(selected);
     if (selected !== state.status) return;
-    const rows = pages.flatMap((p) => p.items).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100);
+    const rows = page.items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100);
     holder.replaceChildren(table<Ticket>([
       { key: 'd', label: 'Gửi lúc', render: (t) => dateTime(t.createdAt), sort: (a, b) => a.createdAt.localeCompare(b.createdAt) },
       { key: 'r', label: 'Phòng', render: (t) => plate(t.roomCode) },
       { key: 'c', label: 'Loại sự cố', render: (t) => catName(t.category) },
       { key: 'n', label: 'Mô tả', render: (t) => t.description.length > 60 ? t.description.slice(0, 60) + '…' : t.description },
       { key: 'p', label: 'Mức độ', render: (t) => (t.priority === 'URGENT' ? h('span', { class: 'st danger' }, icon('alert', 14), PRIORITY[t.priority]) : PRIORITY[t.priority] ?? t.priority) },
-      { key: 's', label: 'Trạng thái', render: (t) => maintenanceStatusBadge(t.status) },
+      { key: 's', label: 'Trạng thái', render: (t) => maintenanceStatusBadge(t.status, true) },
       { key: 'a', label: 'Người xử lý', render: (t) => t.log?.assignedStaffName ?? '–' },
     ], rows, { onRow: (t) => openTicket(t, catName(t.category), refresh),
       empty: emptyState('Chưa có yêu cầu sửa chữa', 'Người thuê gửi sự cố từ ứng dụng, hoặc bạn tạo giúp khách bằng nút Tạo yêu cầu.') }));
   };
-  const refresh = () => void load().catch((e) => toast(errText(e), 'err'));
+  const refresh = () => void load().catch((e) => {
+    toast(errText(e), 'err');
+    holder.replaceChildren(formError(`Không tải được danh sách: ${errText(e)}`)); // không để bảng cũ trông như dữ liệu của bộ lọc mới
+  });
   status.addEventListener('change', () => { state.status = status.value; refresh(); });
   view.replaceChildren(
     pageHead('Sửa chữa', 'Sự cố người thuê báo: phân công, theo dõi, ghi chi phí và đóng.', [h('button', { class: 'btn', onclick: () => openRepairForm(false, refresh) }, icon('plus', 16), 'Tạo yêu cầu')]),
@@ -67,7 +71,7 @@ async function openTicket(t: Ticket, catLabel: string, reload: () => void): Prom
   };
   showCharge(t);
   mount(d.body,
-    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(t.roomCode, 'lg'), maintenanceStatusBadge(t.status), t.priority === 'URGENT' ? h('span', { class: 'st danger' }, icon('alert', 14), 'Khẩn cấp') : null),
+    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(t.roomCode, 'lg'), maintenanceStatusBadge(t.status, true), t.priority === 'URGENT' ? h('span', { class: 'st danger' }, icon('alert', 14), 'Khẩn cấp') : null),
     h('dl', { class: 'dl' }, h('dt', null, 'Loại'), h('dd', null, catLabel), h('dt', null, 'Người báo'), h('dd', null, t.tenantName ?? '–'), h('dt', null, 'Gửi lúc'), h('dd', null, dateTime(t.createdAt)),
       h('dt', null, 'Người xử lý'), h('dd', null, t.log?.assignedStaffName ?? 'Chưa phân công'), h('dt', null, 'Chi phí thực tế'), h('dd', null, t.repairCost != null ? invoiceMoney(t.repairCost) : '–'),
       t.status === 'REJECTED' && t.rejectReason ? h('dt', null, 'Lý do từ chối') : null,
@@ -107,6 +111,13 @@ async function openTicket(t: Ticket, catLabel: string, reload: () => void): Prom
   d.foot.append(...foot);
 }
 
+/** Ticket đã bị người khác đổi (409): hiện lỗi rồi tải lại để nút/trạng thái khớp dữ liệu thật. */
+async function resyncOnConflict(e: unknown, t: Ticket, updated: (ticket: Ticket) => void): Promise<void> {
+  if (!(e instanceof ApiError) || e.status !== 409) return;
+  toast(errText(e), 'err');
+  try { updated(await api.get<Ticket>(`/api/maintenance-requests/${t.requestId}`)); } catch (err) { toast(errText(err), 'err'); }
+}
+
 function showTicketCharge(root: HTMLElement, t: Ticket, updated: (ticket: Ticket) => void): void {
   const err = h('div');
   const canManage = can('LANDLORD', 'MANAGER');
@@ -124,7 +135,7 @@ function showTicketCharge(root: HTMLElement, t: Ticket, updated: (ticket: Ticket
       err.replaceChildren();
       edit.disabled = true;
       try { updated(await api.post<Ticket>(`/api/maintenance/${t.requestId}/confirm-charge`)); }
-      catch (e) { err.replaceChildren(formError(errText(e))); }
+      catch (e) { err.replaceChildren(formError(errText(e))); await resyncOnConflict(e, t, updated); }
       finally { edit.disabled = false; }
     }));
     root.append(h('div', { style: 'margin-top:8px' }, confirm));
@@ -162,8 +173,10 @@ function editTicketCharge(t: Ticket, updated: (ticket: Ticket) => void): void {
       const saved = await api.put<Ticket>(`/api/maintenance/${t.requestId}/charge`, { chargeTo: payer.value, reason: note });
       d.foot.inert = true;
       d.close(); updated(saved); toast('Đã cập nhật bên chịu phí');
-    } catch (e) { err.replaceChildren(formError(errText(e))); }
-    finally { payer.disabled = false; reason.disabled = false; }
+    } catch (e) {
+      err.replaceChildren(formError(errText(e)));
+      if (e instanceof ApiError && e.status === 409) { d.close(); await resyncOnConflict(e, t, updated); }
+    } finally { payer.disabled = false; reason.disabled = false; }
   }));
 }
 
