@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 27 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 28 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -358,6 +358,24 @@ CREATE TABLE [contract_change_requests] (
     [resolved_at] DATETIME2 NULL
 );
 
+-- Khoản phát sinh một lần theo hợp đồng
+CREATE TABLE [contract_charges] (
+    [charge_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [contract_id] INT NOT NULL CONSTRAINT FK_contract_charges_contract REFERENCES [rental_contracts]([contract_id]),
+    [charge_type] VARCHAR(20) NOT NULL CONSTRAINT CK_contract_charges_type
+        CHECK ([charge_type] IN ('DAMAGE', 'LOST_ITEM', 'CLEANING', 'OTHER', 'DISCOUNT')),
+    [description] NVARCHAR(200) NOT NULL,
+    [amount] DECIMAL(18,2) NOT NULL CONSTRAINT CK_contract_charges_amount CHECK ([amount] > 0),
+    [note] NVARCHAR(255) NULL,
+    [status] VARCHAR(12) NOT NULL CONSTRAINT DF_contract_charges_status DEFAULT 'PENDING'
+        CONSTRAINT CK_contract_charges_status CHECK ([status] IN ('PENDING', 'BILLED', 'CANCELLED')),
+    [created_by] INT NOT NULL CONSTRAINT FK_contract_charges_created_by REFERENCES [users]([user_id]),
+    [created_at] DATETIME2 NOT NULL CONSTRAINT DF_contract_charges_created_at DEFAULT SYSDATETIME(),
+    [cancelled_by] INT NULL CONSTRAINT FK_contract_charges_cancelled_by REFERENCES [users]([user_id]),
+    [cancelled_at] DATETIME2 NULL,
+    [cancel_reason] NVARCHAR(255) NULL
+);
+
 -- 19. Lịch sử điều chỉnh hợp đồng (Đổi giá, Đổi người...)
 CREATE TABLE [contract_adjustments] (
     [adjustment_id] INT IDENTITY(1,1) PRIMARY KEY,
@@ -521,11 +539,12 @@ CREATE TABLE [calculated_monthly_fees] (
 CREATE TABLE [fee_item_details] (
     [detail_id] INT IDENTITY(1,1) PRIMARY KEY,
     [calculated_fee_id] INT NOT NULL FOREIGN KEY REFERENCES [calculated_monthly_fees]([calculated_fee_id]) ON DELETE CASCADE,
-    [item_name] NVARCHAR(100) NOT NULL, -- Tiền phòng, Điện, Nước, Internet, Gửi xe 2 chiếc, Phụ thu...
+    [item_name] NVARCHAR(220) NOT NULL, -- Tiền phòng, Điện, Nước, Internet, Gửi xe 2 chiếc, Phụ thu...
     [quantity] DECIMAL(10,2) NOT NULL DEFAULT 1,
     [unit_price] DECIMAL(18,2) NOT NULL,
     [subtotal] DECIMAL(18,2) NOT NULL,
-    [source_request_id] INT NULL
+    [source_request_id] INT NULL,
+    [source_charge_id] INT NULL CONSTRAINT FK_fee_item_details_source_charge REFERENCES [contract_charges]([charge_id])
 );
 
 -- 33. Hóa đơn tiền phòng hàng tháng (Issued Invoices)
@@ -938,6 +957,8 @@ CREATE UNIQUE INDEX UX_users_email ON [users] ([email]) WHERE [email] IS NOT NUL
 CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_number] IS NOT NULL;
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
 CREATE UNIQUE INDEX UX_fee_item_source_request ON [fee_item_details] ([source_request_id]) WHERE [source_request_id] IS NOT NULL;
+CREATE UNIQUE INDEX UX_fee_item_source_charge ON [fee_item_details] ([source_charge_id]) WHERE [source_charge_id] IS NOT NULL;
+CREATE INDEX IX_contract_charges_contract ON [contract_charges] ([contract_id], [status], [charge_id]);
 -- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
 CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
     ON [rental_contracts] ([room_id])
@@ -1006,7 +1027,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 27), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 28), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -1898,6 +1919,74 @@ END CATCH;
 GO
 GO
 
+-- ---- patch_28_contract_charges.sql
+-- Khoản phát sinh một lần theo hợp đồng.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    IF OBJECT_ID(N'dbo.contract_charges', N'U') IS NULL
+    BEGIN
+        CREATE TABLE dbo.contract_charges (
+            charge_id INT IDENTITY(1,1) PRIMARY KEY,
+            contract_id INT NOT NULL CONSTRAINT FK_contract_charges_contract REFERENCES dbo.rental_contracts(contract_id),
+            charge_type VARCHAR(20) NOT NULL CONSTRAINT CK_contract_charges_type
+                CHECK (charge_type IN ('DAMAGE', 'LOST_ITEM', 'CLEANING', 'OTHER', 'DISCOUNT')),
+            description NVARCHAR(200) NOT NULL,
+            amount DECIMAL(18,2) NOT NULL CONSTRAINT CK_contract_charges_amount CHECK (amount > 0),
+            note NVARCHAR(255) NULL,
+            status VARCHAR(12) NOT NULL CONSTRAINT DF_contract_charges_status DEFAULT 'PENDING'
+                CONSTRAINT CK_contract_charges_status CHECK (status IN ('PENDING', 'BILLED', 'CANCELLED')),
+            created_by INT NOT NULL CONSTRAINT FK_contract_charges_created_by REFERENCES dbo.users(user_id),
+            created_at DATETIME2 NOT NULL CONSTRAINT DF_contract_charges_created_at DEFAULT SYSDATETIME(),
+            cancelled_by INT NULL CONSTRAINT FK_contract_charges_cancelled_by REFERENCES dbo.users(user_id),
+            cancelled_at DATETIME2 NULL,
+            cancel_reason NVARCHAR(255) NULL
+        );
+    END;
+
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.contract_charges')
+                   AND name = N'IX_contract_charges_contract')
+        CREATE INDEX IX_contract_charges_contract ON dbo.contract_charges (contract_id, status, charge_id);
+
+    -- Giữ đủ 200 ký tự mô tả và tiền tố trên phiếu đã phát hành.
+    IF COL_LENGTH(N'dbo.fee_item_details', N'item_name') < 440
+        ALTER TABLE dbo.fee_item_details ALTER COLUMN item_name NVARCHAR(220) NOT NULL;
+
+    IF COL_LENGTH(N'dbo.fee_item_details', N'source_charge_id') IS NULL
+        ALTER TABLE dbo.fee_item_details ADD source_charge_id INT NULL;
+
+    DECLARE @feeItemTable INT = OBJECT_ID(N'dbo.fee_item_details', N'U');
+    IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE parent_object_id = @feeItemTable
+                   AND name = N'FK_fee_item_details_source_charge')
+        EXEC sys.sp_executesql N'ALTER TABLE dbo.fee_item_details WITH CHECK
+            ADD CONSTRAINT FK_fee_item_details_source_charge FOREIGN KEY (source_charge_id)
+            REFERENCES dbo.contract_charges(charge_id);';
+
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = @feeItemTable
+                   AND name = N'UX_fee_item_source_charge')
+        EXEC sys.sp_executesql N'CREATE UNIQUE INDEX UX_fee_item_source_charge
+            ON dbo.fee_item_details (source_charge_id) WHERE source_charge_id IS NOT NULL;';
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -1995,7 +2084,7 @@ GO
 
 -- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql, các patch và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, patch 01 đến 28 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). 36 phòng, 46 khách, 36 hợp đồng

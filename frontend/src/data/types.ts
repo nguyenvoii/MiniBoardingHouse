@@ -19,7 +19,10 @@ export interface MaintenanceCharge {
   billed: boolean;
   repairCost: number | null;
 }
-export interface FeeItem { detailId: number; itemName: string; quantity: number; unitPrice: number; subtotal: number }
+export interface FeeItem {
+  detailId: number; itemName: string; quantity: number; unitPrice: number; subtotal: number;
+  sourceRequestId?: number | null; sourceChargeId?: number | null;
+}
 export interface Fee {
   calculatedFeeId: number; roomId: number; roomCode: string; contractId: number; tenantName: string;
   rentAmount: number; electricAmount: number; waterAmount: number; serviceAmount: number; surchargeAmount: number;

@@ -46,6 +46,12 @@ public class MeterGridService {
         if (request.rows().size() > MAX_ROWS) {
             throw new BusinessException("Chỉ được lưu tối đa 200 dòng mỗi lần");
         }
+        if (request.rows().stream().filter(java.util.Objects::nonNull).map(BulkRow::roomId)
+                .filter(java.util.Objects::nonNull).distinct().count()
+                < request.rows().stream().filter(java.util.Objects::nonNull).map(BulkRow::roomId)
+                .filter(java.util.Objects::nonNull).count()) {
+            throw new BusinessException("Một phòng chỉ được xuất hiện một lần trong mỗi lần lưu");
+        }
         if (actor == null) {
             throw new BusinessException(HttpStatus.UNAUTHORIZED, "Cần đăng nhập để ghi nhận người nhập chỉ số");
         }

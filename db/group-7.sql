@@ -345,6 +345,24 @@ CREATE TABLE [contract_change_requests] (
     [resolved_at] DATETIME2 NULL
 );
 
+-- Khoản phát sinh một lần theo hợp đồng
+CREATE TABLE [contract_charges] (
+    [charge_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [contract_id] INT NOT NULL CONSTRAINT FK_contract_charges_contract REFERENCES [rental_contracts]([contract_id]),
+    [charge_type] VARCHAR(20) NOT NULL CONSTRAINT CK_contract_charges_type
+        CHECK ([charge_type] IN ('DAMAGE', 'LOST_ITEM', 'CLEANING', 'OTHER', 'DISCOUNT')),
+    [description] NVARCHAR(200) NOT NULL,
+    [amount] DECIMAL(18,2) NOT NULL CONSTRAINT CK_contract_charges_amount CHECK ([amount] > 0),
+    [note] NVARCHAR(255) NULL,
+    [status] VARCHAR(12) NOT NULL CONSTRAINT DF_contract_charges_status DEFAULT 'PENDING'
+        CONSTRAINT CK_contract_charges_status CHECK ([status] IN ('PENDING', 'BILLED', 'CANCELLED')),
+    [created_by] INT NOT NULL CONSTRAINT FK_contract_charges_created_by REFERENCES [users]([user_id]),
+    [created_at] DATETIME2 NOT NULL CONSTRAINT DF_contract_charges_created_at DEFAULT SYSDATETIME(),
+    [cancelled_by] INT NULL CONSTRAINT FK_contract_charges_cancelled_by REFERENCES [users]([user_id]),
+    [cancelled_at] DATETIME2 NULL,
+    [cancel_reason] NVARCHAR(255) NULL
+);
+
 -- 19. Lịch sử điều chỉnh hợp đồng (Đổi giá, Đổi người...)
 CREATE TABLE [contract_adjustments] (
     [adjustment_id] INT IDENTITY(1,1) PRIMARY KEY,
@@ -508,11 +526,12 @@ CREATE TABLE [calculated_monthly_fees] (
 CREATE TABLE [fee_item_details] (
     [detail_id] INT IDENTITY(1,1) PRIMARY KEY,
     [calculated_fee_id] INT NOT NULL FOREIGN KEY REFERENCES [calculated_monthly_fees]([calculated_fee_id]) ON DELETE CASCADE,
-    [item_name] NVARCHAR(100) NOT NULL, -- Tiền phòng, Điện, Nước, Internet, Gửi xe 2 chiếc, Phụ thu...
+    [item_name] NVARCHAR(220) NOT NULL, -- Tiền phòng, Điện, Nước, Internet, Gửi xe 2 chiếc, Phụ thu...
     [quantity] DECIMAL(10,2) NOT NULL DEFAULT 1,
     [unit_price] DECIMAL(18,2) NOT NULL,
     [subtotal] DECIMAL(18,2) NOT NULL,
-    [source_request_id] INT NULL
+    [source_request_id] INT NULL,
+    [source_charge_id] INT NULL CONSTRAINT FK_fee_item_details_source_charge REFERENCES [contract_charges]([charge_id])
 );
 
 -- 33. Hóa đơn tiền phòng hàng tháng (Issued Invoices)
@@ -925,6 +944,8 @@ CREATE UNIQUE INDEX UX_users_email ON [users] ([email]) WHERE [email] IS NOT NUL
 CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_number] IS NOT NULL;
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
 CREATE UNIQUE INDEX UX_fee_item_source_request ON [fee_item_details] ([source_request_id]) WHERE [source_request_id] IS NOT NULL;
+CREATE UNIQUE INDEX UX_fee_item_source_charge ON [fee_item_details] ([source_charge_id]) WHERE [source_charge_id] IS NOT NULL;
+CREATE INDEX IX_contract_charges_contract ON [contract_charges] ([contract_id], [status], [charge_id]);
 -- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
 CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
     ON [rental_contracts] ([room_id])

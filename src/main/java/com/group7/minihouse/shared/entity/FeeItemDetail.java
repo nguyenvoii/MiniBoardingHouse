@@ -19,7 +19,7 @@ public class FeeItemDetail {
     @JoinColumn(name = "calculated_fee_id", nullable = false)
     private CalculatedMonthlyFee calculatedFee;
 
-    @Column(name = "item_name", nullable = false, length = 100)
+    @Column(name = "item_name", nullable = false, length = 220)
     private String itemName;
 
     @Column(name = "quantity", nullable = false, precision = 10, scale = 2)
@@ -33,6 +33,9 @@ public class FeeItemDetail {
 
     @Column(name = "source_request_id")
     private Integer sourceRequestId;
+
+    @Column(name = "source_charge_id")
+    private Integer sourceChargeId;
 
     public FeeItemDetail() {}
 
@@ -56,5 +59,8 @@ public class FeeItemDetail {
 
     public Integer getSourceRequestId() { return sourceRequestId; }
     public void setSourceRequestId(Integer sourceRequestId) { this.sourceRequestId = sourceRequestId; }
+
+    public Integer getSourceChargeId() { return sourceChargeId; }
+    public void setSourceChargeId(Integer sourceChargeId) { this.sourceChargeId = sourceChargeId; }
 
 }

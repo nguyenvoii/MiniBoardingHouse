@@ -3,6 +3,7 @@ package com.group7.minihouse.viet.service;
 import static com.group7.minihouse.viet.service.VietSupport.nz;
 
 import com.group7.minihouse.phi.service.BillingService;
+import com.group7.minihouse.phi.service.ContractChargeService;
 import com.group7.minihouse.shared.dto.PageResponse;
 import com.group7.minihouse.shared.entity.CheckoutInspection;
 import com.group7.minihouse.shared.entity.CheckoutRequest;
@@ -68,13 +69,14 @@ public class CheckoutService {
     private final ContractEndService endService;
     private final MeterReadingService meterService;
     private final BillingService billingService;
+    private final ContractChargeService chargeService;
 
     public CheckoutService(CheckoutRequestRepository checkoutRepository,
                            CheckoutInspectionRepository inspectionRepository,
                            DepositRefundVoucherRepository voucherRepository, TenantRoomResolver tenantRoomResolver,
                            ActorResolver actorResolver, DebtService debtService,
                            ContractEndService endService, MeterReadingService meterService,
-                           BillingService billingService) {
+                           BillingService billingService, ContractChargeService chargeService) {
         this.meterService = meterService;
         this.checkoutRepository = checkoutRepository;
         this.inspectionRepository = inspectionRepository;
@@ -84,6 +86,7 @@ public class CheckoutService {
         this.debtService = debtService;
         this.endService = endService;
         this.billingService = billingService;
+        this.chargeService = chargeService;
     }
 
     // ---------- UC101: tiep nhan yeu cau ----------
@@ -285,8 +288,10 @@ public class CheckoutService {
                 .filter(v -> "REFUNDED".equals(v.getStatus())).orElse(null);
         BigDecimal repair = refunded == null ? billingService.unbilledRepairTotal(contractId)
                 : billingService.settledRepairTotal(contractId);
+        BigDecimal charges = refunded == null ? chargeService.unbilledTotal(contractId)
+                : chargeService.settledTotal(contractId);
         BigDecimal damage = inspectionRepository.findByCheckout_CheckoutId(id)
-                .map(i -> nz(i.getDamageCompensationAmount())).orElse(BigDecimal.ZERO).add(repair);
+                .map(i -> nz(i.getDamageCompensationAmount())).orElse(BigDecimal.ZERO).add(repair).add(charges);
         // Chỉ hoàn phần cọc ĐÃ THU (phiếu thu cọc của hợp đồng), không phải số ghi trên hợp đồng
         BigDecimal contractDeposit = nz(c.getContract().getDepositAmount());
         BigDecimal depositCollected = DepositLedger.collected(em, contractId);
@@ -310,6 +315,9 @@ public class CheckoutService {
         invoices.forEach(i -> items.add(new SettlementItem(i.invoiceCode(), i.remainingAmount())));
         if (repair.signum() > 0) {
             items.add(new SettlementItem("Sửa chữa chưa lên hóa đơn", repair));
+        }
+        if (charges.signum() != 0) {
+            items.add(new SettlementItem("Khoản phát sinh chưa lên hóa đơn", charges));
         }
         return new SettlementResponse(id, deposit, debt, damage, deductedDebt, deductedDamage, refundable, mustPay,
                 invoices, contractDeposit, depositCollected, finalMonthBilled(c), List.copyOf(items));
@@ -399,6 +407,7 @@ public class CheckoutService {
         v.setDeductedDamageAmount(fresh.deductedDamage());
         v.setActualRefundAmount(fresh.refundable());
         billingService.settleUnbilledRepairs(contract.getContractId());
+        chargeService.settleUnbilledCharges(contract.getContractId());
         v.setStatus("REFUNDED");
         v.setRefundDate(LocalDateTime.now());
         DepositRefundVoucher saved = voucherRepository.save(v);

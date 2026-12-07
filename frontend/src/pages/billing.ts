@@ -8,6 +8,8 @@ import { confirmDialog, dl, emptyState, field, formError, input, openDialog, pag
 import { routeLine, Stop } from '../ui/route';
 import { openMeterGrid } from './meterGrid';
 import { createMeterPeriod } from './meters';
+import { CHARGE_TYPES } from './contractCharges';
+import { invoiceAmount, invoiceMoney } from './invoiceStatementView';
 
 void ({} as Page<unknown>);
 
@@ -244,15 +246,16 @@ async function openFee(feeId: number, draft: boolean, reload: () => void): Promi
   const err = h('div');
   const render = (f: Fee) => {
     mount(d.body, err, table<Fee['items'][number]>([
-      { key: 'n', label: 'Khoản', render: (i) => i.itemName.startsWith('✎ ') ? h('span', null, i.itemName.slice(2), ' ', h('span', { class: 'st info' }, 'Nhập tay')) : i.itemName },
-      { key: 'q', label: 'Số lượng', num: true, render: (i) => draft ? qtyInput(i, f) : i.quantity },
-      { key: 'u', label: 'Đơn giá', num: true, render: (i) => draft ? priceInput(i, f) : money(i.unitPrice) },
-      { key: 's', label: 'Thành tiền', num: true, render: (i) => money(i.subtotal) },
-      { key: 'x', label: '', render: (i) => (draft ? h('button', { class: 'btn secondary sm', 'aria-label': `Xóa dòng ${i.itemName}`, onclick: () => void removeItem(i.detailId) }, 'Xóa') : '') },
-    ], f.items, { footer: [h('td', { colspan: 3 }, 'Tổng'), h('td', { class: 'num' }, money(f.totalCalculatedAmount)), h('td')] }),
+      { key: 'n', label: 'Khoản', render: (i) => i.itemName.startsWith('✎ ') ? i.itemName.slice(2) : i.itemName },
+      { key: 'source', label: 'Nguồn', render: feeItemSource },
+      { key: 'q', label: 'Số lượng', num: true, render: (i) => draft && i.sourceChargeId == null ? qtyInput(i, f) : i.quantity },
+      { key: 'u', label: 'Đơn giá', num: true, render: (i) => draft && i.sourceChargeId == null ? priceInput(i, f) : invoiceAmount(i.unitPrice) },
+      { key: 's', label: 'Thành tiền', num: true, render: (i) => invoiceAmount(i.subtotal) },
+      { key: 'x', label: '', render: (i) => (draft && i.sourceChargeId == null ? h('button', { class: 'btn secondary sm', 'aria-label': `Xóa dòng ${i.itemName}`, onclick: () => void removeItem(i.detailId) }, 'Xóa') : '') },
+    ], f.items, { footer: [h('td', { colspan: 4 }, 'Tổng'), h('td', { class: 'num' }, invoiceAmount(f.totalCalculatedAmount)), h('td')] }),
     draft ? h('div', { class: 'stack', style: 'gap:10px' },
-      h('button', { class: 'btn secondary', style: 'align-self:flex-start', onclick: () => addItemDialog(f.calculatedFeeId, (nf) => { render(nf); toast('Đã thêm khoản'); reload(); }) }, icon('plus', 16), 'Thêm khoản'),
-      h('p', { class: 'muted' }, 'Sửa số lượng hoặc đơn giá rồi bấm ra ngoài ô để lưu. Dòng giảm trừ có đơn giá âm. Khoản «Nhập tay» được giữ lại khi tính lại kỳ; chỉnh sửa trên dòng tự tính thì không. Số lượng gửi xe và theo đầu người lấy từ hồ sơ ở Khách hàng và Phòng.')) : null);
+      h('button', { class: 'btn', style: 'align-self:flex-start', onclick: () => addItemDialog(f.calculatedFeeId, (nf) => { render(nf); toast('Đã thêm khoản một lần'); reload(); }) }, icon('plus', 16), 'Thêm khoản một lần'),
+      h('p', { class: 'muted' }, 'Khoản một lần chỉ áp dụng cho kỳ này và được giữ khi tính lại. Khoản đã ghi trên Hợp đồng được giữ nguyên. Sửa số lượng hoặc đơn giá rồi bấm ra ngoài ô để lưu. Dòng giảm trừ có đơn giá âm.')) : null);
   };
   const removeItem = async (detailId: number) => {
     try {
@@ -276,18 +279,41 @@ async function openFee(feeId: number, draft: boolean, reload: () => void): Promi
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'));
 }
 
+function feeItemSource(item: Fee['items'][number]): string {
+  const name = item.itemName;
+  if (item.sourceChargeId != null || name.startsWith('✎ ')) return 'Một lần';
+  if (item.sourceRequestId != null || name.startsWith('Sửa chữa: ')) return 'Sửa chữa';
+  if (['Tiền phòng', 'Điện', 'Nước', 'Phạt trễ hạn'].includes(name) || /^(Phụ thu|Giảm trừ)(:|$)/.test(name)) return 'Hàng tháng';
+  return 'Dịch vụ';
+}
+
 function addItemDialog(feeId: number, done: (f: Fee) => void): void {
-  const d = openDialog('Thêm khoản vào phòng này');
+  const d = openDialog('Thêm khoản một lần');
   const err = h('div');
-  const name = input({ placeholder: 'Ví dụ: Sửa máy lạnh, Khuyến mãi tháng 12' });
-  const qty = input({ type: 'number', min: '0.001', step: '0.001', required: true, value: '1', class: 'input num-in' });
-  const price = input({ type: 'number', step: '0.01', required: true, class: 'input num-in', placeholder: 'Số âm là giảm trừ' });
-  d.body.append(err, field('Tên khoản', name), h('div', { class: 'form-grid' }, field('Số lượng', qty), field('Đơn giá (₫)', price, 'Số dương là phụ thu, số âm là giảm trừ')));
-  const ok = h('button', { class: 'btn' }, 'Thêm');
+  const type = select(Object.entries(CHARGE_TYPES), 'DAMAGE');
+  const reason = input({ required: true, maxlength: '90', placeholder: 'Ví dụ: Thay tay nắm cửa phòng' });
+  const amount = input({ type: 'number', min: '0.01', max: '100000000', step: '0.01', required: true });
+  d.body.append(err, field('Loại khoản', type), field('Lý do / ghi chú', reason),
+    field('Số tiền (₫)', amount, 'Nhập số dương. Hệ thống tự trừ nếu chọn giảm trừ.'));
+  const ok = h('button', { class: 'btn' }, 'Tiếp tục');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
-    if (![qty, price].every((control) => control.checkValidity())) { err.replaceChildren(formError('Nhập số lượng lớn hơn 0 và đơn giá hợp lệ.')); return; }
-    try { const f = await api.post<Fee>(`/api/billing/fees/${feeId}/items`, { itemName: name.value, quantity: Number(qty.value), unitPrice: Number(price.value) }); d.close(); done(f); }
+    err.replaceChildren();
+    const label = CHARGE_TYPES[type.value];
+    const limit = 90 - label.length - 2;
+    if (reason.value.trim().length < 3 || reason.value.trim().length > limit || !amount.checkValidity()) {
+      err.append(formError(`Nhập lý do từ 3 đến ${limit} ký tự và số tiền từ 0,01 đến 100.000.000 đồng.`));
+      return;
+    }
+    const itemName = `${label}: ${reason.value.trim()}`;
+    const unitPrice = Number(amount.value) * (type.value === 'DISCOUNT' ? -1 : 1);
+    if (!await confirmDialog('Xác nhận thêm khoản một lần',
+      `${itemName} · ${invoiceMoney(unitPrice)}. Khoản này được tính vào kỳ đang mở.`, 'Xác nhận thêm khoản')) return;
+    try {
+      const f = await api.post<Fee>(`/api/billing/fees/${feeId}/items`, { itemName, quantity: 1, unitPrice });
+      d.close();
+      done(f);
+    }
     catch (e) { err.replaceChildren(formError(errText(e))); }
   }));
 }

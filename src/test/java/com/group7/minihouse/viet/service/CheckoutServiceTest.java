@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.group7.minihouse.phi.service.BillingService;
+import com.group7.minihouse.phi.service.ContractChargeService;
 import com.group7.minihouse.phi.service.ContractEndService;
 import com.group7.minihouse.shared.entity.CheckoutInspection;
 import com.group7.minihouse.shared.entity.CheckoutRequest;
@@ -65,6 +66,7 @@ class CheckoutServiceTest {
     @Mock ActorResolver actorResolver;
     @Mock DebtService debtService;
     @Mock BillingService billingService;
+    @Mock ContractChargeService chargeService;
     @Mock MeterReadingService meterService;
     @Mock ApplicationEventPublisher publisher;
     @Mock EntityManager em;
@@ -81,7 +83,7 @@ class CheckoutServiceTest {
     @BeforeEach
     void setUp() {
         service = new CheckoutService(checkoutRepo, inspectionRepo, voucherRepo, resolver, actorResolver, debtService,
-                new ContractEndService(publisher, em), meterService, billingService);
+                new ContractEndService(publisher, em), meterService, billingService, chargeService);
         ReflectionTestUtils.setField(service, "em", em);
         room = new Room();
         room.setRoomId(7);
@@ -122,6 +124,8 @@ class CheckoutServiceTest {
         when(invoiceQuery.getResultList()).thenReturn(List.of());
         when(billingService.unbilledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
         when(billingService.settledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
+        when(chargeService.unbilledTotal(1)).thenReturn(BigDecimal.ZERO);
+        when(chargeService.settledTotal(1)).thenReturn(BigDecimal.ZERO);
     }
 
     // ---- F2: hop dong EXPIRED van tra phong duoc
@@ -294,7 +298,9 @@ class CheckoutServiceTest {
     @Test
     void hoanCoc_danhDauKhoanSuaChuaVaGiuSoLieuQuyetToan() {
         var repair = new BigDecimal("150000");
+        var charge = new BigDecimal("50000");
         when(billingService.unbilledRepairTotal(1)).thenReturn(repair);
+        when(chargeService.unbilledTotal(1)).thenReturn(charge);
         when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
         when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
         when(ledger.getSingleResult()).thenReturn(new BigDecimal("1000000"));
@@ -310,17 +316,21 @@ class CheckoutServiceTest {
         var refunded = service.payRefund(9);
 
         assertEquals("REFUNDED", refunded.status());
-        assertEquals(repair, refunded.deductedDamageAmount());
-        assertEquals(new BigDecimal("850000"), refunded.actualRefundAmount());
+        assertEquals(repair.add(charge), refunded.deductedDamageAmount());
+        assertEquals(new BigDecimal("800000"), refunded.actualRefundAmount());
         verify(billingService).settleUnbilledRepairs(1);
+        verify(chargeService).settleUnbilledCharges(1);
         when(billingService.unbilledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
         when(billingService.settledRepairTotal(1)).thenReturn(repair);
+        when(chargeService.settledTotal(1)).thenReturn(charge);
         var historical = service.settlement(50);
-        assertEquals(repair, historical.damageTotal());
+        assertEquals(repair.add(charge), historical.damageTotal());
         assertEquals(repair, historical.items().get(0).amount());
+        assertEquals(charge, historical.items().get(1).amount());
         assertEquals(BigDecimal.ZERO, historical.tenantMustPay());
         assertThrows(BusinessException.class, () -> service.payRefund(9));
         verify(billingService).settleUnbilledRepairs(1);
+        verify(chargeService).settleUnbilledCharges(1);
     }
 
     @Test

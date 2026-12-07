@@ -35,6 +35,7 @@ GO
 :r patch_25_contract_addenda.sql
 :r patch_26_repair_charge.sql
 :r patch_27_signed_scans.sql
+:r patch_28_contract_charges.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -101,7 +102,9 @@ FROM (VALUES
     ('27', 'invoice_scans', 'original_name'),
     ('27', 'invoice_scans', 'uploaded_by'),
     ('27', 'invoice_scans', 'uploaded_at'),
-    ('27', 'invoice_scans', 'note')
+    ('27', 'invoice_scans', 'note'),
+    ('28', 'contract_charges', 'charge_id'),
+    ('28', 'fee_item_details', 'source_charge_id')
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)
@@ -247,7 +250,25 @@ WHERE NOT EXISTS (
     SELECT 1 FROM sys.foreign_keys
     WHERE parent_object_id = OBJECT_ID(N'dbo.invoice_scans') AND referenced_object_id = OBJECT_ID('dbo.' + x.target_tbl)
         AND name = x.fk_name AND is_disabled = 0 AND is_not_trusted = 0
-);
+)
+UNION ALL
+SELECT '28', 'fee_item_details', 'thieu FK_fee_item_details_source_charge'
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.foreign_keys
+    WHERE parent_object_id = OBJECT_ID(N'dbo.fee_item_details')
+        AND referenced_object_id = OBJECT_ID(N'dbo.contract_charges')
+        AND name = N'FK_fee_item_details_source_charge' AND is_disabled = 0 AND is_not_trusted = 0
+)
+UNION ALL
+SELECT '28', 'fee_item_details', 'thieu UX_fee_item_source_charge'
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.fee_item_details') AND name = N'UX_fee_item_source_charge'
+        AND is_unique = 1 AND has_filter = 1 AND is_disabled = 0
+)
+UNION ALL
+SELECT '28', 'fee_item_details', 'item_name ngan hon nvarchar(220)'
+WHERE ISNULL(COL_LENGTH(N'dbo.fee_item_details', N'item_name'), 0) < 440;
 
 IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua cac patch.';
 ELSE PRINT N'THIEU: xem cac dong o tren, roi bao Phi.';

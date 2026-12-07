@@ -105,6 +105,14 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 - Khi xác nhận, hệ thống thêm một dòng "Sửa chữa: ..." (nằm ở phụ thu) vào bảng tính của kỳ `DRAFT` sớm nhất từ tháng xác nhận, chưa có hóa đơn. Kỳ đã duyệt hoặc đã phát hành không bao giờ bị sửa: khi đó khoản chờ kỳ sau hoặc quyết toán trả phòng (cộng vào đền bù, ghi dấu `REPAIR_SETTLED` để không tính lại). Mỗi yêu cầu chỉ có tối đa một dòng (chỉ mục duy nhất `source_request_id`); tính lại kỳ giữ dòng này.
 - Từ chối: chỉ khi `OPEN` hoặc `ASSIGNED`, lý do 10 đến 255 ký tự; khách thấy lý do; không phát sinh chi phí.
 
+## Phụ thu hàng tháng và khoản phát sinh một lần
+
+- Phụ thu hàng tháng là khoản cộng hoặc giảm riêng của phòng, lặp mỗi tháng đến khi xóa. Dịch vụ hàng tháng tính theo cách tính của dịch vụ, ví dụ theo phòng, số người hoặc số xe.
+- Chủ trọ hoặc quản lý có thể ghi khoản phát sinh cho hợp đồng `ACTIVE`, `EXPIRING_SOON`, `EXPIRED` hoặc `TERMINATED` chưa quyết toán. Mô tả từ 3 đến 200 ký tự, số tiền dương đến 100.000.000 đồng, tối đa hai chữ số thập phân. Loại `DISCOUNT` được tính âm.
+- Khoản chờ vào kỳ nháp đã tính sớm nhất có bảng tính của đúng hợp đồng và phòng, nếu kỳ chưa có hóa đơn. Khi chưa có bảng tính phù hợp, khoản chờ lần tính kỳ phù hợp tiếp theo. Khoản chỉ có một dòng theo `source_charge_id`, được giữ khi tính lại và không sửa hoặc xóa trực tiếp trong bảng tính. Chỉ hủy khoản còn chờ, với lý do từ 10 đến 255 ký tự.
+- Khoản nhập tay từ Tính tiền áp dụng cho kỳ đang mở và giữ khi tính lại. Trên phiếu thu, khoản từ Hợp đồng hiện với tên “Khoản phát sinh: …”, khoản nhập tay hiện với nhãn “Khoản một lần”.
+- Khi hoàn cọc, khoản còn chờ được cộng vào đền bù (giảm trừ làm giảm số ròng), đánh dấu đã xử lý và lưu `CHARGE_SETTLED` theo mã khoản. Bản quyết toán sau hoàn cọc đọc lại dấu đã lưu. Các bảng tính đã duyệt hoặc đã phát hành không nhận khoản phát sinh tự động.
+
 ## Cần xác nhận trước khi thay đổi
 
 - Quy tắc chính thức về số người ở cùng, phí dịch vụ và thời điểm bắt đầu tính trong mọi loại hợp đồng.

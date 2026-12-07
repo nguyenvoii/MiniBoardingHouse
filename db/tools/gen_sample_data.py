@@ -22,6 +22,9 @@ R = random.Random(20261127)
 TODAY = dt.date(2026, 11, 27)
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.dirname(HERE)
+# Nạp dữ liệu mẫu sau toàn bộ patch, gồm bảng khoản phát sinh và khóa nguồn của patch 28.
+PATCHES = sorted(f for f in os.listdir(DB) if f.startswith("patch_") and f[6:8].isdigit() and f != "patch_all.sql")
+PATCH_RANGE = f"{PATCHES[0][6:8]} đến {PATCHES[-1][6:8]}"
 
 D = dt.date
 DT = dt.datetime
@@ -1014,7 +1017,7 @@ for cols in CO_INSP_ROWS:
 
 header = f"""-- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql, các patch và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, patch {PATCH_RANGE} và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). {len(ROOM)} phòng, {len(tenants.rows)} khách, {len(contracts.rows)} hợp đồng
@@ -1079,9 +1082,6 @@ open(os.path.join(DB, "sample-data-test.sql"), "w", encoding="utf-8-sig", newlin
 
 # ------------------------------------------------------------------ ghép minihouse-full.sql
 SEP = "-- ============================================================================\n"
-# PATCHES tự nhận các patch theo số thứ tự, gồm patch 26 trước khi nạp dữ liệu mẫu.
-PATCHES = sorted(f for f in os.listdir(DB) if f.startswith("patch_") and f[6:8].isdigit() and f != "patch_all.sql")
-PATCH_RANGE = f"{PATCHES[0][6:8]} đến {PATCHES[-1][6:8]}"
 FULL_HEAD = (SEP + "-- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU\n"
              "-- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).\n"
              "--   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)\n"

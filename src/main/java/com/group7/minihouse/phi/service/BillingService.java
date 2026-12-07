@@ -15,9 +15,11 @@ import com.group7.minihouse.phi.dto.BillingDtos.ServicePreview;
 import com.group7.minihouse.phi.dto.BillingDtos.UpdateItemRequest;
 import com.group7.minihouse.phi.repository.BillingPeriodRepository;
 import com.group7.minihouse.phi.repository.CalculatedFeeRepository;
+import com.group7.minihouse.phi.repository.ContractChargeRepository;
 import com.group7.minihouse.phi.repository.FeeItemRepository;
 import com.group7.minihouse.shared.entity.CalculatedMonthlyFee;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
+import com.group7.minihouse.shared.entity.ContractCharge;
 import com.group7.minihouse.shared.entity.FeeItemDetail;
 import com.group7.minihouse.shared.entity.MaintenanceLog;
 import com.group7.minihouse.shared.entity.MaintenanceRequest;
@@ -77,6 +79,7 @@ public class BillingService {
     /** Phụ phí thiết bị lắp cho phòng (room_addon_fees), tính vào nhóm dịch vụ. */
     static final String ITEM_ADDON = "Thiết bị: ";
     public static final String ITEM_REPAIR = "Sửa chữa: ";
+    public static final String ITEM_CONTRACT_CHARGE = "Khoản phát sinh: ";
     private static final String REPAIR_SETTLED = "REPAIR_SETTLED";
     private static final List<String> SHARED_CATEGORIES = List.of("Điện nước chung", "Dịch vụ chung");
     static final BigDecimal ANOMALY_RATIO = new BigDecimal("1.5");
@@ -101,6 +104,7 @@ public class BillingService {
     private final BillingPeriodRepository periodRepo;
     private final CalculatedFeeRepository feeRepo;
     private final FeeItemRepository itemRepo;
+    private final ContractChargeRepository chargeRepo;
     private final EntityManager em;
     private final ActivityLogService activityLogService;
     private final Clock clock;
@@ -108,7 +112,7 @@ public class BillingService {
 
     public BillingService(BillingPeriodRepository periodRepo, CalculatedFeeRepository feeRepo,
                           FeeItemRepository itemRepo, EntityManager em, ActivityLogService activityLogService,
-                          Clock clock, ContractPricing pricing) {
+                          Clock clock, ContractPricing pricing, ContractChargeRepository chargeRepo) {
         this.periodRepo = periodRepo;
         this.feeRepo = feeRepo;
         this.itemRepo = itemRepo;
@@ -116,6 +120,7 @@ public class BillingService {
         this.activityLogService = activityLogService;
         this.clock = clock;
         this.pricing = pricing;
+        this.chargeRepo = chargeRepo;
     }
 
     // ------------------------------------------------------------------ UC66: tao ky
@@ -263,9 +268,10 @@ public class BillingService {
         em.flush();
         em.clear();
         p = period(periodId);
-        Map<FeeKey, List<FeeItemDetail>> retainedRepairs = em.createQuery(
+        Map<FeeKey, List<FeeItemDetail>> retainedCharges = em.createQuery(
                 "select i from FeeItemDetail i join fetch i.calculatedFee f "
-                        + "where f.billingPeriod.billingPeriodId = :p and i.sourceRequestId is not null "
+                        + "where f.billingPeriod.billingPeriodId = :p "
+                        + "and (i.sourceRequestId is not null or i.sourceChargeId is not null) "
                         + "order by i.detailId", FeeItemDetail.class)
                 .setParameter("p", periodId).getResultList().stream()
                 .collect(Collectors.groupingBy(i -> new FeeKey(i.getCalculatedFee().getContract().getContractId(),
@@ -405,10 +411,13 @@ public class BillingService {
                 .setParameter("before", ym.plusMonths(1).atDay(1).atStartOfDay())
                 .getResultList().stream().map(RepairCharge::from)
                 .collect(Collectors.groupingBy(RepairCharge::contractId));
+        Map<Integer, List<ContractCharge>> pendingCharges = draftContracts.isEmpty() ? Map.of()
+                : chargeRepo.findByContractContractIdInAndStatusOrderByChargeId(draftContracts, ContractCharge.PENDING)
+                        .stream().collect(Collectors.groupingBy(c -> c.getContract().getContractId()));
         MonthlyBillingPeriod periodRef = em.getReference(MonthlyBillingPeriod.class, periodId);
         for (Draft d : drafts) {
             Integer contractId = d.contract.getContractId();
-            List<FeeItemDetail> kept = retainedRepairs.remove(new FeeKey(contractId, d.contract.getRoom().getRoomId()));
+            List<FeeItemDetail> kept = retainedCharges.remove(new FeeKey(contractId, d.contract.getRoom().getRoomId()));
             List<FeeItemDetail> items = kept == null ? new ArrayList<>() : new ArrayList<>(kept);
             CalculatedMonthlyFee f;
             if (kept == null) {
@@ -433,10 +442,17 @@ public class BillingService {
             for (RepairCharge charge : newRepairs.getOrDefault(contractId, List.of())) {
                 items.add(itemRepo.save(repairItem(f, charge.log())));
             }
+            // Một hợp đồng có thể xuất hiện ở nhiều phòng trong tháng do đổi phòng.
+            List<ContractCharge> charges = pendingCharges.getOrDefault(contractId, List.of());
+            for (ContractCharge charge : charges) {
+                if (ContractCharge.PENDING.equals(charge.getStatus())) {
+                    items.add(billContractCharge(f, charge, actorId, ip));
+                }
+            }
             recompute(f, items);
         }
-        // Nếu hợp đồng ra khỏi kỳ khi tính lại, chỉ giữ các khoản sửa chữa đã gắn với hợp đồng đó.
-        for (List<FeeItemDetail> kept : retainedRepairs.values()) {
+        // Nếu hợp đồng ra khỏi kỳ khi tính lại, giữ các dòng đã gắn nguồn của hợp đồng đó.
+        for (List<FeeItemDetail> kept : retainedCharges.values()) {
             recompute(kept.get(0).getCalculatedFee(), kept);
         }
         audit(actorId, "CALCULATE_BILLING", "Tinh tien ky " + p.getMonthYear() + " (" + drafts.size() + " phong)", ip);
@@ -455,6 +471,7 @@ public class BillingService {
         lockPeriodForChanges(fee.getBillingPeriod());
         requireDraft(fee.getBillingPeriod());
         em.refresh(item);
+        requireEditableItem(item);
         if (req == null || req.quantity() == null && req.unitPrice() == null) {
             throw bad("Cần quantity hoặc unitPrice");
         }
@@ -620,6 +637,49 @@ public class BillingService {
         return Optional.empty();
     }
 
+    /** Gọi sau khi khóa khu trọ trong giao dịch ghi khoản phát sinh. */
+    void addContractCharge(ContractCharge charge, Integer actorId, String ip) {
+        if (!ContractCharge.PENDING.equals(charge.getStatus())) {
+            return;
+        }
+        List<CalculatedMonthlyFee> fees = em.createQuery("""
+                select f from CalculatedMonthlyFee f join fetch f.billingPeriod p
+                where f.contract = :contract and f.room = :room
+                and p.property = :property and p.status = 'DRAFT'
+                and not exists (select i.invoiceId from Invoice i where i.calculatedFee.billingPeriod = p)
+                order by p.monthYear, f.calculatedFeeId
+                """, CalculatedMonthlyFee.class)
+                .setParameter("contract", charge.getContract())
+                .setParameter("room", charge.getContract().getRoom())
+                .setParameter("property", charge.getContract().getRoom().getProperty())
+                .getResultList();
+        for (CalculatedMonthlyFee fee : fees) {
+            MonthlyBillingPeriod period = fee.getBillingPeriod();
+            em.refresh(period, LockModeType.PESSIMISTIC_WRITE);
+            if (!"DRAFT".equals(period.getStatus()) || hasInvoicesInPeriod(period.getBillingPeriodId())) {
+                continue;
+            }
+            billContractCharge(fee, charge, actorId, ip);
+            recompute(fee, itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(fee.getCalculatedFeeId()));
+            return;
+        }
+    }
+
+    private FeeItemDetail billContractCharge(CalculatedMonthlyFee fee, ContractCharge charge, Integer actorId, String ip) {
+        FeeItemDetail item = new FeeItemDetail();
+        item.setCalculatedFee(fee);
+        item.setItemName(ITEM_CONTRACT_CHARGE + charge.getDescription());
+        item.setQuantity(BigDecimal.ONE);
+        item.setUnitPrice(charge.signedAmount());
+        item.setSubtotal(subtotal(BigDecimal.ONE, item.getUnitPrice()));
+        item.setSourceChargeId(charge.getChargeId());
+        FeeItemDetail saved = itemRepo.save(item);
+        charge.setStatus(ContractCharge.BILLED);
+        audit(actorId, "BILL_CONTRACT_CHARGE", "Đưa khoản #" + charge.getChargeId()
+                + " vào bảng tính #" + fee.getCalculatedFeeId(), ip);
+        return saved;
+    }
+
     /** Khoản đã có dòng hóa đơn, hoặc còn thu được ở kỳ tính tiền sau / lúc quyết toán. */
     @Transactional(readOnly = true)
     public boolean willBeCharged(Integer requestId) {
@@ -734,12 +794,20 @@ public class BillingService {
         lockPeriodForChanges(fee.getBillingPeriod());
         requireDraft(fee.getBillingPeriod());
         em.refresh(item);
+        requireEditableItem(item);
         String name = item.getItemName();
         itemRepo.delete(item);
         itemRepo.flush();
         recompute(fee, itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(fee.getCalculatedFeeId()));
         audit(actorId, "DELETE_FEE_ITEM", "Xoa dong '" + name + "' cua bang tinh " + fee.getCalculatedFeeId(), ip);
         return toResponse(fee, true);
+    }
+
+    private static void requireEditableItem(FeeItemDetail item) {
+        if (item.getSourceChargeId() != null) {
+            throw new BusinessException(HttpStatus.CONFLICT,
+                    "Khoản phát sinh đã vào bảng tính. Không thể sửa hoặc xóa dòng gắn với hợp đồng");
+        }
     }
 
     // ------------------------------------------------------------------ xem truoc anh huong cua dich vu
@@ -804,7 +872,7 @@ public class BillingService {
             BigDecimal s = i.getSubtotal();
             if (i.getSourceRequestId() != null || n.startsWith(ITEM_SURCHARGE)) {
                 surcharge = surcharge.add(s);
-            } else if (n.startsWith(MANUAL)) {
+            } else if (i.getSourceChargeId() != null || n.startsWith(MANUAL)) {
                 if (s.signum() >= 0) {
                     surcharge = surcharge.add(s);
                 } else {
@@ -1099,7 +1167,7 @@ public class BillingService {
         List<ItemResponse> items = withItems
                 ? itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(f.getCalculatedFeeId()).stream()
                         .map(i -> new ItemResponse(i.getDetailId(), i.getItemName(), i.getQuantity(),
-                                i.getUnitPrice(), i.getSubtotal())).toList()
+                                i.getUnitPrice(), i.getSubtotal(), i.getSourceRequestId(), i.getSourceChargeId())).toList()
                 : List.of();
         return new FeeResponse(f.getCalculatedFeeId(), f.getRoom().getRoomId(), f.getRoom().getRoomCode(),
                 f.getContract().getContractId(), f.getContract().getTenant().getFullName(), f.getRentAmount(),

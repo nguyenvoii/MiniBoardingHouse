@@ -109,17 +109,23 @@ assert.ok(Math.abs(perRes[1] - perRes[2]) <= 0.02, 'phòng cùng số người t
 assert.equal(fee(r1).totalCalculatedAmount, fee(r1).rentAmount + fee(r1).electricAmount + fee(r1).waterAmount + fee(r1).serviceAmount + fee(r1).surchargeAmount - fee(r1).discountAmount + fee(r1).latePenaltyAmount, 'UC73 tổng = các khoản cộng lại');
 log('UC68-73 tính tiền, chia điện nước chung OK', { perRoom, perRes });
 
-// ---------- UC74 điều chỉnh dòng phí trong kỳ, tính lại làm mất chỉnh tay
+// ---------- UC74 thêm khoản giảm trừ một lần trong kỳ
 await page.getByRole('row').filter({ hasText: r1.room.roomCode }).first().click();
 const dd = page.getByRole('dialog').last();
 await dd.getByRole('row').filter({ hasText: /^Điện/ }).first().waitFor().catch(() => {});
 const before = fee(r1).totalCalculatedAmount;
-await dd.getByRole('button', { name: 'Thêm khoản' }).click();
-const add = page.getByRole('dialog').last();
-await add.getByPlaceholder(/Ví dụ: Sửa máy lạnh/).fill('Giảm do mất điện');
-await add.locator('input[type=number]').nth(1).fill('-100000');
-await add.getByRole('button', { name: 'Thêm', exact: true }).click();
-await page.waitForTimeout(1200);
+await dd.getByRole('button', { name: 'Thêm khoản một lần', exact: true }).click();
+const add = page.getByRole('dialog', { name: 'Thêm khoản một lần', exact: true });
+await add.getByLabel('Loại khoản', { exact: true }).selectOption('DISCOUNT');
+await add.getByLabel('Lý do / ghi chú', { exact: true }).fill('Giảm do mất điện');
+await add.getByLabel('Số tiền (₫)', { exact: true }).fill('100000');
+await add.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+const savedItem = page.waitForResponse((r) =>
+  r.url().endsWith(`/api/billing/fees/${fee(r1).calculatedFeeId}/items`) && r.request().method() === 'POST');
+await page.getByRole('dialog', { name: 'Xác nhận thêm khoản một lần' })
+  .getByRole('button', { name: 'Xác nhận thêm khoản', exact: true }).click();
+assert.ok((await savedItem).ok(), 'lưu khoản giảm trừ một lần');
+await add.waitFor({ state: 'hidden' });
 calc = await api('GET', `/api/billing/periods/${billingId}`);
 assert.equal(fee(r1).totalCalculatedAmount, before - 100000, 'khoản giảm trừ được cộng vào tổng');
 await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));

@@ -200,7 +200,8 @@ try {
   await page.getByRole('row').filter({ has: page.getByRole('cell', { name: fx.room.roomCode, exact: true }) }).click();
   const feeDialog = dialog(page, `Phòng ${fee.roomCode} · ${fee.tenantName}`);
   const feeLine = feeDialog.getByRole('row').filter({ has: page.getByRole('cell', { name: lineName, exact: true }) });
-  assert.equal(await feeLine.getByRole('cell').nth(3).innerText(), amount(cost));
+  await feeLine.getByRole('cell', { name: amount(cost), exact: true }).waitFor(); // cột Nguồn mới làm đổi chỉ số cột nên tìm ô theo nội dung
+  await feeLine.getByText('Sửa chữa', { exact: true }).waitFor();
   await screenshot(page, '10b-tinh-lai-ky-thang');
   await click(feeDialog.locator('.dlg-head'), 'Đóng');
   await api('POST', `${periodPath}/approve?force=true`);

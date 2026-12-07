@@ -6,7 +6,7 @@ const s = await start();
 const { page, api, goto, status } = s;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const toast = (t) => page.getByText(t).first().waitFor();
-const tab = async (name) => { await goto('/settings'); await page.waitForTimeout(600); await page.getByRole('tab', { name, exact: true }).click(); await page.waitForTimeout(600); };
+const tab = async (name) => { await goto('/settings'); await page.getByRole('navigation', { name: 'Nhóm cài đặt' }).getByRole('button', { name, exact: true }).click(); };
 const closeAll = () => page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
 
 // ---------- UC61/UC64 bảng giá điện nước và lịch sử áp dụng
@@ -55,9 +55,9 @@ await closeAll();
 // ---------- UC63 phụ thu / giảm trừ theo phòng
 const fx = await fixtureRoom(api, { label: 'ST', startMonth: '2026-11' });
 await page.reload(); await page.waitForLoadState('networkidle'); // nạp lại danh sách phòng mới
-await tab('Phụ thu và giảm trừ');
-const roomSel = page.locator('#view .toolbar select').first();
-await roomSel.selectOption(String(fx.room.roomId));
+await tab('Phụ thu hàng tháng');
+await page.getByRole('searchbox', { name: 'Tìm phòng' }).fill(fx.room.roomCode);
+await page.getByRole('option').filter({ hasText: fx.room.roomCode }).click();
 await page.getByRole('button', { name: /Thêm khoản/ }).first().click();
 dlg = page.getByRole('dialog').last();
 await dlg.getByLabel('Tên khoản').fill(`Giảm E2E ${tag}`);
@@ -66,6 +66,7 @@ await dlg.getByRole('button', { name: 'Lưu', exact: true }).click();
 await page.waitForTimeout(1200);
 const custom = await api('GET', `/api/room-custom-rates?roomId=${fx.room.roomId}`);
 assert.ok(custom.some((c) => c.rateName === `Giảm E2E ${tag}` && c.customPrice === -50000), 'khoản giảm trừ theo phòng có trong DB');
+await page.getByRole('row').filter({ hasText: `Giảm E2E ${tag}` }).getByRole('cell', { name: 'Hàng tháng', exact: true }).waitFor();
 log('UC63 phụ thu/giảm trừ OK');
 await closeAll();
 

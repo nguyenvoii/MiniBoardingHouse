@@ -360,7 +360,11 @@ public class InvoiceService {
 
     private static Line statementLine(FeeItemDetail item, String period, MeterReading meter, boolean shared) {
         String name = item.getItemName();
-        if (item.getSourceRequestId() != null && !name.startsWith(BillingService.ITEM_REPAIR)) {
+        if (item.getSourceChargeId() != null) {
+            if (!name.startsWith(BillingService.ITEM_CONTRACT_CHARGE)) {
+                name = BillingService.ITEM_CONTRACT_CHARGE + name;
+            }
+        } else if (item.getSourceRequestId() != null && !name.startsWith(BillingService.ITEM_REPAIR)) {
             name = BillingService.ITEM_REPAIR + name;
         } else if (name.startsWith("✎ Điều chỉnh")) {
             name = name.substring(2); // dòng do Điều chỉnh tổng tiền tạo ra, không phải khoản một lần
@@ -384,6 +388,7 @@ public class InvoiceService {
      */
     private Map<FeeItemDetail, MeterReading> statementMeters(Invoice inv, YearMonth month, List<FeeItemDetail> items) {
         List<FeeItemDetail> utilities = items.stream().filter(i -> i.getSourceRequestId() == null
+                && i.getSourceChargeId() == null
                 && meterUnit(i.getItemName()) != null).toList();
         if (utilities.isEmpty() || utilities.size() % 2 != 0 || "CANCELLED".equals(inv.getPaymentStatus())) {
             return Map.of();

@@ -172,7 +172,7 @@ try {
   const mobileDialog = mobile.page.getByRole('dialog', { name: `Nhập chỉ số nhanh · ${period.periodName}` });
   const mobileInput = mobileDialog.getByRole('textbox', { name: `Điện mới phòng ${d.roomCode}` });
   await mobileInput.waitFor();
-  const mobileHeight = (await mobileInput.boundingBox()).height; console.log('MOBILE_INPUT_H', mobileHeight);
+  const mobileHeight = (await mobileInput.boundingBox()).height;
   assert.ok(mobileHeight >= 44, `Ô nhập trên điện thoại cao ${mobileHeight}px`);
   const scroll = mobileDialog.getByRole('region', { name: 'Bảng chỉ số có thể cuộn ngang' });
   assert.ok(await scroll.evaluate((el) => el.scrollWidth > el.clientWidth));

@@ -1,4 +1,4 @@
-HUONG DAN CHAY PATCH 19 DEN 27 (HOP DONG 2 BEN, THANH TOAN, SUA CHUA, BAN KY TAY)
+huong dan chay patch 19 den 28 (hop dong 2 ben, thanh toan, sua chua, ban ky tay, khoan phat sinh)
 
 Muc dich: nang cap DB dang chay (dung group-7.sql cu) len schema cua nhanh feat/gop-y-2.
 App chay ddl-auto=validate nen PHAI chay du patch truoc khi chay ban moi, neu khong app bao loi khoi dong.
@@ -13,10 +13,11 @@ patch_24  luong hop dong 2 ben: 9 trang thai, phien ban hop dong, chu ky tung be
 patch_25  phu luc gia han / doi gia (contract_addenda)
 patch_26  tien sua chua: bai chiu phi (LANDLORD/TENANT/UNDECIDED), trang thai REJECTED, lien ket dong hoa don voi yeu cau sua, dieu khoan mau hop dong them muc chi phi sua chua
 patch_27  luu anh ban ky tay cua phieu thu trong invoice_scans va them phuong thuc PAPER cho chu ky hop dong
+patch_28  them contract_charges, lien ket duy nhat source_charge_id va mo rong ten dong de giu du mo ta khoan phat sinh mot lan
 
 TRUOC KHI DEPLOY (THEO THU TU)
 1. Sao luu DB that (BACKUP DATABASE ... TO DISK). Giu file .bak.
-2. Chay patch 19 den 27 lan luot. patch_all.sql da gop tu 01 den 27 va co dong USE [MiniBoardingHouseDB]. Khi thu tren DB tam, chay tung patch bang script .superpowers/sdd/run-patch-tmp.sh (xem docs/quality/regression-lessons.md muc RL-006).
+2. chay patch 19 den 28 lan luot. patch_all.sql da gop tu 01 den 28 va co dong use [MiniBoardingHouseDB]. khi thu tren db tam, chay tung patch bang script .superpowers/sdd/run-patch-tmp.sh (xem docs/quality/regression-lessons.md muc rl-006).
 3. Kiem so lieu: so hop dong, giao dich, hoa don khong doi so voi truoc khi chay.
 4. Khoi dong app voi ddl-auto=validate. App khong bao loi la schema khop.
 5. Cau hinh neu muon dung (khong bat buoc): payOS, SePay, mail. Tren production hien chua co cau hinh nay.
@@ -27,4 +28,5 @@ Chay lan luot patch 01 den 26 hai lan tren ban sao: 0 loi, so lieu (21 hop dong,
 
 CHUA KIEM DUOC
 Patch 27 can chay hai lan tren MBH_P123_TMP va khoi dong app voi ddl-auto=validate.
+patch 28 can chay hai lan tren mbh_p123_tmp bang bash .superpowers/sdd/run-patch-tmp.sh db/patch_28_contract_charges.sql va khoi dong app voi ddl-auto=validate.
 So lieu that tren production. Cau hinh payOS/SePay/mail tren production. Mot so kich ban e2e cu chua cap nhat (xem bao cao cuoi cua nhanh).

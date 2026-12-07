@@ -2,6 +2,7 @@ import { optionPicker, roomOption } from '../ui/roomPicker';
 import { closingMeters } from '../ui/closingMeters';
 import { signedImageError, signedImagePicker, viewSignedImage } from '../ui/signedImage';
 import { contractTemplateField, manageContractTemplates } from './contractTemplates';
+import { contractCharges } from './contractCharges';
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, ApiError, can, errText, Page } from '../lib/api';
@@ -16,7 +17,7 @@ import { addendumStatusBadge, confirmDialog, dl, emptyState, field, formError, i
 export const ADJ: Record<string, string> = {
   PRICE_CHANGE: 'Đổi giá thuê', DEPOSIT_CHANGE: 'Đổi tiền cọc', PAYMENT_SCHEDULE: 'Đổi chu kỳ và hạn trả', PAYMENT_TERMS: 'Sửa điều khoản thanh toán',
   UTILITY_TERMS: 'Sửa điều khoản điện nước', PDF_GENERATED: 'Tạo bản PDF', SIGNED: 'Ký hợp đồng', EXTENSION: 'Gia hạn', TENANT_CHANGE: 'Đổi người đứng tên',
-  ROOM_TRANSFER: 'Chuyển phòng', TERMINATED: 'Chấm dứt hợp đồng',
+  ROOM_TRANSFER: 'Chuyển phòng', TERMINATED: 'Chấm dứt hợp đồng', CHARGE_SETTLED: 'Đã quyết toán khoản phát sinh',
 };
 
 export const PAYMENT_METHODS: Array<[string, string]> = [
@@ -181,6 +182,7 @@ async function openContract(id: number, reload: () => void): Promise<void> {
     ...(requested && c.openChangeRequest ? [h('section', null, h('h3', null, 'Yêu cầu sửa của khách'),
       dl([['Điều khoản muốn sửa', c.openChangeRequest.clauseText], ['Lý do', c.openChangeRequest.reason]]))] : []),
     status,
+    ...(canManage ? [contractCharges(path, occupying || c.status === 'TERMINATED')] : []),
     h('section', null, h('h3', null, 'Phiên bản'), contractVersions(path)),
     h('section', null, h('h3', null, 'Phụ lục'), contractAddenda(path, false, refresh)),
     ...(occupying ? [

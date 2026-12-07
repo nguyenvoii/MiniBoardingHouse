@@ -235,11 +235,14 @@ export function meterGrid({ periodId, onChange, onLoad, showTitle = true }: {
         const text = e.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n').replace(/\n$/, '');
         if (field.readOnly || !text || !/[\t\n]/.test(text)) return;
         e.preventDefault();
-        const available = nextRows(row);
-        const visible = available.slice(available.indexOf(row));
+        // Theo ĐÚNG thứ tự các dòng đang hiện: dòng bị khóa (đã xác nhận / người khác ghi) bỏ số tương ứng, không dồn số xuống phòng sau
+        const shown = Array.from(rows.values()).filter((r) => !r.tr.hidden);
+        const start = shown.indexOf(row);
+        let skipped = 0;
         text.split('\n').forEach((line, index) => {
-          const target = visible[index];
+          const target = shown[start + index];
           if (!target) return;
+          if (target !== row && !editable(target.data)) { skipped++; return; }
           const cells = line.split('\t');
           const pasteKinds = kind === 'electric' ? utilities : ['water'] as const;
           pasteKinds.forEach((col, i) => {
@@ -250,6 +253,7 @@ export function meterGrid({ periodId, onChange, onLoad, showTitle = true }: {
           });
           queue(target);
         });
+        if (skipped) toast(`${skipped} dòng bị khóa (đã xác nhận hoặc do người khác ghi) không nhận số đã dán.`, 'err');
       });
     }
     tr.append(h('th', { scope: 'row' }, plate(data.roomCode),
@@ -344,6 +348,7 @@ export function meterGrid({ periodId, onChange, onLoad, showTitle = true }: {
 
   async function download(): Promise<void> {
     if (!grid) return;
+    if (drafts.size && !(await confirmDialog('Xuất Excel', 'Còn chỉ số chưa lưu. File Excel chỉ chứa dữ liệu đã lưu. Vẫn xuất?', 'Vẫn xuất'))) return;
     const name = grid.periodName.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '').replace(/[ .]+$/, '').trim();
     try { await api.download(`${path}/export?format=xlsx`, `chi-so-dien-nuoc-${name || periodId}.xlsx`); }
     catch (e) { toast(errText(e), 'err'); }

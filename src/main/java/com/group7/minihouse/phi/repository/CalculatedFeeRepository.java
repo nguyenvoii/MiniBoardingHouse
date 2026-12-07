@@ -15,7 +15,7 @@ public interface CalculatedFeeRepository extends JpaRepository<CalculatedMonthly
 
     @Modifying
     @Query("delete from FeeItemDetail d where d.calculatedFee.billingPeriod.billingPeriodId = :period "
-            + "and d.sourceRequestId is null")
+            + "and d.sourceRequestId is null and d.sourceChargeId is null")
     void deleteItemsOfPeriod(@Param("period") Integer period);
 
     @Modifying

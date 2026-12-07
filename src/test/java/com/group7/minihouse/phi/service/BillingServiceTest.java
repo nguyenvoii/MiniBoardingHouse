@@ -19,10 +19,12 @@ import com.group7.minihouse.phi.dto.BillingDtos.UpdateItemRequest;
 import com.group7.minihouse.phi.repository.BillingPeriodRepository;
 import com.group7.minihouse.phi.repository.CalculatedFeeRepository;
 import com.group7.minihouse.phi.repository.ContractAddendumRepository;
+import com.group7.minihouse.phi.repository.ContractChargeRepository;
 import com.group7.minihouse.phi.repository.FeeItemRepository;
 import com.group7.minihouse.shared.entity.CalculatedMonthlyFee;
 import com.group7.minihouse.shared.entity.ContractAddendum;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
+import com.group7.minihouse.shared.entity.ContractCharge;
 import com.group7.minihouse.shared.entity.FeeItemDetail;
 import com.group7.minihouse.shared.entity.MaintenanceLog;
 import com.group7.minihouse.shared.entity.MaintenanceRequest;
@@ -50,6 +52,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /** UC66-75 tinh tien thang: cong thuc va quy tac trang thai (Mockito, khong can DB). */
 @ExtendWith(MockitoExtension.class)
@@ -59,6 +62,7 @@ class BillingServiceTest {
     @Mock BillingPeriodRepository periodRepo;
     @Mock CalculatedFeeRepository feeRepo;
     @Mock FeeItemRepository itemRepo;
+    @Mock ContractChargeRepository chargeRepo;
     @Mock EntityManager em;
     @Mock ActivityLogService activityLogService;
     @Mock ContractAddendumRepository addenda;
@@ -76,7 +80,7 @@ class BillingServiceTest {
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-11-16T03:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh"));
         service = new BillingService(periodRepo, feeRepo, itemRepo, em, activityLogService, clock,
-                new ContractPricing(addenda));
+                new ContractPricing(addenda), chargeRepo);
         property = new Property();
         property.setPropertyId(1);
         when(em.createQuery(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.<Class<Object>>any())).thenReturn(emptyQuery);
@@ -529,6 +533,98 @@ class BillingServiceTest {
         assertEquals(3, repair.getSourceRequestId());
         assertEquals(new BigDecimal("150000.00"), fee.getSurchargeAmount());
         assertEquals(fee.getRentAmount().add(new BigDecimal("150000.00")), fee.getTotalCalculatedAmount());
+    }
+
+    @Test
+    void tinhKy_themGiamTruMotLanVaGiuDongKhiTinhLai() {
+        var period = period("DRAFT");
+        var contract = stubContractForCalculation(period);
+        var charge = contractCharge(contract, "DISCOUNT", "150000");
+        var kept = new ArrayList<FeeItemDetail>();
+        when(chargeRepo.findByContractContractIdInAndStatusOrderByChargeId(any(), eq(ContractCharge.PENDING)))
+                .thenAnswer(inv -> ContractCharge.PENDING.equals(charge.getStatus()) ? List.of(charge) : List.of());
+        when(itemRepo.save(any(FeeItemDetail.class))).thenAnswer(inv -> {
+            FeeItemDetail line = inv.getArgument(0);
+            if (line.getSourceChargeId() != null) {
+                line.setDetailId(77);
+                kept.add(line);
+            }
+            return line;
+        });
+        when(em.createQuery(contains("i.sourceChargeId is not null"), eq(FeeItemDetail.class)))
+                .thenReturn(retainedRepairQuery);
+        when(retainedRepairQuery.setParameter("p", 10)).thenReturn(retainedRepairQuery);
+        when(retainedRepairQuery.getResultList()).thenReturn(kept);
+
+        service.calculate(10, null, null);
+        assertEquals(ContractCharge.BILLED, charge.getStatus());
+        assertEquals(1, kept.size());
+        var line = kept.get(0);
+        var fee = line.getCalculatedFee();
+        assertEquals(90, line.getSourceChargeId());
+        assertEquals("Khoản phát sinh: Điều chỉnh khi nhận phòng", line.getItemName());
+        assertEquals(new BigDecimal("-150000.00"), line.getSubtotal());
+        assertEquals(new BigDecimal("150000.00"), fee.getDiscountAmount());
+        assertEquals(fee.getRentAmount().subtract(fee.getDiscountAmount()), fee.getTotalCalculatedAmount());
+
+        service.calculate(10, null, null);
+        assertEquals(List.of(line), kept);
+        assertEquals(77, line.getDetailId());
+        assertEquals(new BigDecimal("150000.00"), fee.getDiscountAmount());
+        verify(feeRepo).save(any(CalculatedMonthlyFee.class));
+    }
+
+    @Test
+    void themKhoanPhatSinhVaoKyNhap_chiTaoMotDong() {
+        var fee = draftFee();
+        var contract = ContractFixtures.completeContract();
+        contract.getRoom().setProperty(property);
+        fee.setContract(contract);
+        fee.setRoom(contract.getRoom());
+        var charge = contractCharge(contract, "DAMAGE", "120000");
+        stubRepairFees(List.of(fee));
+        var lines = new ArrayList<FeeItemDetail>();
+        when(itemRepo.save(any(FeeItemDetail.class))).thenAnswer(inv -> {
+            FeeItemDetail line = inv.getArgument(0);
+            lines.add(line);
+            return line;
+        });
+        when(itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(fee.getCalculatedFeeId())).thenReturn(lines);
+
+        service.addContractCharge(charge, 5, null);
+        service.addContractCharge(charge, 5, null);
+
+        assertEquals(1, lines.size());
+        assertEquals(90, lines.get(0).getSourceChargeId());
+        assertEquals(new BigDecimal("120000.00"), fee.getSurchargeAmount());
+        assertEquals(ContractCharge.BILLED, charge.getStatus());
+        verify(itemRepo).save(any(FeeItemDetail.class));
+    }
+
+    @Test
+    void khoanPhatSinhDaVaoKyNhap_chanSuaVaXoaDong() {
+        var fee = draftFee();
+        var line = item("Khoản phát sinh: Đền bộ khóa", "1", "120000");
+        line.setSourceChargeId(90);
+        line.setCalculatedFee(fee);
+        when(itemRepo.findById(77)).thenReturn(Optional.of(line));
+
+        assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
+                () -> service.updateItem(77, new UpdateItemRequest(BigDecimal.TEN, null), 5, null)).getStatus());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
+                () -> service.deleteItem(77, 5, null)).getStatus());
+        assertEquals(new BigDecimal("120000.00"), line.getSubtotal());
+        verify(itemRepo, never()).delete(any());
+    }
+
+    private static ContractCharge contractCharge(RentalContract contract, String type, String amount) {
+        var charge = new ContractCharge();
+        ReflectionTestUtils.setField(charge, "chargeId", 90);
+        charge.setContract(contract);
+        charge.setType(type);
+        charge.setDescription("Điều chỉnh khi nhận phòng");
+        charge.setAmount(new BigDecimal(amount));
+        return charge;
     }
 
     @Test

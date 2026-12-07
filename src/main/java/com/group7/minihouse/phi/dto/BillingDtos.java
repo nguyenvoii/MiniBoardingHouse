@@ -36,7 +36,7 @@ public final class BillingDtos {
     public record Issue(String roomCode, String message) {}
 
     public record ItemResponse(Integer detailId, String itemName, BigDecimal quantity, BigDecimal unitPrice,
-                               BigDecimal subtotal) {}
+                               BigDecimal subtotal, Integer sourceRequestId, Integer sourceChargeId) {}
 
     public record FeeResponse(Integer calculatedFeeId, Integer roomId, String roomCode, Integer contractId,
                               String tenantName, BigDecimal rentAmount, BigDecimal electricAmount,

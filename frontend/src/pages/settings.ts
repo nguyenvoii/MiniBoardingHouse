@@ -23,8 +23,8 @@ const CHARGE: Record<string, string> = {
 const GROUPS: Array<[string, Array<[string, string, string]>]> = [
   ['Tính tiền', [
     ['rates', 'Đơn giá điện nước', 'Giá điện, nước đang áp dụng. Tính tiền hàng tháng đọc trực tiếp bảng giá này.'],
-    ['services', 'Dịch vụ hàng tháng', 'Internet, vệ sinh, gửi xe... cộng vào tiền hàng tháng của từng phòng.'],
-    ['custom', 'Phụ thu và giảm trừ', 'Khoản riêng của từng phòng: dương là phụ thu, âm là giảm trừ.'],
+    ['services', 'Dịch vụ hàng tháng', 'Dịch vụ dùng thường xuyên như Internet, vệ sinh hoặc gửi xe được tính mỗi tháng theo phòng, số người hoặc số xe. Dùng Phụ thu hàng tháng để đặt khoản cộng hoặc giảm riêng cho từng phòng.'],
+    ['custom', 'Phụ thu hàng tháng', 'Khoản cộng thêm hoặc giảm đi mỗi tháng cho một phòng cho đến khi bạn xóa, ví dụ phụ phí thêm người hoặc giảm giá thuê dài hạn. Khoản phát sinh một lần như tiền đền đồ hỏng được ghi ở Hợp đồng hoặc ngay khi Tính tiền. Mở hợp đồng để chọn Ghi khoản phát sinh, hoặc mở bảng tính của phòng trong kỳ nháp để chọn Thêm khoản một lần.'],
   ]],
   ['Khu trọ và phòng', [
     ['property', 'Khu trọ và tầng', 'Thông tin các khu trọ bạn quản lý và các tầng của khu đang chọn.'],
@@ -243,6 +243,7 @@ async function customTab(): Promise<HTMLElement> {
       holder.replaceChildren(table<Custom>([
         { key: 'n', label: 'Khoản', render: (c) => h('b', null, c.rateName) },
         { key: 'k', label: 'Loại', render: (c) => (c.customPrice < 0 ? h('span', { class: 'st ok' }, 'Giảm trừ') : h('span', { class: 'st warn' }, 'Phụ thu')) },
+        { key: 'cycle', label: 'Chu kỳ', render: () => 'Hàng tháng' },
         { key: 'p', label: 'Số tiền (₫)', num: true, render: (c) => money(c.customPrice) },
         { key: 'o', label: 'Ghi chú', render: (c) => c.notes ?? '–' },
         { key: 'a', label: '', render: (c) => h('div', { class: 'row-actions' },
@@ -257,6 +258,9 @@ async function customTab(): Promise<HTMLElement> {
   sel.onChange(() => void load());
   void load();
   return h('div', null,
+    h('div', { class: 'toolbar' },
+      h('a', { class: 'btn secondary sm', href: '#/contracts' }, 'Đến Hợp đồng để ghi khoản phát sinh'),
+      h('a', { class: 'btn secondary sm', href: '#/billing' }, 'Đến Tính tiền để thêm khoản một lần')),
     h('div', { class: 'toolbar' }, h('div', { style: 'min-width:240px' }, sel.root), h('span', { class: 'grow' }), add),
     holder);
 }
