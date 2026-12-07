@@ -109,6 +109,32 @@ class PublicPagesControllerTest {
     }
 
     @Test
+    void homeFillsThePropertyCardWithEscapedContactDetails() throws Exception {
+        Resource index = new ByteArrayResource("""
+                <html><body><section id="home-property"><!--stayly:site-owner-card--></section>
+                <footer id="site-legal"><!--stayly:site-owner--></footer></body></html>
+                """.getBytes(StandardCharsets.UTF_8));
+        MockMvc mvc = mvc(new SitePublicInfo("Khu <A> & B", "lienhe@example.test", "0901 234 567", "12 A & B"), index);
+        for (String path : new String[] {"/", "/index.html"}) {
+            String html = body(mvc, path);
+            String card = html.substring(html.indexOf("<section"), html.indexOf("</section>"));
+            assertFalse(html.contains("<!--stayly:site-owner-card-->"));
+            assertFalse(html.contains("<!--stayly:site-owner-->"));
+            assertFalse(html.contains("Khu <A>"));
+            assertTrue(card.contains("<h3>Khu &lt;A&gt; &amp; B</h3>"));
+            assertTrue(card.contains("12 A &amp; B"));
+            assertTrue(card.contains("href=\"tel:0901234567\">0901 234 567</a>"));
+            assertTrue(card.contains("href=\"mailto:lienhe@example.test\">lienhe@example.test</a>"));
+        }
+    }
+
+    @Test
+    void propertyCardOmitsBlankFields() {
+        assertEquals("<h3>Khu A</h3>", new SitePublicInfo("Khu A", "", "  ", null).contactCard());
+        assertEquals("", new SitePublicInfo("  ", null, "", "").contactCard());
+    }
+
+    @Test
     void homeIsNotFoundWhenTheFrontendWasNotBuilt() throws Exception {
         MockMvc mvc = mvc(new SitePublicInfo("A", "", "", ""), new org.springframework.core.io.ClassPathResource("khong-co.html"));
         mvc.perform(get("/")).andExpect(status().isNotFound());

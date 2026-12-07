@@ -4,22 +4,44 @@ import { api, clearMustChangePassword, errText, login, loginWithQr, logout, viaQ
 import { field, formError, input, openDialog, toast } from '../ui/kit';
 import { logo } from '../ui/shell';
 
-export function renderLogin(root: HTMLElement, onDone: () => void): void {
-  const id = input({ type: 'text', autocomplete: 'username', placeholder: 'email hoặc số điện thoại', required: true });
-  const pw = input({ type: 'password', autocomplete: 'current-password', placeholder: '••••••••', required: true });
-  const err = h('div');
+type Audience = 'staff' | 'tenant';
+
+export function buildLoginForm({ onDone }: { onDone: () => void }): {
+  form: HTMLFormElement;
+  setAudience(a: Audience): void;
+  focus(): void;
+} {
+  const id = input({ type: 'text', name: 'identifier', autocomplete: 'username', placeholder: 'email hoặc số điện thoại', required: true });
+  const pw = input({ type: 'password', name: 'password', autocomplete: 'current-password', placeholder: '••••••••', required: true });
+  const identifierField = field('Email hoặc số điện thoại', id, 'Dùng tài khoản đã đăng ký với khu trọ.');
+  const identifierLabel = identifierField.querySelector('label')!;
+  const identifierHint = identifierField.querySelector<HTMLElement>('.hint')!;
+  identifierHint.id = `${id.id}-hint`;
+  id.setAttribute('aria-describedby', identifierHint.id);
+  const err = h('div', { class: 'login-feedback' });
   const btn = h('button', { class: 'btn lg block', type: 'submit' }, 'Đăng nhập', icon('arrowRight', 18));
-  const form = h('form', { class: 'login-card', novalidate: true },
-    h('div', { class: 'login-brand-m' }, logo(40), h('b', null, 'Stayly')),
-    h('div', null, h('h1', null, 'Đăng nhập'), h('p', { class: 'muted', style: 'margin-top:6px' }, 'Dùng email hoặc số điện thoại đã đăng ký với khu trọ.')),
+  const form = h('form', { class: 'login-form', novalidate: true },
     err,
-    field('Email hoặc số điện thoại', id),
+    identifierField,
     field('Mật khẩu', pw),
     btn,
-    h('button', { type: 'button', class: 'link-btn', style: 'align-self:flex-start', onclick: () => forgot() }, 'Quên mật khẩu?'),
+    h('button', { type: 'button', class: 'link-btn', onclick: () => forgot() }, 'Quên mật khẩu?'),
   );
+
+  function setAudience(a: Audience): void {
+    const tenant = a === 'tenant';
+    identifierLabel.textContent = tenant ? 'Số điện thoại' : 'Email';
+    identifierHint.textContent = tenant
+      ? 'Mật khẩu tạm do chủ trọ cấp khi bạn ký hợp đồng; lần đầu bạn sẽ được yêu cầu đổi.'
+      : 'Tài khoản do chủ trọ tạo cho bạn.';
+    id.placeholder = tenant ? 'Nhập số điện thoại' : 'Nhập email';
+    id.autocomplete = tenant ? 'tel' : 'username';
+    id.inputMode = tenant ? 'tel' : 'email';
+  }
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (btn.disabled) return;
     err.replaceChildren();
     id.removeAttribute('aria-invalid');
     pw.removeAttribute('aria-invalid');
@@ -30,8 +52,10 @@ export function renderLogin(root: HTMLElement, onDone: () => void): void {
     }
     btn.classList.add('loading');
     btn.setAttribute('disabled', '');
+    btn.setAttribute('aria-busy', 'true');
     try {
       await login(id.value.trim(), pw.value);
+      pw.value = '';
       onDone();
     } catch (ex) {
       err.appendChild(formError(errText(ex)));
@@ -40,12 +64,14 @@ export function renderLogin(root: HTMLElement, onDone: () => void): void {
     } finally {
       btn.classList.remove('loading');
       btn.removeAttribute('disabled');
+      btn.removeAttribute('aria-busy');
     }
   });
 
   function forgot(): void {
     // Hai bước: 1) gửi và nhập mã, mã đúng mới sang 2) đặt mật khẩu mới.
     const dialog = openDialog('Đặt lại mật khẩu');
+    dialog.body.classList.add('login-recovery');
     const identifier = input({ value: id.value.trim(), autocomplete: 'username', required: true });
     const code = input({ autocomplete: 'one-time-code', inputmode: 'numeric', required: true });
     const message = h('div', { role: 'status' });
@@ -110,28 +136,27 @@ export function renderLogin(root: HTMLElement, onDone: () => void): void {
     stepCode();
   }
 
-  root.replaceChildren(
-    h('div', { class: 'login' },
-      h('div', { class: 'login-side' },
-        h('div', { style: 'display:flex;align-items:center;gap:12px' }, logo(44), h('b', { style: 'font-size:26px;color:#fff;letter-spacing:-0.02em' }, 'Stayly')),
-        h('div', null,
-          h('p', { class: 'login-headline' }, 'Chốt tiền tháng không sót một phòng.'),
-          h('p', null, 'Từ chỉ số điện nước đến hóa đơn và thu tiền, làm lần lượt từng bước cho từng phòng.'),
-        ),
-        h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, ...['P101', 'P102', 'P103', 'P201', 'P202'].map((c) => h('span', { class: 'plate' }, c))),
-      ),
-      h('main', { class: 'login-main' }, form),
-    ),
-  );
-  id.focus();
-
   // Khách quét QR lúc được cấp tài khoản: link có ?qr=<mã>, đăng nhập luôn không cần gõ mật khẩu tạm
   const qr = new URLSearchParams(location.search).get('qr');
   if (qr) {
     history.replaceState(null, '', location.pathname + location.hash); // bỏ mã khỏi thanh địa chỉ và lịch sử
-    err.replaceChildren(h('p', { class: 'muted' }, 'Đang đăng nhập bằng mã QR…'));
+    err.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Đang đăng nhập bằng mã QR…'));
     loginWithQr(qr).then(onDone, (ex) => { err.replaceChildren(formError(errText(ex))); });
   }
+
+  return { form, setAudience, focus: () => id.focus() };
+}
+
+export function renderLogin(root: HTMLElement, onDone: () => void): void {
+  const { form, focus } = buildLoginForm({ onDone });
+  root.replaceChildren(h('main', { class: 'login' },
+    h('div', { class: 'login-main' },
+      h('a', { class: 'home-wordmark', href: '/' }, logo(), 'Stayly'),
+      h('h1', null, 'Đăng nhập'),
+      form,
+    ),
+  ));
+  focus();
 }
 
 let forceOpen = false;

@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 public class PublicPagesController {
 
     private static final String OWNER_SLOT = "<!--stayly:site-owner-->";
+    private static final String OWNER_CARD_SLOT = "<!--stayly:site-owner-card-->";
     private static final Pattern LEGAL_HEADING = Pattern.compile("<h2 id=\"([a-z0-9-]+)\">([^<]+)</h2>");
 
     private static final String[][] NAV = {
@@ -69,6 +70,9 @@ public class PublicPagesController {
     }
 
     private static String injectFooter(String html, SitePublicInfo info) {
+        String card = info.contactCard();
+        // Chưa cấu hình APP_PUBLIC_OWNER_*: không để tiêu đề khối khu trọ đứng trơ trọi
+        html = html.replace(OWNER_CARD_SLOT, card.isEmpty() ? "<p>Hãy liên hệ trực tiếp chủ trọ để được cấp tài khoản.</p>" : card);
         if (html.contains(OWNER_SLOT)) {
             return html.replace(OWNER_SLOT, info.contactInline());
         }

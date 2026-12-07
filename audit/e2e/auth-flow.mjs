@@ -1,14 +1,16 @@
-// E2E thật UC1-UC13: đăng ký + xác thực, đăng nhập/đăng xuất, quên/đổi mật khẩu, hồ sơ, ảnh, nhân viên, tài khoản khách, phân quyền, nhật ký.
+// E2E thật UC3–UC13: đăng nhập/đăng xuất, quên/đổi mật khẩu, hồ sơ, ảnh, nhân viên, tài khoản khách, phân quyền, nhật ký.
 // Mã OTP lấy từ log của backend QA (LogNotificationSender in mã khi chưa cấu hình SMTP/SMS).
 import fs from 'node:fs';
-import { start, assert, tag, log, base, tenantToken, openAs } from './lib.mjs';
+import { start, assert, tag, log, base, openAs } from './lib.mjs';
 
-const LOG = process.env.QA_LOG ?? 'C:/VoiVoi/projava1/MiniBoardingHouse/target/qa-18091.log';
-const otpFor = async (recipient, since = 0) => {
+const LOG = process.env.QA_LOG ?? 'target/qa-18091.log';
+const otpFor = async (recipient) => {
+  const prefix = `den=${recipient} | Mã đặt lại mật khẩu Stayly: `;
   for (let i = 0; i < 20; i++) {
     const text = fs.readFileSync(LOG, 'utf8');
-    const hits = [...text.matchAll(new RegExp(`den=${recipient.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\|[^\\n]*? (\\d{6})\\.`, 'gi'))];
-    if (hits.length > since) return { code: hits.at(-1)[1], count: hits.length };
+    const at = text.lastIndexOf(prefix);
+    const code = at < 0 ? '' : text.slice(at + prefix.length, at + prefix.length + 6);
+    if (/^\d{6}$/.test(code)) return code;
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(`không thấy mã OTP cho ${recipient} trong log`);
@@ -18,81 +20,72 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const s = await start();
 const { browser, page, api, goto, status } = s;
 const login = async (pg, identifier, password) => {
-  await pg.goto(`${base}/#/login`); await pg.waitForLoadState('networkidle'); await pg.waitForTimeout(1500);
-  await pg.getByPlaceholder('email hoặc số điện thoại').fill(identifier);
-  await pg.locator('input[type=password]').first().fill(password);
-  await pg.locator('form button[type=submit]').click();
+  await pg.goto(`${base}/`);
+  const home = pg.locator('#home-login');
+  await home.getByLabel('Email', { exact: true }).fill(identifier);
+  await home.getByLabel('Mật khẩu', { exact: true }).fill(password);
+  const response = pg.waitForResponse((r) =>
+    new URL(r.url()).pathname === '/api/auth/login' && r.request().method() === 'POST');
+  await home.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  return response;
 };
 
-// ---------- UC1/UC2 đăng ký chủ trọ + xác thực email
+// UC1/UC2 khởi tạo chủ trọ đầu tiên thuộc việc thiết lập hệ thống.
+// Trên DB QA đã có chủ trọ, dùng API cấp tài khoản nội bộ để dựng dữ liệu UC3–UC7 và UC13.
 const ctx1 = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 const p1 = await ctx1.newPage();
-const email = `e2e.reg.${tag}@example.test`;
-await p1.goto(`${base}/#/login`); await p1.waitForLoadState('networkidle');
-await p1.getByRole('button', { name: 'Đăng ký tài khoản chủ trọ' }).click();
-let dlg = p1.getByRole('dialog').last();
-await dlg.getByRole('button', { name: 'Đăng ký', exact: true }).click();
-await dlg.getByText('Nhập họ tên, email và mật khẩu.').waitFor();
-await dlg.getByLabel('Họ và tên').fill(`E2E Chủ trọ ${tag}`);
-await dlg.getByLabel('Email').fill(email);
-await dlg.getByLabel('Mật khẩu', { exact: true }).fill('abc'); // yếu
-await dlg.getByRole('button', { name: 'Đăng ký', exact: true }).click();
-await dlg.locator('.form-error, [role=alert]').first().waitFor();
-await dlg.getByLabel('Mật khẩu', { exact: true }).fill(`Reg#${tag}pw1`);
-await dlg.getByRole('button', { name: 'Đăng ký', exact: true }).click();
-await p1.getByText(/Mã xác thực đã gửi tới/).waitFor();
-// chưa kích hoạt thì không đăng nhập được
-assert.equal((await s.page.request.post(`${base}/api/auth/login`, { data: { identifier: email, password: `Reg#${tag}pw1` } })).ok(), false, 'chưa xác thực không đăng nhập được');
-dlg = p1.getByRole('dialog').last();
-await dlg.getByLabel('Mã xác thực').fill('000000');
-await dlg.getByRole('button', { name: 'Kích hoạt tài khoản' }).click();
-await dlg.locator('.form-error, [role=alert]').first().waitFor(); // sai mã
-// nhập sai làm mã cũ mất hiệu lực (chống dò mã) và gửi lại mã phải chờ 60 giây
-await new Promise((r) => setTimeout(r, 62000));
-await dlg.getByRole('button', { name: 'Gửi lại mã' }).click();
-const otp1 = await otpFor(email, 1);
-await dlg.getByLabel('Mã xác thực').fill(otp1.code);
-await dlg.getByRole('button', { name: 'Kích hoạt tài khoản' }).click();
-await p1.getByText('Đã kích hoạt tài khoản, hãy đăng nhập').first().waitFor({ timeout: 8000 }).catch(async (e) => { console.log('OTP', otp1, 'DIALOG:', await dlg.innerText().catch(() => '(đóng)')); throw e; });
-// đăng ký trùng email bị từ chối
-const dup = await s.page.request.post(`${base}/api/auth/register`, { data: { fullName: 'Trùng', email, password: `Reg#${tag}pw1` } });
-assert.ok(!dup.ok(), 'đăng ký trùng email bị từ chối');
-log('UC1/UC2 đăng ký + xác thực email OK');
+const email = `e2e.owner.${tag}@example.test`;
+const fullName = `E2E Chủ trọ ${tag}`;
+const owner = await api('POST', '/api/owners', { fullName, email });
+assert.ok(owner.temporaryPassword, 'Đồng chủ trọ được cấp mật khẩu tạm');
+const firstLogin = await s.loginApi(email, owner.temporaryPassword);
+assert.ok(firstLogin?.accessToken, 'Đăng nhập tài khoản QA bằng mật khẩu tạm');
+const pass = `Qa#${tag}Ow1`;
+const changed = await s.raw('POST', '/api/auth/password', {
+  currentPassword: owner.temporaryPassword, newPassword: pass,
+}, firstLogin.accessToken);
+assert.equal(changed.status(), 200, 'Chuẩn bị mật khẩu cho tài khoản QA');
 
 // ---------- UC3 đăng nhập / đăng xuất / giữ phiên theo vai trò
-await login(p1, email, 'sai-mat-khau-1');
-await p1.locator('.form-error, [role=alert]').first().waitFor();
-await login(p1, email, `Reg#${tag}pw1`);
+assert.equal((await login(p1, email, 'sai-mat-khau-1')).status(), 401);
+await p1.locator('#home-login').getByRole('alert').getByText('Sai tài khoản hoặc mật khẩu').waitFor();
+assert.equal((await login(p1, email, pass)).status(), 200);
+await p1.waitForURL((url) => url.hash === '#/');
 await p1.waitForFunction(() => !!sessionStorage.getItem('stayly.session'));
-await p1.reload(); await p1.waitForLoadState('networkidle');
-assert.ok(await p1.evaluate(() => !!sessionStorage.getItem('stayly.session')), 'phiên được giữ sau khi tải lại');
-await p1.getByText(`E2E Chủ trọ ${tag}`).first().waitFor();
-await p1.getByRole('button', { name: 'Đăng xuất' }).click();
-await p1.waitForFunction(() => !sessionStorage.getItem('stayly.session'));
+await p1.reload();
+await p1.getByRole('heading', { name: 'Tổng quan', exact: true }).waitFor();
+assert.ok(await p1.evaluate(() => !!sessionStorage.getItem('stayly.session')), 'Phiên được giữ sau khi tải lại');
+await p1.getByText(fullName, { exact: true }).first().waitFor();
+await p1.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
+await p1.waitForURL((url) => url.hash === '#/login');
+assert.equal(await p1.evaluate(() => sessionStorage.getItem('stayly.session')), null);
 log('UC3 đăng nhập / đăng xuất OK');
 
-// ---------- UC4 quên mật khẩu -> đặt lại bằng mã
-await p1.goto(`${base}/#/login`); await p1.waitForLoadState('networkidle');
-await p1.getByRole('button', { name: 'Quên mật khẩu?' }).click();
-dlg = p1.getByRole('dialog').last();
-await dlg.getByLabel('Email hoặc số điện thoại').fill(email);
-await dlg.getByRole('button', { name: 'Gửi mã xác nhận' }).click();
-await dlg.getByText('Nếu tài khoản tồn tại, mã xác nhận đã được gửi.').waitFor();
-await otpFor(email, otp1.count);
-await dlg.getByLabel('Mã xác nhận').fill('111111');
-await dlg.getByLabel('Mật khẩu mới', { exact: true }).fill(`New#${tag}pw2`);
-await dlg.getByLabel('Nhập lại mật khẩu mới').fill(`New#${tag}pw2`);
-await dlg.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
-await dlg.locator('.form-error, [role=alert]').first().waitFor(); // mã sai
-await new Promise((r) => setTimeout(r, 62000));
-await dlg.getByRole('button', { name: 'Gửi mã xác nhận' }).click(); // mã cũ đã bị vô hiệu: chờ hết thời gian chờ rồi xin mã mới
-const otp2 = await otpFor(email, otp1.count + 1);
-await dlg.getByLabel('Mã xác nhận').fill(otp2.code);
-await dlg.getByRole('button', { name: 'Đặt lại mật khẩu' }).click();
-await p1.getByText(/Đã đặt lại mật khẩu/).first().waitFor();
-assert.equal((await s.page.request.post(`${base}/api/auth/login`, { data: { identifier: email, password: `Reg#${tag}pw1` } })).ok(), false, 'mật khẩu cũ hết hiệu lực');
-await login(p1, email, `New#${tag}pw2`);
-await p1.waitForFunction(() => !!sessionStorage.getItem('stayly.session'), null, { timeout: 8000 }).catch(async (e) => { console.log('LOGIN ERR:', await p1.locator('.form-error, [role=alert]').allInnerTexts(), p1.url()); throw e; });
+// ---------- UC4 quên mật khẩu -> kiểm tra mã -> đặt lại mật khẩu
+await p1.goto(`${base}/`);
+await p1.locator('#home-login').getByRole('button', { name: 'Quên mật khẩu?', exact: true }).click();
+let dlg = p1.getByRole('dialog', { name: 'Đặt lại mật khẩu' });
+await dlg.getByLabel('Email hoặc số điện thoại', { exact: true }).fill(email);
+await dlg.getByRole('button', { name: 'Gửi mã xác nhận', exact: true }).click();
+await dlg.getByText(/Nếu tài khoản tồn tại, mã xác nhận đã được gửi qua email/).waitFor();
+const otp = await otpFor(email);
+await dlg.getByLabel('Mã xác nhận', { exact: true }).fill(otp === '111111' ? '222222' : '111111');
+await dlg.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+await dlg.getByRole('alert').getByText('Mã xác thực không đúng hoặc đã hết hạn').waitFor();
+assert.equal(await dlg.getByLabel('Mật khẩu mới', { exact: true }).count(), 0, 'Mã sai chưa sang bước đặt mật khẩu');
+await dlg.getByLabel('Mã xác nhận', { exact: true }).fill(otp);
+await dlg.getByRole('button', { name: 'Tiếp tục', exact: true }).click();
+const resetPass = `New#${tag}pw2`;
+await dlg.getByLabel('Mật khẩu mới', { exact: true }).fill(resetPass);
+await dlg.getByLabel('Nhập lại mật khẩu mới', { exact: true }).fill(resetPass);
+await dlg.getByRole('button', { name: 'Đặt lại mật khẩu', exact: true }).click();
+await dlg.waitFor({ state: 'hidden' });
+await p1.getByText('Đã đặt lại mật khẩu. Hãy đăng nhập bằng mật khẩu mới.', { exact: true }).waitFor();
+const oldLogin = await p1.request.post(`${base}/api/auth/login`, { data: { identifier: email, password: pass } });
+assert.equal(oldLogin.status(), 401, 'Mật khẩu cũ hết hiệu lực');
+assert.equal((await login(p1, email, resetPass)).status(), 200);
+await p1.waitForURL((url) => url.hash === '#/');
+await p1.waitForFunction(() => !!sessionStorage.getItem('stayly.session'));
 log('UC4 quên/đặt lại mật khẩu OK');
 
 // ---------- UC5 đổi mật khẩu, UC6 hồ sơ, UC7 ảnh đại diện
@@ -101,7 +94,7 @@ await p1.getByLabel('Mật khẩu hiện tại').fill('sai-mat-khau');
 await p1.getByLabel('Mật khẩu mới', { exact: false }).first().fill(`Chg#${tag}pw3`);
 await p1.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
 await p1.locator('.form-error, [role=alert]').first().waitFor(); // mật khẩu hiện tại sai
-await p1.getByLabel('Mật khẩu hiện tại').fill(`New#${tag}pw2`);
+await p1.getByLabel('Mật khẩu hiện tại').fill(resetPass);
 await p1.getByLabel('Mật khẩu mới', { exact: false }).first().fill('123'); // yếu
 await p1.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
 await p1.locator('.form-error, [role=alert]').first().waitFor();
@@ -139,10 +132,11 @@ const staffMail = `e2e.staff.${tag}@example.test`;
 await dlg.getByLabel('Họ tên').fill(`E2E Thu ngân ${tag}`);
 await dlg.getByLabel('Email').fill(staffMail);
 await dlg.getByRole('button', { name: 'Tạo tài khoản' }).click();
-await page.getByText(/Mật khẩu tạm|mật khẩu tạm/).first().waitFor();
-const tempPass = (await dlg.innerText()).match(/[A-Za-z0-9!@#$%^&*_-]{8,}/g)?.find((x) => /\d/.test(x) && /[A-Za-z]/.test(x) && x !== staffMail) ?? '';
+const passwordPlate = dlg.locator('.qr-box .plate');
+await passwordPlate.waitFor();
+const tempPass = (await passwordPlate.innerText()).trim();
+assert.ok(tempPass, 'Nhân viên được cấp mật khẩu tạm');
 await dlg.getByRole('button', { name: 'Xong' }).click();
-const staffRow = page.getByRole('row').filter({ hasText: staffMail });
 await goto('/billing'); await goto('/staff'); await page.waitForTimeout(800);
 await page.getByRole('row').filter({ hasText: `E2E Thu ngân ${tag}` }).first().waitFor();
 const st = (await api('GET', `/api/staff?keyword=${encodeURIComponent(staffMail)}`)).items[0];
@@ -178,7 +172,7 @@ await page.getByText('Mật khẩu tạm', { exact: true }).first().waitFor();
 await page.getByRole('dialog').last().getByRole('button', { name: 'Xong' }).click();
 const acct = await api('GET', `/api/tenants/${fxTenant.tenantId}/account`);
 assert.ok(acct.exists, 'tài khoản khách có trong DB');
-assert.ok(await page.getByRole('button', { name: 'Cấp tài khoản đăng nhập' }).count() === 0 || true);
+assert.equal(acct.phoneNumber, `09${tag}91`, 'Tài khoản gắn đúng số điện thoại của khách');
 log('UC10 cấp tài khoản cho khách OK');
 
 // ---------- UC11/UC12 phân quyền

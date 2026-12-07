@@ -36,19 +36,28 @@ public class SitePublicInfo {
 
     /** Cac dong lien he (da escape HTML), bo qua muc chua cau hinh. */
     public String contactLines() {
-        StringBuilder b = new StringBuilder();
-        b.append("<p><strong>Đơn vị chịu trách nhiệm:</strong> ").append(name()).append("</p>");
-        if (!email.isEmpty()) {
-            b.append("<p><strong>Email:</strong> <a href=\"mailto:").append(esc(email)).append("\">").append(esc(email)).append("</a></p>");
-        }
-        if (!phone.isEmpty()) {
-            b.append("<p><strong>Điện thoại:</strong> <a href=\"tel:").append(esc(phone.replaceAll("[^0-9+]", ""))).append("\">")
-                    .append(esc(phone)).append("</a></p>");
-        }
-        if (!address.isEmpty()) {
-            b.append("<p><strong>Địa chỉ:</strong> ").append(esc(address)).append("</p>");
-        }
-        return b.toString();
+        return "<p><strong>Đơn vị chịu trách nhiệm:</strong> " + name() + "</p>"
+                + emailLine() + phoneLine() + addressLine();
+    }
+
+    /** Thông tin khu trọ trên trang chủ, bỏ các mục chưa cấu hình. */
+    public String contactCard() {
+        String heading = name.isEmpty() ? "" : "<h3>" + name() + "</h3>";
+        return heading + addressLine() + phoneLine() + emailLine();
+    }
+
+    private String emailLine() {
+        return email.isEmpty() ? "" : "<p><strong>Email:</strong> <a href=\"mailto:"
+                + esc(email) + "\">" + esc(email) + "</a></p>";
+    }
+
+    private String phoneLine() {
+        return phone.isEmpty() ? "" : "<p><strong>Điện thoại:</strong> <a href=\"tel:"
+                + esc(phone.replaceAll("[^0-9+]", "")) + "\">" + esc(phone) + "</a></p>";
+    }
+
+    private String addressLine() {
+        return address.isEmpty() ? "" : "<p><strong>Địa chỉ:</strong> " + esc(address) + "</p>";
     }
 
     /** Mot dong gon cho chan trang. */

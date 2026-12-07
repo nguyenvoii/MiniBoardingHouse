@@ -2,6 +2,13 @@
 
 Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp vụ hoặc hành vi đã kiểm chứng. Mục `Cần xác nhận` không được tự ý triển khai thành nghiệp vụ mới.
 
+## Trang chủ và đăng nhập
+
+- Stayly phục vụ một đơn vị quản lý nhà trọ. Chủ trọ cấp tài khoản cho người sử dụng. Giao diện không có mục tự đăng ký chủ trọ.
+- Chủ trọ và nhân viên dùng chung form đăng nhập với người thuê. Công tắc nhóm chỉ đổi hướng dẫn và nhãn nhập. Cả hai nhóm có thể dùng email hoặc số điện thoại.
+- Lần đầu, màn hình rộng tối đa 640 px chọn Người thuê. Màn hình rộng hơn chọn Chủ trọ và nhân viên. Trang ghi nhớ lần đổi nhóm gần nhất trên trình duyệt.
+- Tên, địa chỉ, số điện thoại và email khu trọ công khai lấy từ `SitePublicInfo`. Trang chủ hiển thị các mục đã được cấu hình.
+
 ## Nhận khách thuê phòng
 
 - Thứ tự nhận khách: chọn phòng và khách, lập hợp đồng và ký hai bên, bàn giao phòng và thu cọc, rồi cấp tài khoản. Bàn giao chỉ làm được khi hợp đồng đã `ACTIVE`. Không còn "ký sau". Nguồn: `frontend/src/pages/checkin.ts`, mục Hợp đồng hai bên bên dưới.
