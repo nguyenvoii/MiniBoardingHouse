@@ -11,6 +11,7 @@ const cccd = `0${tag}5555`;
 await goto('/tenants');
 await page.getByRole('button', { name: 'Thêm khách hàng' }).first().click();
 let dlg = page.getByRole('dialog').last();
+assert.equal(await dlg.getByLabel('Bắt đầu cư trú').count(), 0, 'ngày vào ở thuộc hợp đồng');
 await dlg.getByPlaceholder('Họ và tên').fill(name);
 await dlg.getByPlaceholder('09xx xxx xxx').fill(phone);
 await dlg.getByPlaceholder('Số CCCD').fill(cccd);
@@ -49,18 +50,19 @@ await page.waitForTimeout(600);
 assert.equal(await page.getByRole('row').filter({ hasText: name }).count(), 0, 'không khớp thì không hiện');
 log('UC35 tra cứu SĐT/CCCD OK');
 
-// --- UC31: sửa hồ sơ + ngày cư trú trên UI
+// --- UC31: sửa hồ sơ trên UI
 await search.fill(phone);
 await page.getByRole('row').filter({ hasText: name }).first().click();
 await page.getByRole('dialog').last().getByRole('button', { name: 'Sửa hồ sơ' }).click();
 dlg = page.getByRole('dialog').last();
 await page.waitForFunction(() => [...document.querySelectorAll('dialog input')].some((i) => i.value === '12 Lê Lợi, Quận 1')); // đã nạp hồ sơ đầy đủ
+assert.equal(await dlg.getByLabel('Bắt đầu cư trú').count(), 0, 'mốc cư trú không sửa từ hồ sơ khách');
 await dlg.getByLabel('Địa chỉ thường trú').fill('99 Nguyễn Huệ, Quận 1');
 await dlg.getByRole('button', { name: 'Lưu hồ sơ' }).click();
 await page.getByText('Đã lưu hồ sơ khách').waitFor();
 const t2 = await api('GET', `/api/chi/tenants/${t.tenantId}`);
 assert.deepEqual([t2.permanentAddress, t2.emergencyContactName], ['99 Nguyễn Huệ, Quận 1', 'Nguyễn Văn Mẹ'], 'sửa lưu đúng, trường không đổi được giữ');
-log('UC31 sửa hồ sơ/cư trú OK');
+log('UC31 sửa hồ sơ OK');
 
 // --- UC32: CCCD hai mặt + xác minh
 await goto('/tenants'); await goto('/tenants');

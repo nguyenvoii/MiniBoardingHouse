@@ -1,49 +1,48 @@
-import { chromium } from 'playwright';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-const baseURL = process.env.BASE_URL ?? 'http://localhost:18086';
+
+process.env.BASE_URL ??= 'http://localhost:18086';
+const { start, assert } = await import('./lib.mjs');
+const { fixtureRoom } = await import('./lib2.mjs');
 const screenshot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'screens', 'checkin-api-failure.png');
-const browser = await chromium.launch({ headless: true });
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-const page = await context.newPage();
-const calls = [];
-await page.route('**/api/contracts/*/deposit', async (route) => {
-  calls.push(route.request().url());
-  await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ success: false, message: 'QA giả lập lỗi deposit' }) });
-});
-await page.route('**/api/chi/checkin-inspections*', async (route) => {
-  calls.push(route.request().url());
-  await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ success: false, message: 'QA giả lập lỗi biên bản' }) });
-});
-await page.goto(`${baseURL}/#/login`, { waitUntil: 'networkidle' });
-await page.getByLabel(/email|số điện thoại|tài khoản/i).fill('admin@minihouse.local');
-await page.getByLabel(/mật khẩu/i).fill('Admin@123');
-await page.getByRole('button', { name: /đăng nhập/i }).click();
-await page.waitForTimeout(1000);
-if (page.url().includes('/#/login')) throw new Error('QA login failed');
-const token = await page.evaluate(() => sessionStorage.getItem('stayly.session'));
-const auth = { Authorization: `Bearer ${token}` };
-const roomsRes = await page.request.get(`${baseURL}/api/chi/rooms?propertyId=1`, { headers: auth });
-const tenantsRes = await page.request.get(`${baseURL}/api/chi/tenants`, { headers: auth });
-const roomsBody = await roomsRes.json();
-const tenantsBody = await tenantsRes.json();
-const rooms = roomsBody.data ?? roomsBody;
-const tenants = tenantsBody.data ?? tenantsBody;
-const room = rooms.find((r) => r.status === 'VACANT');
-const tenant = tenants[0];
-if (!room || !tenant) throw new Error('No QA vacant room/tenant available for interrupted checkin test');
-const createRes = await page.request.post(`${baseURL}/api/contracts`, { headers: { ...auth, 'Content-Type': 'application/json' }, data: {
-  roomId: room.roomId, tenantId: tenant.tenantId, startDate: '2026-11-22', endDate: '2027-11-21',
-  monthlyRentPrice: room.baseRentPrice, depositAmount: room.depositAmount, paymentCycleMonths: 1,
-  paymentDueDay: 5, lateFeePerDay: 10000,
-} });
-const createBody = await createRes.json();
-const created = createBody.data ?? createBody;
-const c = created.contractId ? created : created.contract;
-await page.goto(`${baseURL}/#/checkin?contract=${c.contractId}`, { waitUntil: 'networkidle' });
-await page.waitForTimeout(1500);
-const text = await page.locator('body').innerText();
-const falseState = /Không thể kiểm tra tiến độ nhận phòng/i.test(text);
-console.log(JSON.stringify({ contractId: c.contractId, calls, progressErrorShown: falseState, excerpt: text.slice(0, 1200) }, null, 2));
-await page.screenshot({ path: screenshot, fullPage: true });
-await browser.close();
+const { browser, page, api, goto } = await start();
+
+try {
+  const { contract, room } = await fixtureRoom(api, { label: 'CHECKIN-503' });
+  const { contractId } = contract;
+  assert.equal((await api('GET', `/api/contracts/${contractId}`)).contract.status, 'ACTIVE');
+
+  const calls = [];
+  let failProgress = true;
+  const intercept = (endpoint, message) => page.route((url) => url.pathname === endpoint, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    calls.push(route.request().url());
+    if (!failProgress) return route.continue();
+    await route.fulfill({ status: 503, json: { success: false, message } });
+  });
+  const deposit = `/api/contracts/${contractId}/deposit`;
+  const inspections = '/api/chi/checkin-inspections';
+  await intercept(deposit, 'QA giả lập lỗi deposit');
+  await intercept(inspections, 'QA giả lập lỗi biên bản');
+
+  await goto(`/checkin?contract=${contractId}`);
+  const progressError = page.getByRole('alert').filter({ hasText: 'Không thể kiểm tra tiến độ nhận phòng.' });
+  await progressError.waitFor();
+  await page.getByText(/^Tiền cọc\./).waitFor();
+  await page.getByText(/^Biên bản bàn giao\./).waitFor();
+  await page.getByText('Thu đủ cọc · Chưa xác minh', { exact: true }).waitFor();
+  await page.getByText('Bàn giao phòng · Chưa xác minh', { exact: true }).waitFor();
+  assert.deepEqual(calls.map((url) => new URL(url).pathname).sort(), [deposit, inspections].sort());
+  assert.equal(await page.getByRole('button', { name: 'Tiếp tục đến tài khoản', exact: true }).count(), 0);
+  await page.screenshot({ path: screenshot, fullPage: true });
+
+  failProgress = false;
+  await page.getByRole('button', { name: 'Tải lại tiến độ', exact: true }).click();
+  await page.getByText(`Đã lưu biên bản bàn giao phòng ${room.roomCode}.`, { exact: true }).waitFor();
+  await page.getByText('Thu đủ cọc · Đã xong', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Tiếp tục đến tài khoản', exact: true }).isEnabled(), true);
+  await progressError.waitFor({ state: 'hidden' });
+  console.log(JSON.stringify({ contractId, calls, progressErrorShown: true, recovered: true }, null, 2));
+} finally {
+  await browser.close();
+}

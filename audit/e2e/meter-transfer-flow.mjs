@@ -1,29 +1,10 @@
 // E2E thật: UI -> API -> SQL Server QA. Chuyển phòng chốt chỉ số -> khách mới ghi chỉ số cùng kỳ -> tính tiền.
 // Chạy: BASE_URL=http://127.0.0.1:5178 node meter-transfer-flow.mjs (backend QA 18091, jobs tắt).
-import { chromium } from 'playwright';
-import assert from 'node:assert/strict';
+import { start, assert, tag, log, base, activateContract } from './lib.mjs';
 
-const base = process.env.BASE_URL ?? 'http://127.0.0.1:5178';
-const tag = String(Date.now()).slice(-6);
-const browser = await chromium.launch({ headless: true });
-const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 } })).newPage();
+const { browser, page, api, goto, token } = await start();
 const posts = [];
 page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/api/meter-readings')) posts.push(r.url()); });
-const log = (...a) => console.log('•', ...a);
-
-const token = () => page.evaluate(() => sessionStorage.getItem('stayly.session'));
-async function api(method, url, data) {
-  const res = await page.request.fetch(`${base}${url}`, { method, headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' }, data });
-  const body = await res.json().catch(() => ({}));
-  assert.ok(res.ok(), `${method} ${url} -> ${res.status()} ${JSON.stringify(body).slice(0, 300)}`);
-  return body.data ?? body;
-}
-
-await page.goto(`${base}/#/login`, { waitUntil: 'networkidle' });
-await page.getByLabel(/email|số điện thoại|tài khoản/i).fill('admin@minihouse.local');
-await page.getByLabel(/mật khẩu/i).fill('Admin@123');
-await page.getByRole('button', { name: /đăng nhập/i }).click();
-await page.waitForFunction(() => !!sessionStorage.getItem('stayly.session'));
 
 // --- fixture (API): chọn tháng chưa có kỳ ghi số, 2 phòng, 2 khách, hợp đồng cho khách 1 ở phòng A
 const periods = await api('GET', '/api/meter-periods?propertyId=1');
@@ -34,30 +15,37 @@ const month = key();
 const room = (n) => api('POST', '/api/chi/rooms', { propertyId: 1, floorId: 1, roomCode: `E2E-${n}-${tag}`, areaSqm: 20, maxOccupants: 2, baseRentPrice: 3000000, depositAmount: 3000000, initialElectricMeter: 100, initialWaterMeter: 10 });
 const tenant = (n) => api('POST', '/api/chi/tenants', { fullName: `E2E Khach ${n} ${tag}`, phoneNumber: `09${tag}${String(n).repeat(2)}`, identityNumber: `0${tag}${String(n).repeat(4)}`, dob: '1995-01-01' });
 const [roomA, roomB, t1, t2] = [await room('A'), await room('B'), await tenant(1), await tenant(2)];
-const startMonth = `${month}-01`;
-const c1 = await api('POST', '/api/contracts', { roomId: roomA.roomId, tenantId: t1.tenantId, startDate: startMonth, endDate: `${y + 2}-12-31`, monthlyRentPrice: 3000000, depositAmount: 3000000, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000 });
+// Wizard lưu ngày bàn giao là hôm nay. Hợp đồng phải bắt đầu trước hoặc vào ngày đó.
+const today = new Date();
+const startDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
+const c1 = await api('POST', '/api/contracts', { roomId: roomA.roomId, tenantId: t1.tenantId, startDate, endDate: `${y + 2}-12-31`, monthlyRentPrice: 3000000, depositAmount: 3000000, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000 });
 log('fixture', { month, roomA: roomA.roomCode, roomB: roomB.roomCode, contract: c1.contractCode });
 
-// --- đổi tháng làm việc trên giao diện
-const goto = async (hash) => { await page.goto(`${base}/#${hash}`); await page.waitForLoadState('networkidle'); };
-// nhận phòng thật trên UI: biên bản bàn giao + thu đủ cọc (điều kiện để được tính tiền)
-async function checkinUi(contractId) {
+// Ký hợp đồng qua API để dựng dữ liệu, rồi bàn giao và thu đủ cọc trên UI.
+async function checkinUi(contract, room) {
+  const { contractId } = contract;
+  assert.equal((await activateContract(api, contract, room)).status, 'ACTIVE');
   await goto(`/checkin?contract=${contractId}`);
-  await page.getByRole('button', { name: 'Lưu biên bản và tiếp tục' }).waitFor();
-  await page.waitForTimeout(500); // form còn nạp chỉ số công tơ của phòng
-  await page.getByPlaceholder(/Ví dụ: 1 giường/).fill('1 giường, 1 tủ; tường sạch');
-  await page.getByRole('button', { name: 'Lưu biên bản và tiếp tục' }).click();
+  await page.getByRole('heading', { name: /^3\. Bàn giao phòng/ }).waitFor();
+  const items = page.getByRole('checkbox', { name: /có và nguyên vẹn/ });
+  await items.first().waitFor();
+  for (const item of await items.all()) await item.check();
+  await page.getByRole('button', { name: 'Lưu biên bản và tiếp tục', exact: true }).click();
+  await page.getByText('Đã lưu biên bản bàn giao', { exact: true }).waitFor();
   const saved = page.waitForResponse((r) => r.url().includes(`/api/contracts/${contractId}/deposit`) && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Ghi nhận thu cọc' }).click();
   assert.equal((await saved).status(), 200);
   const dep = await api('GET', `/api/contracts/${contractId}/deposit`);
   assert.ok(dep.paidInFull ?? dep.remaining <= 0, 'cọc phải thu đủ trong DB');
+  await page.getByRole('button', { name: 'Tiếp tục đến tài khoản', exact: true }).click();
+  await page.getByText(/Khách đăng nhập bằng số điện thoại/).waitFor();
 }
 
-await checkinUi(c1.contractId);
+await checkinUi(c1, roomA);
 await goto('/meters');
 const label = await page.getByRole('button', { name: 'Tháng sau' }).locator('xpath=..').innerText();
-let [cy, cm] = [2026, 11];
+const now = new Date();
+let [cy, cm] = [now.getFullYear(), now.getMonth() + 1]; // tháng mặc định của thanh tháng là tháng hiện tại
 for (let i = (y - cy) * 12 + (m - cm); i > 0; i--) await page.getByRole('button', { name: 'Tháng sau' }).click();
 await page.waitForLoadState('networkidle');
 log('đã chọn tháng', month, '(thanh tháng:', label.replace(/\s+/g, ' ').trim(), ')');
@@ -85,10 +73,10 @@ log('chuyển phòng OK');
 
 // --- khách mới vào phòng A (phòng cũ): dọn phòng rồi lập hợp đồng
 await api('PATCH', `/api/chi/rooms/${roomA.roomId}/confirm-cleaned`);
-const c2 = await api('POST', '/api/contracts', { roomId: roomA.roomId, tenantId: t2.tenantId, startDate: startMonth, endDate: `${y + 2}-12-31`, monthlyRentPrice: 3000000, depositAmount: 3000000, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000 });
+const c2 = await api('POST', '/api/contracts', { roomId: roomA.roomId, tenantId: t2.tenantId, startDate, endDate: `${y + 2}-12-31`, monthlyRentPrice: 3000000, depositAmount: 3000000, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000 });
 
 await page.keyboard.press('Escape'); // đóng ngăn chi tiết hợp đồng còn mở
-await checkinUi(c2.contractId);
+await checkinUi(c2, roomA);
 // --- màn Chỉ số: phân biệt chỉ số chốt, mốc cho khách mới
 await goto('/meters');
 const rowOf = (code) => page.getByRole('row').filter({ hasText: code });
@@ -138,8 +126,8 @@ for (const r of await api('GET', `/api/meter-periods/${period.periodId}/readings
 // --- phân quyền: METER_READER chỉ ghi chỉ số; xác nhận/điều chỉnh/đóng kỳ/tạo kỳ/cảnh báo là việc của chủ trọ & quản lý
 const roomC = await room('C');
 const t3 = await tenant(3);
-const c3 = await api('POST', '/api/contracts', { roomId: roomC.roomId, tenantId: t3.tenantId, startDate: startMonth, endDate: `${y + 2}-12-31`, monthlyRentPrice: 3000000, depositAmount: 3000000, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000 });
-await checkinUi(c3.contractId);
+const c3 = await api('POST', '/api/contracts', { roomId: roomC.roomId, tenantId: t3.tenantId, startDate, endDate: `${y + 2}-12-31`, monthlyRentPrice: 3000000, depositAmount: 3000000, paymentCycleMonths: 1, paymentDueDay: 5, lateFeePerDay: 10000 });
+await checkinUi(c3, roomC);
 const staff = await api('POST', '/api/staff', { fullName: `E2E Reader ${tag}`, email: `e2e.reader.${tag}@example.test`, roles: ['METER_READER'] });
 const rdPass = `Qa#${tag}Mx9`;
 const loginApi = async (identifier, password) => (await (await page.request.post(`${base}/api/auth/login`, { data: { identifier, password } })).json()).data;

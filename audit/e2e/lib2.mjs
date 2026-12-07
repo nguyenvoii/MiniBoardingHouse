@@ -2,7 +2,7 @@
 import { tag, activateContract } from './lib.mjs';
 
 /** Chọn tháng làm việc trên thanh trên bằng cách bấm Tháng sau (tháng mặc định là tháng hiện tại 2026-11). */
-export async function gotoMonth(page, month, from = [2026, 11]) {
+export async function gotoMonth(page, month, from = [new Date().getFullYear(), new Date().getMonth() + 1]) { // thanh tháng mở ở tháng hiện tại
   const [y, m] = month.split('-').map(Number);
   const n = (y - from[0]) * 12 + (m - from[1]);
   await page.evaluate((count) => {
