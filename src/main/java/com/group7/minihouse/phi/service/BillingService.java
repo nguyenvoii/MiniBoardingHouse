@@ -1141,10 +1141,17 @@ public class BillingService {
     }
 
     private List<RentalContract> candidateContracts(MonthlyBillingPeriod p, YearMonth ym) {
+        // Trả trước: khách đã kiểm phòng/trả phòng TRƯỚC đầu tháng này nhưng chưa chi hoàn cọc thì không còn tiền phòng kỳ này
+        // (phần chưa ở đã nằm trong tất toán), tránh tính đủ tháng rồi trùng đoạn điện nước đã tất toán.
+        String checkedOut = p.getProperty().getRentBillingMode() == RentBillingMode.ADVANCE
+                ? "and not exists (select r.checkoutId from CheckoutRequest r where r.contract = c "
+                + "and r.status in ('INSPECTING', 'FINALIZED') and r.actualCheckoutDate is not null "
+                + "and r.actualCheckoutDate < :first) " : "";
         return em.createQuery("select c from RentalContract c where c.room.property.propertyId = :p "
                 + "and c.startDate <= :last and (c.endDate >= :first or c.status <> 'TERMINATED') "
                 + "and not exists (select v.refundId from DepositRefundVoucher v where v.checkout.contract = c "
                 + "and v.status = 'REFUNDED' and v.utilityToDate < :first) "
+                + checkedOut
                 + "and c.status in :st order by c.room.roomCode, c.startDate", RentalContract.class)
                 .setParameter("p", p.getProperty().getPropertyId())
                 .setParameter("first", ym.atDay(1)).setParameter("last", ym.atEndOfMonth())
@@ -1194,20 +1201,32 @@ public class BillingService {
      * khach da bao tra phong (ngay tra du kien/thuc te cua yeu cau tra phong chua huy). Nho do tien phong cua thang
      * cuoi tinh dung theo ngay o, ke ca khi chua thanh ly va chua hoan coc.
      */
+    private static boolean isAdvance(RentalContract c) {
+        return c.getRoom() != null && c.getRoom().getProperty() != null
+                && c.getRoom().getProperty().getRentBillingMode() == RentBillingMode.ADVANCE;
+    }
+
     private LocalDate effectiveEnd(RentalContract c) {
         LocalDate end = c.getEndDate();
-        if ("TERMINATED".equals(c.getStatus()) && c.getActualEndDate() != null
-                && c.getRoom().getProperty().getRentBillingMode() == RentBillingMode.ADVANCE) {
+        if ("TERMINATED".equals(c.getStatus()) && c.getActualEndDate() != null && isAdvance(c)) {
             end = c.getActualEndDate().isBefore(end) ? c.getActualEndDate() : end;
         }
         if (!"TERMINATED".equals(c.getStatus()) && end.isBefore(LocalDate.now(clock))) {
             end = LocalDate.now(clock); // het han ma khach con o (chua tra phong/cham dut) thi tinh tiep den hom nay (F3)
         }
-        LocalDate checkout = em.createQuery("select min(coalesce(r.actualCheckoutDate, r.expectedCheckoutDate)) "
+        // Trả trước: yêu cầu trả phòng đang xử lý KHÔNG cắt tiền phòng của kỳ (tiền phòng đủ tháng; phần chưa ở do tất toán
+        // hoàn lại theo cờ refund_unused_rent). Nếu cắt ở đây, cờ "không hoàn" bị lách.
+        boolean advance = isAdvance(c);
+        var checkoutQuery = em.createQuery("select min(coalesce(r.actualCheckoutDate, r.expectedCheckoutDate)) "
                         + "from CheckoutRequest r where r.contract.contractId = :x "
-                        + "and (r.status = 'FINALIZED' or (r.status in ('PENDING', 'INSPECTING') "
-                        + "and coalesce(r.actualCheckoutDate, r.expectedCheckoutDate) >= :today))", LocalDate.class)
-                .setParameter("x", c.getContractId()).setParameter("today", LocalDate.now(clock))
+                        + (advance ? "and r.status = 'FINALIZED'"
+                        : "and (r.status = 'FINALIZED' or (r.status in ('PENDING', 'INSPECTING') "
+                        + "and coalesce(r.actualCheckoutDate, r.expectedCheckoutDate) >= :today))"), LocalDate.class)
+                .setParameter("x", c.getContractId());
+        if (!advance) {
+            checkoutQuery.setParameter("today", LocalDate.now(clock));
+        }
+        LocalDate checkout = checkoutQuery
                 .getResultList().stream()
                 .filter(java.util.Objects::nonNull).findFirst().orElse(null);
         if (checkout != null && checkout.isBefore(end)) {

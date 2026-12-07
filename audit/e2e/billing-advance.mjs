@@ -210,6 +210,7 @@ try {
   await page.screenshot({ path: fileURLToPath(new URL('01-xac-nhan-cach-thu.png', artifacts)) });
   await Promise.all([page.waitForResponse((r) => r.url().endsWith(`/api/chi/properties/${advance.propertyId}`)
     && r.request().method() === 'PUT' && r.ok()), confirmation.getByRole('button', { name: 'Xác nhận thay đổi' }).click()]);
+  await page.waitForLoadState('networkidle'); await page.waitForTimeout(1200); // trang tải lại sau khi lưu: tránh gọi api giữa lúc điều hướng
   const updated = (await api('GET', '/api/chi/properties')).find((p) => p.propertyId === advance.propertyId);
   assert.equal(updated.rentBillingMode, 'ARREARS');
   assert.equal(updated.refundUnusedRent, false);

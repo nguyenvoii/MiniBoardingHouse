@@ -448,25 +448,49 @@ class CheckoutServiceTest {
         assertEquals(0, BigDecimal.ZERO.compareTo(result.deductedDamage()), "không có khoản trừ cọc âm");
         assertEquals(0, new BigDecimal("1000000").compareTo(result.refundable()), "hoàn tối đa bằng cọc đã thu");
         assertEquals(0, BigDecimal.ZERO.compareTo(result.tenantMustPay()));
-        assertTrue(result.damageTotal().signum() >= 0);
     }
 
     @Test
-    void quyetToan_giamTruLonHonDenBu_chiBuDenBuVaKhongHoanThemTienMat() {
-        var inspection = new CheckoutInspection();
-        inspection.setDamageCompensationAmount(new BigDecimal("200000"));
-        when(inspectionRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(inspection));
+    void quyetToan_giamTruBuVaoCongNo_khongThanhTienMat() {
+        // Cọc 1.000.000, hóa đơn chưa trả 500.000, giảm trừ chờ 500.000: khách được hoàn đủ 1.000.000 (giảm trừ bù nợ)
         when(billingService.unbilledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
         when(chargeService.unbilledTotal(1)).thenReturn(new BigDecimal("-500000"));
         when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
         when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
         when(ledger.getSingleResult()).thenReturn(new BigDecimal("1000000"));
-        when(invoiceQuery.getResultList()).thenReturn(List.of());
+        var invoice = new Invoice();
+        invoice.setInvoiceId(20);
+        invoice.setInvoiceCode("HD20");
+        ReflectionTestUtils.setField(invoice, "remainingAmount", new BigDecimal("500000"));
+        when(invoiceQuery.getResultList()).thenReturn(List.of(invoice));
 
         var result = service.settlement(50);
 
-        assertEquals(0, BigDecimal.ZERO.compareTo(result.deductedDamage()));
+        assertEquals(0, new BigDecimal("500000").compareTo(result.deductedDebt()));
+        assertEquals(0, new BigDecimal("-500000").compareTo(result.deductedDamage()));
         assertEquals(0, new BigDecimal("1000000").compareTo(result.refundable()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(result.tenantMustPay()));
+    }
+
+    @Test
+    void quyetToan_giamTruLonHonCongNoVaCocKhongDu_chiBuDuocPhanNo() {
+        // Cọc 600.000, nợ 800.000, giảm trừ 500.000: nợ còn 300.000, cọc trả hết nợ, hoàn 300.000
+        when(billingService.unbilledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
+        when(chargeService.unbilledTotal(1)).thenReturn(new BigDecimal("-500000"));
+        when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
+        when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
+        when(ledger.getSingleResult()).thenReturn(new BigDecimal("600000"));
+        var invoice = new Invoice();
+        invoice.setInvoiceId(20);
+        invoice.setInvoiceCode("HD20");
+        ReflectionTestUtils.setField(invoice, "remainingAmount", new BigDecimal("800000"));
+        when(invoiceQuery.getResultList()).thenReturn(List.of(invoice));
+
+        var result = service.settlement(50);
+
+        assertEquals(0, new BigDecimal("300000").compareTo(result.refundable()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(result.tenantMustPay()));
+        assertTrue(result.refundable().compareTo(new BigDecimal("600000")) <= 0, "không bao giờ hoàn vượt cọc đã thu");
     }
 
     @Test

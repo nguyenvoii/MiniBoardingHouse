@@ -345,16 +345,17 @@ public class CheckoutService {
             }
         }
         BigDecimal costs = advance == null ? damage : damage.add(advance.electric()).add(advance.water());
-        // Khoản DISCOUNT chưa lên hóa đơn chỉ bù các khoản đền bù/điện nước; không bao giờ thành tiền hoàn vượt số cọc đã thu
-        costs = costs.max(BigDecimal.ZERO);
-        damage = damage.max(BigDecimal.ZERO);
         // Chỉ hoàn phần cọc ĐÃ THU (phiếu thu cọc của hợp đồng), không phải số ghi trên hợp đồng
         BigDecimal contractDeposit = nz(c.getContract().getDepositAmount());
         BigDecimal depositCollected = DepositLedger.collected(em, contractId);
         BigDecimal deposit = depositCollected.min(contractDeposit);
         BigDecimal available = advance == null ? deposit : deposit.add(advance.rentCredit());
-        BigDecimal deductedDebt = debt.min(available);
-        BigDecimal deductedDamage = costs.min(available.subtract(deductedDebt));
+        // Khoản DISCOUNT chưa lên hóa đơn (costs âm) chỉ bù tối đa vào công nợ khách đang có; phần vượt công nợ bị bỏ,
+        // không bao giờ thành tiền hoàn vượt số cọc đã thu. Phần bù ghi như khoản trừ cọc âm đúng bằng số nợ được bù.
+        BigDecimal discountApplied = costs.signum() < 0 ? costs.negate().min(debt) : BigDecimal.ZERO;
+        BigDecimal deductedDebt = debt.min(available.add(discountApplied));
+        BigDecimal deductedDamage = costs.signum() < 0 ? discountApplied.negate()
+                : costs.min(available.subtract(deductedDebt));
         BigDecimal refundable = available.subtract(deductedDebt).subtract(deductedDamage);
         // Da hoan tien: hoa don da duoc gach no bang coc (UC105), nen so lieu chot lay tu phieu hoan coc,
         // phan no con lai (neu coc khong du) van la cac hoa don chua tra.
@@ -365,7 +366,7 @@ public class CheckoutService {
             refundable = nz(refunded.getActualRefundAmount());
             debt = deductedDebt.add(debt);
         }
-        BigDecimal mustPay = debt.subtract(deductedDebt).add(costs.subtract(deductedDamage));
+        BigDecimal mustPay = debt.subtract(deductedDebt).add(costs.subtract(deductedDamage).max(BigDecimal.ZERO));
         List<UnpaidInvoiceItem> invoices = unpaid.stream().map(i -> new UnpaidInvoiceItem(i.getInvoiceId(),
                 i.getInvoiceCode(), i.getDueDate(), i.getRemainingAmount())).toList();
         List<SettlementItem> items = new ArrayList<>();
