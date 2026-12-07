@@ -15,16 +15,23 @@ import static org.mockito.Mockito.when;
 import com.group7.minihouse.phi.service.BillingService;
 import com.group7.minihouse.phi.service.ContractChargeService;
 import com.group7.minihouse.phi.service.ContractEndService;
+import com.group7.minihouse.phi.service.ContractPricing;
+import com.group7.minihouse.phi.repository.ContractAddendumRepository;
+import com.group7.minihouse.chi.entity.CheckinInspection;
 import com.group7.minihouse.shared.entity.CheckoutInspection;
 import com.group7.minihouse.shared.entity.CheckoutRequest;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
 import com.group7.minihouse.shared.entity.DepositRefundVoucher;
 import com.group7.minihouse.shared.entity.Invoice;
+import com.group7.minihouse.shared.entity.MeterReading;
 import com.group7.minihouse.shared.entity.Property;
 import com.group7.minihouse.shared.entity.RentalContract;
+import com.group7.minihouse.shared.entity.RentBillingMode;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.Tenant;
+import com.group7.minihouse.shared.entity.ServiceRatePlan;
 import com.group7.minihouse.shared.entity.User;
+import com.group7.minihouse.shared.entity.UtilityReadingPeriod;
 import com.group7.minihouse.shared.event.ContractEndedEvent;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.toan.service.MeterReadingService;
@@ -37,10 +44,12 @@ import com.group7.minihouse.viet.repository.CheckoutInspectionRepository;
 import com.group7.minihouse.viet.repository.CheckoutRequestRepository;
 import com.group7.minihouse.viet.repository.DepositRefundVoucherRepository;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.Query;
 import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -73,6 +82,10 @@ class CheckoutServiceTest {
     @Mock Query query;
     @Mock Query ledger;
     @Mock TypedQuery<Invoice> invoiceQuery;
+    @Mock TypedQuery<RentBillingMode> modeQuery;
+    @Mock TypedQuery<BigDecimal> rentQuery;
+    @Mock TypedQuery<CheckinInspection> checkinQuery;
+    @Mock ContractAddendumRepository addenda;
 
     CheckoutService service;
     RentalContract contract;
@@ -121,11 +134,164 @@ class CheckoutServiceTest {
         when(query.getResultList()).thenReturn(List.of());
         when(em.createQuery(anyString(), eq(Invoice.class))).thenReturn(invoiceQuery);
         when(invoiceQuery.setParameter(anyString(), any())).thenReturn(invoiceQuery);
+        when(invoiceQuery.setLockMode(LockModeType.PESSIMISTIC_WRITE)).thenReturn(invoiceQuery);
         when(invoiceQuery.getResultList()).thenReturn(List.of());
+        when(em.createQuery(anyString(), eq(RentBillingMode.class))).thenReturn(modeQuery);
+        when(modeQuery.setParameter(anyString(), any())).thenReturn(modeQuery);
+        when(modeQuery.setMaxResults(1)).thenReturn(modeQuery);
+        when(modeQuery.getResultList()).thenReturn(List.of());
         when(billingService.unbilledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
         when(billingService.settledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
         when(chargeService.unbilledTotal(1)).thenReturn(BigDecimal.ZERO);
         when(chargeService.settledTotal(1)).thenReturn(BigDecimal.ZERO);
+    }
+
+    @Test
+    void advanceRefunds4450161AndUsesOnlyMetersSinceNovemberClose() {
+        advanceExample(14);
+        var result = service.settlement(50);
+        money("1645161", result.unusedRentCredit());
+        money("105000", result.finalElectricAmount());
+        money("90000", result.finalWaterAmount());
+        money("4450161", result.refundable());
+        money("0", result.tenantMustPay());
+        assertEquals(List.of("Hoàn tiền phòng 17 ngày chưa ở", "Điện (từ 30/11 đến 14/12)",
+                "Nước (từ 30/11 đến 14/12)"), result.items().stream().map(i -> i.label()).toList());
+    }
+
+    @Test
+    void advanceCanDisableRentCredit() {
+        advanceExample(14);
+        room.getProperty().setRefundUnusedRent(false);
+        var result = service.settlement(50);
+        money("0", result.unusedRentCredit());
+        money("2805000", result.refundable());
+    }
+
+    @Test
+    void advanceLastDayHasNoRentCredit() {
+        advanceExample(31);
+        var result = service.settlement(50);
+        money("0", result.unusedRentCredit());
+        money("2805000", result.refundable());
+    }
+
+    @Test
+    void advanceCheckoutInFirstMonthUsesCheckinAndAlreadyProratedRent() {
+        advanceExample(14);
+        contract.setStartDate(LocalDate.of(2026, 12, 10));
+        when(rentQuery.getSingleResult()).thenReturn(new BigDecimal("2129032"));
+        var checkin = new CheckinInspection();
+        checkin.setInitialElectricMeter(160);
+        checkin.setInitialWaterMeter(14);
+        checkin.setCheckinDate(contract.getStartDate());
+        when(em.createQuery(anyString(), eq(CheckinInspection.class))).thenReturn(checkinQuery);
+        when(checkinQuery.setParameter("c", 1)).thenReturn(checkinQuery);
+        when(checkinQuery.setMaxResults(1)).thenReturn(checkinQuery);
+        when(checkinQuery.getResultList()).thenReturn(List.of(checkin));
+        var result = service.settlement(50);
+        money("1645161", result.unusedRentCredit());
+        money("4450161", result.refundable());
+        assertEquals(LocalDate.of(2026, 12, 10), result.utilityFromDate());
+        verify(billingService, never()).billedRoomMeter(any(), any());
+    }
+
+    @Test
+    void advanceInspectionNeverWritesFinalMetersIntoTheMonthlyReading() {
+        advanceExample(14);
+        var inspection = service.recordInspection(50, new InspectionRequest(190, 20, List.of(), null), 5);
+        assertEquals(false, inspection.meterRecorded());
+        verify(meterService, never()).recordFinalReading(anyInt(), any(), anyInt(), anyInt(), anyInt());
+    }
+
+    @Test
+    void advanceRentCreditOffsetsUnpaidDecemberInvoiceOnce() {
+        advanceExample(14);
+        var invoice = new Invoice();
+        invoice.setInvoiceId(20);
+        invoice.setInvoiceCode("DEC");
+        ReflectionTestUtils.setField(invoice, "remainingAmount", new BigDecimal("3270000"));
+        when(invoiceQuery.getResultList()).thenReturn(List.of(invoice));
+        var result = service.settlement(50);
+        money("3270000", result.deductedDebt());
+        money("1180161", result.refundable());
+        money("0", result.tenantMustPay());
+    }
+
+    @Test
+    void advanceRejectsMissingFinalIndexAndMissingBilledBaseline() {
+        var inspection = advanceExample(14);
+        inspection.setFinalWaterMeter(null);
+        assertTrue(assertThrows(BusinessException.class, () -> service.settlement(50)).getMessage()
+                .contains("Thiếu chỉ số điện/nước cuối"));
+        inspection.setFinalWaterMeter(20);
+        when(billingService.billedRoomMeter(contract, YearMonth.of(2026, 11))).thenReturn(null);
+        assertTrue(assertThrows(BusinessException.class, () -> service.settlement(50)).getMessage()
+                .contains("Thiếu mốc chỉ số điện/nước tháng 2026-11"));
+    }
+
+    @Test
+    void advanceStoresAmountsAtPayoutAndDoesNotRecordFinalMetersForBillingAgain() {
+        advanceExample(14);
+        var voucher = new DepositRefundVoucher();
+        voucher.setRefundId(9);
+        voucher.setCheckout(request);
+        voucher.setStatus("PENDING");
+        when(voucherRepo.findById(9)).thenReturn(Optional.of(voucher));
+        when(voucherRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(voucher));
+        when(voucherRepo.save(voucher)).thenReturn(voucher);
+        money("4450161", service.payRefund(9).actualRefundAmount());
+        room.getProperty().setRefundUnusedRent(false);
+        room.getProperty().setRentBillingMode(RentBillingMode.ARREARS);
+        money("4450161", service.settlement(50).refundable());
+        money("1645161", service.settlement(50).unusedRentCredit());
+        service.finalizeCheckout(50, 5);
+        ArgumentCaptor<ContractEndedEvent> ev = ArgumentCaptor.forClass(ContractEndedEvent.class);
+        verify(publisher).publishEvent(ev.capture());
+        assertEquals(null, ev.getValue().finalElectric());
+        assertEquals(LocalDate.of(2026, 12, 14), request.getActualCheckoutDate());
+        assertThrows(BusinessException.class, () -> service.payRefund(9));
+    }
+
+    private CheckoutInspection advanceExample(int day) {
+        room.getProperty().setRentBillingMode(RentBillingMode.ADVANCE);
+        contract.setStartDate(LocalDate.of(2026, 11, 10));
+        contract.setMonthlyRentPrice(new BigDecimal("3000000"));
+        request.setExpectedCheckoutDate(LocalDate.of(2026, 12, day));
+        request.setActualCheckoutDate(request.getExpectedCheckoutDate());
+        when(modeQuery.getResultList()).thenReturn(List.of(RentBillingMode.ADVANCE));
+        when(query.getSingleResult()).thenReturn(1L);
+        when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
+        when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
+        when(ledger.getSingleResult()).thenReturn(new BigDecimal("3000000"));
+        when(em.createQuery(anyString(), eq(BigDecimal.class))).thenReturn(rentQuery);
+        when(rentQuery.setParameter(anyString(), any())).thenReturn(rentQuery);
+        when(rentQuery.getSingleResult()).thenReturn(new BigDecimal("3000000"));
+        var pricing = new BillingService(null, null, null, null, null, null, new ContractPricing(addenda), null);
+        when(billingService.rentThrough(eq(contract), any(), any())).thenAnswer(call ->
+                pricing.rentThrough(contract, call.getArgument(1), call.getArgument(2)));
+        var meter = new MeterReading();
+        var meterPeriod = new UtilityReadingPeriod();
+        meterPeriod.setEndDate(LocalDate.of(2026, 11, 30));
+        meter.setPeriod(meterPeriod);
+        meter.setNewElectric(160);
+        meter.setNewWater(14);
+        when(billingService.billedRoomMeter(contract, YearMonth.of(2026, 11))).thenReturn(meter);
+        var plan = new ServiceRatePlan();
+        plan.setElectricUnitPrice(new BigDecimal("3500"));
+        plan.setWaterUnitPrice(new BigDecimal("15000"));
+        when(billingService.ratePlan(YearMonth.of(2026, 12))).thenReturn(plan);
+        var inspection = new CheckoutInspection();
+        inspection.setCheckout(request);
+        inspection.setFinalElectricMeter(190);
+        inspection.setFinalWaterMeter(20);
+        inspection.setInspectedBy(actor);
+        when(inspectionRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(inspection));
+        return inspection;
+    }
+
+    private static void money(String expected, BigDecimal actual) {
+        assertEquals(0, new BigDecimal(expected).compareTo(actual));
     }
 
     // ---- F2: hop dong EXPIRED van tra phong duoc
@@ -266,6 +432,42 @@ class CheckoutServiceTest {
     }
 
     // ---- M3: phieu duoc tinh lai theo so lieu hien tai luc hoan tien
+
+    @Test
+    void quyetToan_giamTruMotLanChuaLenHoaDon_khongBaoGioLamTienHoanVuotCoc() {
+        // Khoản DISCOUNT 500.000 đang chờ, không có đền bù nào: tiền hoàn tối đa bằng cọc đã thu
+        when(billingService.unbilledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
+        when(chargeService.unbilledTotal(1)).thenReturn(new BigDecimal("-500000"));
+        when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
+        when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
+        when(ledger.getSingleResult()).thenReturn(new BigDecimal("1000000"));
+        when(invoiceQuery.getResultList()).thenReturn(List.of());
+
+        var result = service.settlement(50);
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(result.deductedDamage()), "không có khoản trừ cọc âm");
+        assertEquals(0, new BigDecimal("1000000").compareTo(result.refundable()), "hoàn tối đa bằng cọc đã thu");
+        assertEquals(0, BigDecimal.ZERO.compareTo(result.tenantMustPay()));
+        assertTrue(result.damageTotal().signum() >= 0);
+    }
+
+    @Test
+    void quyetToan_giamTruLonHonDenBu_chiBuDenBuVaKhongHoanThemTienMat() {
+        var inspection = new CheckoutInspection();
+        inspection.setDamageCompensationAmount(new BigDecimal("200000"));
+        when(inspectionRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(inspection));
+        when(billingService.unbilledRepairTotal(1)).thenReturn(BigDecimal.ZERO);
+        when(chargeService.unbilledTotal(1)).thenReturn(new BigDecimal("-500000"));
+        when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
+        when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
+        when(ledger.getSingleResult()).thenReturn(new BigDecimal("1000000"));
+        when(invoiceQuery.getResultList()).thenReturn(List.of());
+
+        var result = service.settlement(50);
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(result.deductedDamage()));
+        assertEquals(0, new BigDecimal("1000000").compareTo(result.refundable()));
+    }
 
     @Test
     void quyetToan_gomKhoanSuaChuaChuaLenHoaDon_vaoDamage() {

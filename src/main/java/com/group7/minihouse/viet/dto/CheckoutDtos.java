@@ -2,6 +2,7 @@ package com.group7.minihouse.viet.dto;
 
 import com.group7.minihouse.shared.entity.CheckoutRequest;
 import com.group7.minihouse.shared.entity.DepositRefundVoucher;
+import com.group7.minihouse.shared.entity.RentBillingMode;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -69,7 +70,10 @@ public final class CheckoutDtos {
                                      BigDecimal refundable, BigDecimal tenantMustPay,
                                      List<UnpaidInvoiceItem> unpaidInvoices,
                                      BigDecimal contractDeposit, BigDecimal depositCollected,
-                                     boolean finalMonthBilled, List<SettlementItem> items) {
+                                     boolean finalMonthBilled, List<SettlementItem> items, RentBillingMode rentBillingMode,
+                                     String settlementIssue, BigDecimal unusedRentCredit, BigDecimal finalElectricAmount,
+                                     BigDecimal finalWaterAmount, Integer unusedRentDays, LocalDate utilityFromDate,
+                                     LocalDate utilityToDate) {
     }
 
     public record RefundVoucherResponse(Integer refundId, Integer checkoutId, BigDecimal originalDepositAmount,

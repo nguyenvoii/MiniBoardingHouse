@@ -50,6 +50,18 @@ public class Property {
     @Column(name = "house_rules", columnDefinition = "NVARCHAR(MAX)")
     private String houseRules;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "rent_billing_mode", nullable = false, length = 10)
+    private RentBillingMode rentBillingMode = RentBillingMode.ARREARS;
+
+    @Column(name = "refund_unused_rent", nullable = false)
+    private boolean refundUnusedRent = true;
+
+    public RentBillingMode getRentBillingMode() { return rentBillingMode; }
+    public void setRentBillingMode(RentBillingMode mode) { this.rentBillingMode = mode; }
+    public boolean isRefundUnusedRent() { return refundUnusedRent; }
+    public void setRefundUnusedRent(boolean refundUnusedRent) { this.refundUnusedRent = refundUnusedRent; }
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 

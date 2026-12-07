@@ -27,6 +27,8 @@ interface Settlement {
   originalDeposit: number; debtTotal: number; damageTotal: number; deductedDebt: number; deductedDamage: number; refundable: number; tenantMustPay: number;
   unpaidInvoices: Array<{ invoiceId: number; invoiceCode: string; dueDate: string; remainingAmount: number }>;
   contractDeposit: number; depositCollected: number; finalMonthBilled: boolean;
+  rentBillingMode: 'ARREARS' | 'ADVANCE'; settlementIssue: string | null;
+  items: Array<{ label: string; amount: number }>;
 }
 interface Voucher { refundId: number; actualRefundAmount: number; refundDate: string | null; status: string }
 interface Handover { checkout: Checkout; inspection: Inspection | null; settlement: Settlement; refundVoucher: Voucher | null; checkin: CheckinRecord | null }
@@ -108,6 +110,8 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
       return;
     }
     const { checkout: c, inspection: ins, settlement: st, refundVoucher: v, checkin } = report;
+    const advance = st.rentBillingMode === 'ADVANCE';
+    const settlementItems = st.items.filter((item) => !st.unpaidInvoices.some((invoice) => invoice.invoiceCode === item.label));
     const open = c.status === 'PENDING' || c.status === 'INSPECTING';
     const step = stepOf(c, ins, v);
     const after = async (fn: () => Promise<unknown>, msg: string) => {
@@ -136,7 +140,8 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     if (ins) {
       body.push(card('Hiện trạng phòng', dl([
         ['Chỉ số điện cuối', ins.finalElectricMeter], ['Chỉ số nước cuối', ins.finalWaterMeter],
-        ['Đã vào chỉ số điện nước', ins.meterRecorded ? h('span', { class: 'st ok' }, icon('check', 14), 'Đã ghi vào kỳ chỉ số') : h('span', { class: 'st warn' }, icon('warn', 14), 'Chưa ghi (không có kỳ ghi chỉ số đang mở)')],
+        [advance ? 'Chỉ số dùng để tính tiền' : 'Đã vào chỉ số điện nước', advance ? 'Tính trong quyết toán trả phòng'
+          : ins.meterRecorded ? h('span', { class: 'st ok' }, icon('check', 14), 'Đã ghi vào kỳ chỉ số') : h('span', { class: 'st warn' }, icon('warn', 14), 'Chưa ghi (không có kỳ ghi chỉ số đang mở)')],
         ['Thiết bị hư hỏng', ins.damagedEquipmentsDescription ? h('span', { style: 'white-space:pre-line' }, ins.damagedEquipmentsDescription) : 'Không có'],
         ['Tiền bồi thường', `${money(ins.damageCompensationAmount)} ₫`], ['Ghi nhận lúc', dateTime(ins.inspectedAt)],
         ['Ảnh hiện trạng', ins.inspectionPhotoUrl ? h('button', { class: 'btn secondary sm', onclick: () => showPhotos('Ảnh hiện trạng phòng', [{ label: 'Lúc trả phòng', url: ins.inspectionPhotoUrl as string }]) }, 'Xem ảnh') : '–'],
@@ -147,18 +152,23 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     if (st && (ins || v || c.status === 'FINALIZED')) {
       body.push(card('Quyết toán tiền cọc', [
         st.finalMonthBilled ? null : h('div', { class: 'route-next', style: 'background:var(--warn-bg);border-color:#e8c46a' }, icon('alert', 20),
-          h('p', { style: 'flex:1' }, h('b', null, 'Chưa có hóa đơn tháng cuối. '), ins?.meterRecorded
+          h('p', { style: 'flex:1' }, h('b', null, 'Chưa có hóa đơn tháng cuối. '), advance
+            ? 'Phát hành hóa đơn tiền phòng của tháng trả phòng trước khi lập phiếu hoàn cọc. Điện nước cuối được tính ở đây.'
+            : ins?.meterRecorded
             ? 'Số điện nước cuối đã được ghi vào kỳ chỉ số khi lập biên bản. Hãy tính tiền và phát hành hóa đơn tháng này (tiền phòng tính theo ngày ở) rồi mới lập phiếu hoàn cọc, để khoản đó được trừ vào cọc.'
             : 'Số điện nước cuối chưa vào kỳ chỉ số nào. Tạo kỳ ghi chỉ số của tháng, lưu lại hiện trạng phòng, rồi tính tiền và phát hành hóa đơn tháng cuối trước khi lập phiếu hoàn cọc.'),
           h('a', { class: 'btn secondary sm', href: '#/billing' }, 'Mở Tính tiền')),
         st.depositCollected < st.contractDeposit ? h('div', { class: 'route-next', style: 'background:var(--warn-bg);border-color:#e8c46a' }, icon('alert', 20),
           h('p', null, h('b', null, 'Cọc chưa thu đủ. '), `Hợp đồng ghi ${money(st.contractDeposit)} ₫ nhưng mới thu ${money(st.depositCollected)} ₫. Chỉ hoàn phần đã thu.`)) : null,
-        dl([
+        st.settlementIssue ? formError(st.settlementIssue) : null,
+        !st.settlementIssue && (!advance || st.finalMonthBilled) ? dl([
           ['Cọc theo hợp đồng', `${money(st.contractDeposit)} ₫`], ['Cọc đã thu (dùng để quyết toán)', `${money(st.originalDeposit)} ₫`], ['Công nợ chưa trả', `${money(st.debtTotal)} ₫`], ['Bồi thường hư hỏng', `${money(st.damageTotal)} ₫`],
-          ['Trừ vào cọc (công nợ)', `${money(st.deductedDebt)} ₫`], ['Trừ vào cọc (hư hỏng)', `${money(st.deductedDamage)} ₫`],
+          ...(advance ? settlementItems.map((item): [string, string] => [item.label, `${money(Math.abs(item.amount))} ₫`]) : []),
+          [advance ? 'Cấn trừ công nợ' : 'Trừ vào cọc (công nợ)', `${money(st.deductedDebt)} ₫`],
+          [advance ? 'Cấn trừ điện nước và các khoản khác' : 'Trừ vào cọc (hư hỏng)', `${money(st.deductedDamage)} ₫`],
           ['Hoàn lại cho khách', h('b', null, `${money(st.refundable)} ₫`)],
           ['Khách còn phải trả thêm', st.tenantMustPay > 0 ? h('b', { style: 'color:var(--danger)' }, `${money(st.tenantMustPay)} ₫`) : '0 ₫'],
-        ]),
+        ]) : null,
         st.tenantMustPay > 0 ? h('div', { class: 'route-next', style: 'background:var(--warn-bg);border-color:#e8c46a' }, icon('alert', 20), h('p', null, h('b', null, `Khoản vượt cọc: ${money(st.tenantMustPay)} ₫. `), 'Tiền cọc không đủ trừ hết công nợ và bồi thường nên không có tiền hoàn lại. Khoản vượt này khách phải trả thêm; hệ thống chỉ ghi nhận số tiền, hãy thu riêng và ghi nhận thanh toán ở hóa đơn.')) : null,
         debtDetailsButton('Bảng kê quyết toán công nợ', st.unpaidInvoices, dl([
           ['Công nợ khi quyết toán', `${money(st.debtTotal)} ₫`],
@@ -193,11 +203,16 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     }
     if (c.status === 'INSPECTING' && !v) {
       foot.push(act(ins ? 'Sửa hiện trạng' : 'Ghi nhận hiện trạng', () => inspectDialog(c, ins, () => after(async () => undefined, 'Đã ghi nhận hiện trạng phòng')), ins ? 'secondary' : ''));
-      if (ins) foot.push(act('Lập phiếu hoàn cọc', () => void after(() => api.post(`/api/checkout-requests/${id}/refund-voucher`), 'Đã lập phiếu hoàn cọc')));
+      if (ins && (!advance || (st.finalMonthBilled && !st.settlementIssue))) {
+        foot.push(act('Lập phiếu hoàn cọc', () => void after(() => api.post(`/api/checkout-requests/${id}/refund-voucher`), 'Đã lập phiếu hoàn cọc')));
+      }
     }
-    if (v && v.status === 'PENDING' && c.status === 'INSPECTING') {
+    if (v && v.status === 'PENDING' && c.status === 'INSPECTING' && !st.settlementIssue && (!advance || st.finalMonthBilled)) {
       foot.push(act('Ghi nhận đã hoàn cọc', () => void (async () => {
-        if (await confirmDialog('Ghi nhận hoàn cọc', `Xác nhận đã hoàn ${money(v.actualRefundAmount)} ₫ cho ${c.tenantName}? Các hóa đơn còn nợ sẽ được gạch bằng tiền cọc.`, 'Đã hoàn tiền')) {
+        const amount = advance ? st.refundable : v.actualRefundAmount;
+        const offset = advance ? 'Hệ thống sẽ ghi nhận số tiền cấn trừ vào các hóa đơn còn nợ.'
+          : 'Các hóa đơn còn nợ sẽ được gạch bằng tiền cọc.';
+        if (await confirmDialog('Ghi nhận hoàn cọc', `Xác nhận đã hoàn ${money(amount)} ₫ cho ${c.tenantName}? ${offset}`, 'Đã hoàn tiền')) {
           await after(() => api.post(`/api/refund-vouchers/${v.refundId}/pay`), 'Đã ghi nhận hoàn cọc');
         }
       })()));
@@ -321,6 +336,9 @@ async function printHandover(id: number): Promise<void> {
     const r = await api.get<Handover>(`/api/checkout-requests/${id}/handover-report`);
     const c = r.checkout, i = r.inspection, s = r.settlement, v = r.refundVoucher;
     const row = (k: string, val: string) => `<tr><th>${esc(k)}</th><td>${esc(val)}</td></tr>`;
+    const advance = s.rentBillingMode === 'ADVANCE';
+    const extras = advance ? s.items.filter((item) => !s.unpaidInvoices.some((invoice) => invoice.invoiceCode === item.label))
+      .map((item) => row(item.label, `${money(item.amount)} đ`)).join('') : '';
     const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Biên bản bàn giao phòng ${esc(c.roomCode)}</title>
 <style>body{font:15px/1.5 system-ui,Arial,sans-serif;margin:32px;color:#111}h1{font-size:20px;text-align:center;margin:0 0 4px}p.sub{text-align:center;margin:0 0 20px;color:#555}
 h2{font-size:15px;margin:20px 0 6px;border-bottom:1px solid #999;padding-bottom:3px}table{border-collapse:collapse;width:100%}th{text-align:left;width:42%;font-weight:600;padding:4px 8px 4px 0;vertical-align:top}td{padding:4px 0}
@@ -328,7 +346,7 @@ h2{font-size:15px;margin:20px 0 6px;border-bottom:1px solid #999;padding-bottom:
 <h1>BIÊN BẢN BÀN GIAO PHÒNG</h1><p class="sub">Phòng ${esc(c.roomCode)} · Hợp đồng ${esc(c.contractCode)}</p>
 <h2>Thông tin chung</h2><table>${row('Khách hàng', c.tenantName)}${row('Ngày trả dự kiến', date(c.expectedCheckoutDate))}${row('Ngày trả thực tế', c.actualCheckoutDate ? date(c.actualCheckoutDate) : 'Chưa thanh lý')}</table>
 <h2>Hiện trạng phòng</h2><table>${i ? row('Chỉ số điện cuối', String(i.finalElectricMeter)) + row('Chỉ số nước cuối', String(i.finalWaterMeter)) + row('Thiết bị hư hỏng', i.damagedEquipmentsDescription ?? 'Không có') + row('Tiền bồi thường', `${money(i.damageCompensationAmount)} đ`) : row('Hiện trạng', 'Chưa ghi nhận')}</table>
-<h2>Quyết toán tiền cọc</h2><table>${row('Tiền cọc', `${money(s.originalDeposit)} đ`)+row('Tổng công nợ', `${money(s.debtTotal)} đ`)}${row('Công nợ trừ vào cọc', `${money(s.deductedDebt)} đ`)}${row('Bồi thường trừ vào cọc', `${money(s.deductedDamage)} đ`)}${row('Hoàn lại cho khách', `${money(s.refundable)} đ`)}${row('Khách còn phải trả thêm', `${money(s.tenantMustPay)} đ`)}${v ? row('Phiếu hoàn cọc', v.status === 'REFUNDED' ? `Đã hoàn ngày ${date(v.refundDate)}` : 'Chưa hoàn tiền') : ''}</table>
+<h2>Quyết toán tiền cọc</h2><table>${s.settlementIssue ? row('Chưa thể quyết toán', s.settlementIssue) : row('Tiền cọc', `${money(s.originalDeposit)} đ`) + row('Tổng công nợ', `${money(s.debtTotal)} đ`) + extras + row('Công nợ đã cấn trừ', `${money(s.deductedDebt)} đ`) + row(advance ? 'Điện nước và các khoản khác đã cấn trừ' : 'Bồi thường trừ vào cọc', `${money(s.deductedDamage)} đ`) + row('Hoàn lại cho khách', `${money(s.refundable)} đ`) + row('Khách còn phải trả thêm', `${money(s.tenantMustPay)} đ`)}${v ? row('Phiếu hoàn cọc', v.status === 'REFUNDED' ? `Đã hoàn ngày ${date(v.refundDate)}` : 'Chưa hoàn tiền') : ''}</table>
 <h2>Bảng kê công nợ</h2><table>${s.unpaidInvoices.map((invoice) => row(invoice.invoiceCode + ' · hạn ' + date(invoice.dueDate), `${money(invoice.remainingAmount)} đ`)).join('')}${v?.status === 'REFUNDED' ? row('Đã cấn trừ bằng cọc', `${money(s.deductedDebt)} đ`) : ''}${row('Còn phải trả sau cấn trừ', `${money(s.debtTotal - s.deductedDebt)} đ`)}</table>
 <div class="sign"><div>Người thuê<br><br><br><br>${esc(c.tenantName)}</div><div>Chủ trọ / Quản lý<br><br><br><br></div></div>
 <script>window.onload=function(){window.print()}<\/script></body></html>`;

@@ -11,6 +11,8 @@ public class PropertyDTO {
     private String landlordIdentityNumber;
     private String landlordPhone;
     private String houseRules;
+    private String rentBillingMode;
+    private Boolean refundUnusedRent;
     private long roomCount;
     private java.util.List<Floor> floors = new java.util.ArrayList<>();
 
@@ -43,6 +45,11 @@ public class PropertyDTO {
 
     public String getHouseRules() { return houseRules; }
     public void setHouseRules(String houseRules) { this.houseRules = houseRules; }
+
+    public String getRentBillingMode() { return rentBillingMode; }
+    public void setRentBillingMode(String mode) { this.rentBillingMode = mode; }
+    public Boolean getRefundUnusedRent() { return refundUnusedRent; }
+    public void setRefundUnusedRent(Boolean refundUnusedRent) { this.refundUnusedRent = refundUnusedRent; }
 
     public java.util.List<Floor> getFloors() { return floors; }
     public void setFloors(java.util.List<Floor> floors) { this.floors = floors; }

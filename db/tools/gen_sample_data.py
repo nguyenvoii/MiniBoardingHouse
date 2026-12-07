@@ -22,7 +22,7 @@ R = random.Random(20261127)
 TODAY = dt.date(2026, 11, 27)
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.dirname(HERE)
-# Nạp dữ liệu mẫu sau toàn bộ patch, gồm bảng khoản phát sinh và khóa nguồn của patch 28.
+# Nạp dữ liệu mẫu sau toàn bộ patch. Các khu và kỳ mẫu dùng mặc định ARREARS của schema.
 PATCHES = sorted(f for f in os.listdir(DB) if f.startswith("patch_") and f[6:8].isdigit() and f != "patch_all.sql")
 PATCH_RANGE = f"{PATCHES[0][6:8]} đến {PATCHES[-1][6:8]}"
 

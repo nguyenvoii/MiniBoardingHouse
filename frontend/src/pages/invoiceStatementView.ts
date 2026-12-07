@@ -78,7 +78,7 @@ export function invoiceStatementView(statement: InvoiceStatement, includeCurrenc
             const quantity = line.quantity != null ? `${invoiceAmount(line.quantity)}${line.unit ? ` ${line.unit}` : ''}` : null;
             const rate = line.unitPrice != null ? invoiceMoney(line.unitPrice) : null;
             return h('tr', null, h('td', null, h('div', null, h('span', null, line.itemName),
-              line.period ? h('span', { class: 'sub' }, `Kỳ ${line.period}`) : null,
+              line.period ? h('span', { class: 'sub', 'data-period': line.period }, `Kỳ ${line.period}`) : null,
               line.meterRoomCode ? h('span', { class: 'sub' }, `Chốt chỉ số phòng ${line.meterRoomCode}`) : null,
               readings ? h('span', { class: 'sub' }, readings) : null,
               quantity != null || rate != null ? h('span', { class: 'sub' }, [quantity, rate].filter(Boolean).join(' × ')) : null)),

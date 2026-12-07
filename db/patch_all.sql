@@ -36,6 +36,7 @@ GO
 :r patch_26_repair_charge.sql
 :r patch_27_signed_scans.sql
 :r patch_28_contract_charges.sql
+:r patch_29_rent_billing_mode.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -104,7 +105,17 @@ FROM (VALUES
     ('27', 'invoice_scans', 'uploaded_at'),
     ('27', 'invoice_scans', 'note'),
     ('28', 'contract_charges', 'charge_id'),
-    ('28', 'fee_item_details', 'source_charge_id')
+    ('28', 'fee_item_details', 'source_charge_id'),
+    ('29', 'properties', 'rent_billing_mode'),
+    ('29', 'properties', 'refund_unused_rent'),
+    ('29', 'monthly_billing_periods', 'rent_billing_mode'),
+    ('29', 'fee_item_details', 'meter_reading_id'),
+    ('29', 'deposit_refund_vouchers', 'unused_rent_credit'),
+    ('29', 'deposit_refund_vouchers', 'unused_rent_days'),
+    ('29', 'deposit_refund_vouchers', 'final_electric_amount'),
+    ('29', 'deposit_refund_vouchers', 'final_water_amount'),
+    ('29', 'deposit_refund_vouchers', 'utility_from_date'),
+    ('29', 'deposit_refund_vouchers', 'utility_to_date')
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)

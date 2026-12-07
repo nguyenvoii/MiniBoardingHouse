@@ -6,6 +6,7 @@ import com.group7.minihouse.shared.dto.ApiResponse;
 import java.util.List;
 import com.group7.minihouse.shared.security.AuthUser;
 import com.group7.minihouse.shared.security.CurrentUser;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,7 +46,9 @@ public class PropertyController {
 
     @PreAuthorize("hasAnyRole('LANDLORD','MANAGER')")
     @PutMapping("/{id}")
-    public ApiResponse<PropertyDTO> update(@PathVariable Integer id, @RequestBody PropertyDTO dto) {
-        return ApiResponse.ok("Cập nhật thông tin khu trọ thành công", propertyService.update(id, dto));
+    public ApiResponse<PropertyDTO> update(@PathVariable Integer id, @RequestBody PropertyDTO dto,
+                                           @AuthenticationPrincipal AuthUser user, HttpServletRequest request) {
+        return ApiResponse.ok("Cập nhật thông tin khu trọ thành công",
+                propertyService.update(id, dto, user == null ? null : user.userId(), request.getRemoteAddr()));
     }
 }

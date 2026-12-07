@@ -17,9 +17,10 @@ public class MeterGridRepository {
     // Cùng quy tắc chọn hợp đồng với missingRooms, mốc với resolveOldValues và giá tháng với BillingService.
     private static final String GRID = """
             WITH period AS (
-                SELECT p.*, DATEFROMPARTS(YEAR(p.start_date), MONTH(p.start_date), 1) AS month_start,
+                SELECT p.*, pr.rent_billing_mode, DATEFROMPARTS(YEAR(p.start_date), MONTH(p.start_date), 1) AS month_start,
                        CASE WHEN ? < p.end_date THEN CAST(? AS date) ELSE p.end_date END AS through_date
-                FROM dbo.utility_reading_periods p WHERE p.period_id = ?
+                FROM dbo.utility_reading_periods p
+                JOIN dbo.properties pr ON pr.property_id = p.property_id WHERE p.period_id = ?
             ), occupants AS (
                 SELECT r.room_id, r.room_code, f.floor_number, t.full_name, c.contract_id, c.status,
                        r.initial_electric_meter, r.initial_water_meter,
@@ -51,9 +52,9 @@ public class MeterGridRepository {
                    o.room_id, o.room_code, o.floor_number, o.full_name, o.contract_id, o.status,
                    m.reading_id, m.new_electric, m.used_electric, m.new_water, m.used_water,
                    m.is_verified, m.recorded_by_user_id, m.reading_date,
-                   COALESCE(m.old_electric, e.installed_reading, last_close.new_electric,
+                   COALESCE(m.old_electric, e.installed_reading, handover.electric, last_close.new_electric,
                             prev.new_electric, o.initial_electric_meter, 0) AS old_electric,
-                   COALESCE(m.old_water, w.installed_reading, last_close.new_water,
+                   COALESCE(m.old_water, w.installed_reading, handover.water, last_close.new_water,
                             prev.new_water, o.initial_water_meter, 0) AS old_water,
                    prev.used_electric AS previous_electric, prev.used_water AS previous_water,
                    a.alert_id, a.utility_type, a.increase_percentage, a.alert_message
@@ -63,7 +64,7 @@ public class MeterGridRepository {
             LEFT JOIN dbo.meter_readings m
               ON m.period_id = p.period_id AND m.room_id = o.room_id AND m.closing_contract_id IS NULL
             OUTER APPLY (
-                SELECT TOP (1) b.new_electric, b.new_water, b.used_electric, b.used_water,
+                SELECT TOP (1) b.new_electric, b.new_water, b.used_electric, b.used_water, bp.end_date,
                        COALESCE(CAST(b.reading_date AS date), bp.end_date) AS reference_date
                 FROM dbo.meter_readings b
                 JOIN dbo.utility_reading_periods bp ON bp.period_id = b.period_id
@@ -78,16 +79,36 @@ public class MeterGridRepository {
                 ORDER BY b.reading_id DESC
             ) last_close
             OUTER APPLY (
+                SELECT TOP (1) ev.electric, ev.water, ev.event_day FROM (
+                    SELECT k.initial_electric_meter AS electric, k.initial_water_meter AS water,
+                           k.checkin_date AS event_day, k.inspection_id AS event_id, 0 AS priority
+                    FROM dbo.checkin_inspections k
+                    JOIN dbo.rental_contracts c ON c.contract_id = k.contract_id
+                    WHERE k.room_id = o.room_id AND p.rent_billing_mode = 'ADVANCE'
+                      AND c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')
+                    UNION ALL
+                    SELECT i.final_electric_meter, i.final_water_meter, v.utility_to_date, i.inspection_id, 1
+                    FROM dbo.deposit_refund_vouchers v
+                    JOIN dbo.checkout_requests q ON q.checkout_id = v.checkout_id
+                    JOIN dbo.checkout_inspections i ON i.checkout_id = q.checkout_id
+                    JOIN dbo.rental_contracts c ON c.contract_id = q.contract_id
+                    WHERE c.room_id = o.room_id AND v.status = 'REFUNDED' AND v.utility_to_date IS NOT NULL
+                ) ev
+                WHERE ev.event_day > COALESCE(last_close.reference_date, prev.end_date, CONVERT(date, '19000101'))
+                  AND ev.event_day <= p.through_date
+                ORDER BY ev.event_day DESC, ev.priority, ev.event_id DESC
+            ) handover
+            OUTER APPLY (
                 SELECT TOP (1) x.installed_reading FROM dbo.room_meter_changes x
                 WHERE m.reading_id IS NULL AND x.room_id = o.room_id AND x.meter_kind = 'ELECTRIC'
-                  AND x.installed_on BETWEEN COALESCE(last_close.reference_date, prev.reference_date, CONVERT(date, '19000101'))
+                  AND x.installed_on BETWEEN COALESCE(handover.event_day, last_close.reference_date, prev.reference_date, CONVERT(date, '19000101'))
                                          AND p.through_date
                 ORDER BY x.installed_on DESC, x.change_id DESC
             ) e
             OUTER APPLY (
                 SELECT TOP (1) x.installed_reading FROM dbo.room_meter_changes x
                 WHERE m.reading_id IS NULL AND x.room_id = o.room_id AND x.meter_kind = 'WATER'
-                  AND x.installed_on BETWEEN COALESCE(last_close.reference_date, prev.reference_date, CONVERT(date, '19000101'))
+                  AND x.installed_on BETWEEN COALESCE(handover.event_day, last_close.reference_date, prev.reference_date, CONVERT(date, '19000101'))
                                          AND p.through_date
                 ORDER BY x.installed_on DESC, x.change_id DESC
             ) w

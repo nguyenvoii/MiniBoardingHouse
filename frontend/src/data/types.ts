@@ -7,6 +7,7 @@ export interface Dashboard {
 
 export interface Period {
   billingPeriodId: number; propertyId: number; monthYear: string; status: string; creationDate: string; roomCount: number; totalAmount: number;
+  rentBillingMode: 'ARREARS' | 'ADVANCE'; utilityReadingMonth: string; rentPeriod: string; utilityPeriod: string; needsRecalculation: boolean;
 }
 export interface EligibleContract { contractId: number; roomId: number; roomCode: string; tenantId: number; tenantName: string; contractStatus: string }
 export interface Issue { roomCode: string | null; message: string }
@@ -21,7 +22,7 @@ export interface MaintenanceCharge {
 }
 export interface FeeItem {
   detailId: number; itemName: string; quantity: number; unitPrice: number; subtotal: number;
-  sourceRequestId?: number | null; sourceChargeId?: number | null;
+  sourceRequestId?: number | null; sourceChargeId?: number | null; period: string;
 }
 export interface Fee {
   calculatedFeeId: number; roomId: number; roomCode: string; contractId: number; tenantName: string;

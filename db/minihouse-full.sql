@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 28 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 29 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -111,6 +111,9 @@ CREATE TABLE [properties] (
     [landlord_identity_number] VARCHAR(20) NULL,
     [landlord_phone] VARCHAR(20) NULL,
     [house_rules] NVARCHAR(MAX) NULL,
+    [rent_billing_mode] VARCHAR(10) NOT NULL CONSTRAINT DF_properties_rent_billing_mode DEFAULT 'ARREARS'
+        CONSTRAINT CK_properties_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
+    [refund_unused_rent] BIT NOT NULL CONSTRAINT DF_properties_refund_unused_rent DEFAULT 1,
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
 
@@ -512,6 +515,8 @@ CREATE TABLE [monthly_billing_periods] (
     [billing_period_id] INT IDENTITY(1,1) PRIMARY KEY,
     [property_id] INT NOT NULL FOREIGN KEY REFERENCES [properties]([property_id]),
     [month_year] VARCHAR(7) NOT NULL, -- Format: YYYY-MM (e.g. 2026-03)
+    [rent_billing_mode] VARCHAR(10) NOT NULL CONSTRAINT DF_monthly_billing_periods_rent_billing_mode DEFAULT 'ARREARS'
+        CONSTRAINT CK_monthly_billing_periods_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
     [creation_date] DATETIME2 NOT NULL DEFAULT GETDATE(),
     [status] NVARCHAR(20) NOT NULL DEFAULT 'DRAFT' 
         CHECK ([status] IN ('DRAFT', 'APPROVED', 'PUBLISHED', 'CLOSED'))
@@ -544,7 +549,8 @@ CREATE TABLE [fee_item_details] (
     [unit_price] DECIMAL(18,2) NOT NULL,
     [subtotal] DECIMAL(18,2) NOT NULL,
     [source_request_id] INT NULL,
-    [source_charge_id] INT NULL CONSTRAINT FK_fee_item_details_source_charge REFERENCES [contract_charges]([charge_id])
+    [source_charge_id] INT NULL CONSTRAINT FK_fee_item_details_source_charge REFERENCES [contract_charges]([charge_id]),
+    [meter_reading_id] INT NULL
 );
 
 -- 33. Hóa đơn tiền phòng hàng tháng (Issued Invoices)
@@ -726,6 +732,12 @@ CREATE TABLE [deposit_refund_vouchers] (
     [deducted_debt_amount] DECIMAL(18,2) DEFAULT 0,
     [deducted_damage_amount] DECIMAL(18,2) DEFAULT 0,
     [actual_refund_amount] DECIMAL(18,2) NOT NULL,
+    [unused_rent_credit] DECIMAL(18,2) NULL,
+    [unused_rent_days] INT NULL,
+    [final_electric_amount] DECIMAL(18,2) NULL,
+    [final_water_amount] DECIMAL(18,2) NULL,
+    [utility_from_date] DATE NULL,
+    [utility_to_date] DATE NULL,
     [refund_date] DATETIME2 NULL,
     [status] NVARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK ([status] IN ('PENDING', 'REFUNDED'))
 );
@@ -1027,7 +1039,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 28), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 29), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -1987,6 +1999,51 @@ END CATCH;
 GO
 GO
 
+-- ---- patch_29_rent_billing_mode.sql
+-- Cách thu tiền phòng, kỳ đã tính và số tiền đã chốt khi hoàn cọc.
+SET XACT_ABORT ON;
+SET QUOTED_IDENTIFIER ON;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    IF COL_LENGTH(N'dbo.properties', N'rent_billing_mode') IS NULL
+        ALTER TABLE dbo.properties ADD rent_billing_mode VARCHAR(10) NOT NULL
+            CONSTRAINT DF_properties_rent_billing_mode DEFAULT 'ARREARS'
+            CONSTRAINT CK_properties_rent_billing_mode CHECK (rent_billing_mode IN ('ARREARS','ADVANCE'));
+    IF COL_LENGTH(N'dbo.properties', N'refund_unused_rent') IS NULL
+        ALTER TABLE dbo.properties ADD refund_unused_rent BIT NOT NULL
+            CONSTRAINT DF_properties_refund_unused_rent DEFAULT 1;
+    IF COL_LENGTH(N'dbo.monthly_billing_periods', N'rent_billing_mode') IS NULL
+        ALTER TABLE dbo.monthly_billing_periods ADD rent_billing_mode VARCHAR(10) NOT NULL
+            CONSTRAINT DF_monthly_billing_periods_rent_billing_mode DEFAULT 'ARREARS'
+            CONSTRAINT CK_monthly_billing_periods_rent_billing_mode CHECK (rent_billing_mode IN ('ARREARS','ADVANCE'));
+    IF COL_LENGTH(N'dbo.fee_item_details', N'meter_reading_id') IS NULL
+        ALTER TABLE dbo.fee_item_details ADD meter_reading_id INT NULL;
+    IF COL_LENGTH(N'dbo.deposit_refund_vouchers', N'unused_rent_credit') IS NULL
+        ALTER TABLE dbo.deposit_refund_vouchers ADD unused_rent_credit DECIMAL(18,2) NULL;
+    IF COL_LENGTH(N'dbo.deposit_refund_vouchers', N'unused_rent_days') IS NULL
+        ALTER TABLE dbo.deposit_refund_vouchers ADD unused_rent_days INT NULL;
+    IF COL_LENGTH(N'dbo.deposit_refund_vouchers', N'final_electric_amount') IS NULL
+        ALTER TABLE dbo.deposit_refund_vouchers ADD final_electric_amount DECIMAL(18,2) NULL;
+    IF COL_LENGTH(N'dbo.deposit_refund_vouchers', N'final_water_amount') IS NULL
+        ALTER TABLE dbo.deposit_refund_vouchers ADD final_water_amount DECIMAL(18,2) NULL;
+    IF COL_LENGTH(N'dbo.deposit_refund_vouchers', N'utility_from_date') IS NULL
+        ALTER TABLE dbo.deposit_refund_vouchers ADD utility_from_date DATE NULL;
+    IF COL_LENGTH(N'dbo.deposit_refund_vouchers', N'utility_to_date') IS NULL
+        ALTER TABLE dbo.deposit_refund_vouchers ADD utility_to_date DATE NULL;
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -2084,7 +2141,7 @@ GO
 
 -- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql, patch 01 đến 28 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, patch 01 đến 29 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). 36 phòng, 46 khách, 36 hợp đồng

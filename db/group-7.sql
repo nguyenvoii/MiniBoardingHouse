@@ -98,6 +98,9 @@ CREATE TABLE [properties] (
     [landlord_identity_number] VARCHAR(20) NULL,
     [landlord_phone] VARCHAR(20) NULL,
     [house_rules] NVARCHAR(MAX) NULL,
+    [rent_billing_mode] VARCHAR(10) NOT NULL CONSTRAINT DF_properties_rent_billing_mode DEFAULT 'ARREARS'
+        CONSTRAINT CK_properties_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
+    [refund_unused_rent] BIT NOT NULL CONSTRAINT DF_properties_refund_unused_rent DEFAULT 1,
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
 
@@ -499,6 +502,8 @@ CREATE TABLE [monthly_billing_periods] (
     [billing_period_id] INT IDENTITY(1,1) PRIMARY KEY,
     [property_id] INT NOT NULL FOREIGN KEY REFERENCES [properties]([property_id]),
     [month_year] VARCHAR(7) NOT NULL, -- Format: YYYY-MM (e.g. 2026-03)
+    [rent_billing_mode] VARCHAR(10) NOT NULL CONSTRAINT DF_monthly_billing_periods_rent_billing_mode DEFAULT 'ARREARS'
+        CONSTRAINT CK_monthly_billing_periods_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
     [creation_date] DATETIME2 NOT NULL DEFAULT GETDATE(),
     [status] NVARCHAR(20) NOT NULL DEFAULT 'DRAFT' 
         CHECK ([status] IN ('DRAFT', 'APPROVED', 'PUBLISHED', 'CLOSED'))
@@ -531,7 +536,8 @@ CREATE TABLE [fee_item_details] (
     [unit_price] DECIMAL(18,2) NOT NULL,
     [subtotal] DECIMAL(18,2) NOT NULL,
     [source_request_id] INT NULL,
-    [source_charge_id] INT NULL CONSTRAINT FK_fee_item_details_source_charge REFERENCES [contract_charges]([charge_id])
+    [source_charge_id] INT NULL CONSTRAINT FK_fee_item_details_source_charge REFERENCES [contract_charges]([charge_id]),
+    [meter_reading_id] INT NULL
 );
 
 -- 33. Hóa đơn tiền phòng hàng tháng (Issued Invoices)
@@ -713,6 +719,12 @@ CREATE TABLE [deposit_refund_vouchers] (
     [deducted_debt_amount] DECIMAL(18,2) DEFAULT 0,
     [deducted_damage_amount] DECIMAL(18,2) DEFAULT 0,
     [actual_refund_amount] DECIMAL(18,2) NOT NULL,
+    [unused_rent_credit] DECIMAL(18,2) NULL,
+    [unused_rent_days] INT NULL,
+    [final_electric_amount] DECIMAL(18,2) NULL,
+    [final_water_amount] DECIMAL(18,2) NULL,
+    [utility_from_date] DATE NULL,
+    [utility_to_date] DATE NULL,
     [refund_date] DATETIME2 NULL,
     [status] NVARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK ([status] IN ('PENDING', 'REFUNDED'))
 );

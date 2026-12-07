@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -59,6 +60,8 @@ class PropertyServiceTest {
         });
 
         var created = service.create(dto, LANDLORD_ID);
+        assertEquals("ADVANCE", created.getRentBillingMode());
+        assertTrue(created.getRefundUnusedRent());
 
         var saved = ArgumentCaptor.forClass(Property.class);
         verify(properties).save(saved.capture());
@@ -73,7 +76,7 @@ class PropertyServiceTest {
         var dto = new PropertyDTO();
         setter.accept(dto, "a".repeat(maxLength + 1));
 
-        assertBadRequest(() -> service.update(PROPERTY_ID, dto),
+        assertBadRequest(() -> service.update(PROPERTY_ID, dto, LANDLORD_ID, null),
                 label + " không được dài quá " + maxLength + " ký tự");
     }
 
@@ -95,7 +98,7 @@ class PropertyServiceTest {
         dto.setLandlordPhone("");
         dto.setHouseRules("");
 
-        service.update(PROPERTY_ID, dto);
+        service.update(PROPERTY_ID, dto, LANDLORD_ID, null);
 
         verify(properties).save(property);
         assertAll(
@@ -113,7 +116,7 @@ class PropertyServiceTest {
         var dto = new PropertyDTO();
         dto.setPropertyName("Khu B");
 
-        var updated = service.update(PROPERTY_ID, dto);
+        var updated = service.update(PROPERTY_ID, dto, LANDLORD_ID, null);
 
         verify(properties).save(property);
         assertAll(

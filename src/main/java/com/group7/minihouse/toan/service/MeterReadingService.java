@@ -592,6 +592,10 @@ public class MeterReadingService {
         }
     }
 
+    public boolean hasMeterReplacement(Integer roomId, LocalDate from, LocalDate through) {
+        return !meterReferences.replacements(roomId, from, through).isEmpty();
+    }
+
     /**
      * F6: ghi chi so cuoi cua phong nhu so doc cua ky ghi so dang mo chua ngay do (de vao hoa don thang cuoi).
      * Phong da co so doc trong ky thi cap nhat theo so cuoi (co nhat ky dieu chinh). Khong nem loi khi so khong hop le
@@ -666,7 +670,10 @@ public class MeterReadingService {
                 period.getPeriodId(), room.getRoomId());
         MeterReading last = closing.orElseGet(() -> previousReading(room, period.getStartDate()));
         LocalDate through = day.isBefore(period.getEndDate()) ? day : period.getEndDate();
-        return resolveBaseline(room, last, through, reqElectric, reqWater, closing.isPresent());
+        LocalDate after = last == null ? null : closing.isPresent() && last.getReadingDate() != null
+                ? last.getReadingDate().toLocalDate() : last.getPeriod() == null ? null : last.getPeriod().getEndDate();
+        var handover = meterReferences.billingHandover(room, orMin(after), through);
+        return resolveBaseline(room, last, through, reqElectric, reqWater, closing.isPresent(), handover);
     }
 
     private MeterReading previousReading(Room room, LocalDate before) {
@@ -676,13 +683,27 @@ public class MeterReadingService {
 
     private int[] resolveBaseline(Room room, MeterReading last, LocalDate through,
                                   Integer reqElectric, Integer reqWater, boolean closing) {
+        return resolveBaseline(room, last, through, reqElectric, reqWater, closing, null);
+    }
+
+    private int[] resolveBaseline(Room room, MeterReading last, LocalDate through,
+                                  Integer reqElectric, Integer reqWater, boolean closing,
+                                  RoomMeterReferenceService.RoomMeters handover) {
         // Ngày lắp trùng ngày ghi số vẫn ưu tiên mốc lắp công tơ.
         LocalDate lastDate = last == null ? null
                 : last.getReadingDate() != null ? last.getReadingDate().toLocalDate() : last.getPeriod().getEndDate();
-        LocalDate from = orMin(lastDate);
+        LocalDate from = handover == null ? orMin(lastDate) : handover.electric().recordedOn();
         var replacements = meterReferences.replacements(room.getRoomId(), from, through);
         Integer electric = replacements.get(Kind.ELECTRIC);
         Integer water = replacements.get(Kind.WATER);
+        if (handover != null) {
+            if ((electric == null && reqElectric != null && reqElectric != handover.electric().value())
+                    || (water == null && reqWater != null && reqWater != handover.water().value())) {
+                throw bad("Chỉ số cũ phải khớp biên bản nhận/trả phòng");
+            }
+            return new int[] { electric == null ? handover.electric().value() : baseline(reqElectric, electric, null, false),
+                    water == null ? handover.water().value() : baseline(reqWater, water, null, false) };
+        }
         return new int[] {
                 baseline(reqElectric, electric, last == null ? room.getInitialElectricMeter() : last.getNewElectric(), closing),
                 baseline(reqWater, water, last == null ? room.getInitialWaterMeter() : last.getNewWater(), closing)

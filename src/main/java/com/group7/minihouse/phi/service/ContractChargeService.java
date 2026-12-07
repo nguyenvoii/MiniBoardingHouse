@@ -22,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ContractChargeService {
-    private static final String CHARGE_SETTLED = "CHARGE_SETTLED";
+    static final String CHARGE_SETTLED = "CHARGE_SETTLED";
     private static final Set<String> TYPES = Set.of("DAMAGE", "LOST_ITEM", "CLEANING", "OTHER", "DISCOUNT");
     private static final Set<String> CHARGEABLE = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED", "TERMINATED");
     private static final BigDecimal MAX_AMOUNT = new BigDecimal("100000000");

@@ -65,7 +65,18 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 - Dòng chưa xác nhận có thể được sửa trên lưới bởi người đã ghi hoặc chủ trọ/quản lý. Hệ thống ghi nhật ký, tính lại cảnh báo và giữ trạng thái chờ xác nhận. Sửa số đã xác nhận dùng chức năng Điều chỉnh. Gửi lại đúng hai số đã lưu không tạo bản ghi hoặc cảnh báo trùng.
 - Chủ trọ và quản lý có thể xác nhận các bản ghi chưa xác nhận của kỳ. Các bản ghi còn cảnh báo chưa xử lý được liệt kê để kiểm tra.
 - Tiền ước tính dùng kế hoạch giá có hiệu lực trong tháng bắt đầu kỳ ghi chỉ số, theo cách màn Tính tiền chọn kế hoạch. Bản xuất giữ dòng cho phòng chưa nhập và để trống phần chỉ số, giá, tiền và ngày ghi. Các chỉ số, sản lượng, đơn giá và thành tiền có dữ liệu là ô số Excel.
-- Màn Tính tiền mở kỳ ghi chỉ số có thời điểm bắt đầu muộn nhất trong tháng của kỳ tính tiền. Đóng lưới làm mới phần kiểm tra. Việc tính tiền vẫn theo thao tác Tính tiền hoặc Tính lại.
+- Màn Tính tiền mở kỳ ghi chỉ số có ngày bắt đầu muộn nhất trong tháng điện nước của kỳ tính tiền. Đóng lưới làm mới phần kiểm tra. Việc tính tiền vẫn theo thao tác Tính tiền hoặc Tính lại.
+
+## Cách thu tiền phòng: trả trước và trả sau
+
+- Kỳ tính tiền tháng T và kỳ chỉ số tháng T là hai kỳ riêng. Khu trọ đã tồn tại dùng `ARREARS`, thu tiền phòng T và điện nước từ kỳ chỉ số T. Khu tạo qua API mặc định `ADVANCE`, thu tiền phòng, dịch vụ và các khoản phát sinh theo tháng T, điện nước riêng và chi phí chung theo tháng T−1. Đơn giá điện nước lấy theo tháng chỉ số.
+- Hợp đồng bắt đầu trong T có tiền phòng theo ngày ở và dịch vụ theo quy tắc hiện hành. Phiếu đầu chưa có điện nước. Hợp đồng đã bắt đầu trước T mà thiếu kỳ chỉ số hoặc chỉ số của phòng nhận cảnh báo ghi rõ tháng T−1. Kỳ đã tất toán trả phòng trước T loại hợp đồng ra khỏi kỳ T.
+- Chủ trọ hoặc quản lý đổi cách thu và tùy chọn hoàn tiền trong Cài đặt → Khu trọ và tầng. Thay đổi được ghi nhật ký. Kỳ đã duyệt và phiếu đã phát hành dùng cách thu đã lưu trên kỳ. Kỳ nháp có cách thu cũ cần Tính lại trước khi duyệt. Khi chuyển từ trả sau sang trả trước, bỏ qua điện nước đã nằm trong kỳ trả sau đã duyệt của tháng trước. Nếu phát hiện điện nước đã có ở một kỳ khác, hệ thống chặn duyệt. Khi đổi từ trả trước sang trả sau, cần đối chiếu thủ công nếu một tháng chỉ số bị bỏ qua.
+- Khi tất toán trả trước, cần hóa đơn còn hiệu lực của tháng trả phòng. Nếu bật hoàn tiền, lấy tiền phòng đã lập hóa đơn trừ tiền phòng theo số ngày ở tính cả ngày trả. Đếm từ ngày bắt đầu hợp đồng nếu bắt đầu trong tháng. Tiền phòng theo ngày làm tròn half-up đến đồng. Hoàn tối thiểu 0 đồng và bằng 0 vào ngày cuối tháng.
+- Điện nước cuối dùng mốc T−1 đã tính trên hóa đơn của chính phòng và hợp đồng, hoặc biên bản nhận phòng nếu hợp đồng bắt đầu trong T. Sản lượng là chỉ số cuối trừ mốc, nhân đơn giá có hiệu lực tháng trả phòng. Thiếu chỉ số, thiếu mốc, chỉ số giảm hoặc thay công tơ giữa hai mốc thì hồ sơ cần đối chiếu trước khi chi hoàn. Trả sau tiếp tục đưa điện nước cuối vào hóa đơn tháng cuối.
+- Tất toán trả trước lấy cọc đã thu cộng tín dụng tiền phòng, rồi trừ công nợ, điện nước cuối, bồi thường và khoản sửa chữa/phát sinh chưa có hóa đơn hiệu lực. Kết quả dương là tiền hoàn. Kết quả âm là số khách còn phải trả, được ghi vào lịch sử khi thanh lý. Phiếu đã chi giữ số liệu tất toán, và chỉ số trả phòng trở thành mốc cho lần ghi tiếp theo.
+- Ví dụ hợp đồng bắt đầu 10/11/2026, thuê 3.000.000 đồng/tháng, cọc đã thu 3.000.000 đồng. Tháng 11 tính 21/30 ngày, tức 2.100.000 đồng. Tháng 12 thu tiền phòng 3.000.000 đồng, điện tháng 11 (160−100) × 3.500 = 210.000 đồng, nước tháng 11 (14−10) × 15.000 = 60.000 đồng, tổng 3.270.000 đồng. Nếu đã thu đủ và trả phòng 14/12 với chỉ số 190 và 20, tiền phòng đã ở là 1.354.839 đồng, tín dụng 1.645.161 đồng, điện cuối 105.000 đồng và nước cuối 90.000 đồng. Tiền hoàn là 4.450.161 đồng. Tắt tùy chọn hoàn tiền, hoặc trả phòng 31/12 với cùng chỉ số cuối, thì hoàn 2.805.000 đồng.
+- Mỗi phòng vẫn có một lần ghi định kỳ trong mỗi kỳ chỉ số, bên cạnh các bản ghi chốt chuyển phòng. Khi đổi khách hoặc chuyển phòng nhiều lần quanh điểm giao tháng, cần kiểm tra đoạn chỉ số và người chịu phí. Tất toán trả trước yêu cầu mốc đã tính ở phòng hiện tại nếu hợp đồng bắt đầu trước tháng trả phòng.
 
 ## Quản lý phòng
 
@@ -80,7 +91,7 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 
 ## Phiếu thu tiền phòng
 
-- Phiếu ghi bên cho thuê theo thông tin đã khai ở khu trọ, người thuê, phòng, mã hợp đồng, mã phiếu, ngày lập và hạn thanh toán. Kỳ tiền phòng và kỳ điện nước hiện cùng lấy tháng của kỳ tính tiền.
+- Phiếu ghi bên cho thuê theo thông tin đã khai ở khu trọ, người thuê, phòng, mã hợp đồng, mã phiếu, ngày lập và hạn thanh toán. Phiếu trả sau ghi cùng tháng cho hai nhóm. Phiếu trả trước ghi “Tiền phòng tháng T (trả trước)” và “Điện nước tháng T−1”. Từng dòng ghi kỳ tương ứng.
 - Bảng kê dùng dòng tiền phòng, điện nước, dịch vụ, phụ thu, khoản một lần, sửa chữa và giảm trừ đã lưu. Phiếu lấy tổng đã phát hành, số đã thanh toán, số phải trả và trạng thái từ hóa đơn. Nợ các kỳ khác được theo dõi riêng ở công nợ. Tài khoản nhận tiền lấy theo tài khoản mặc định đang hoạt động của khu trọ.
 - Chỉ số cũ và mới lấy từ bản ghi điện nước khớp phòng, kỳ và đoạn đã tính tiền. Dòng chỉ số chốt khớp hợp đồng và giữ riêng từng đoạn đã tính. Sản lượng và đơn giá lấy từ dòng tính tiền đã lưu để khớp số đã phát hành. Dữ liệu cũ thiếu bản ghi hoặc không đối chiếu được thì để trống chỉ số.
 - Phiếu A4 có chỗ cho người thuê và bên cho thuê ký, ghi rõ họ tên. Đây là phiếu thu/bảng kê, không phải hóa đơn điện tử.

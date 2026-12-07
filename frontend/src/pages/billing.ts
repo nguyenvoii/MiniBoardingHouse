@@ -84,10 +84,10 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
       const periods = await api.get<{ periodId: number; periodName: string; startDate: string }[]>(
         `/api/meter-periods?propertyId=${p.propertyId}`);
       if (!view.isConnected) return;
-      const period = periods.filter((m) => m.startDate.startsWith(`${p.monthYear}-`))
+      const period = periods.filter((m) => m.startDate.startsWith(`${p.utilityReadingMonth}-`))
         .sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
       if (period) openMeterGrid(period.periodId, period.periodName, reloadAfterMeter);
-      else createMeterPeriod(p.monthYear, p.propertyId,
+      else createMeterPeriod(p.utilityReadingMonth, p.propertyId,
         (created) => openMeterGrid(created.periodId, created.periodName, reloadAfterMeter), true);
     } catch (e) { toast(errText(e), 'err'); }
   }));
@@ -106,7 +106,7 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
       await reload();
     } catch (e) { toast(errText(e), 'err'); }
   });
-  const approveBtn = h('button', { class: 'btn', disabled: !draft || !p.roomCount }, icon('check', 16), 'Duyệt kỳ');
+  const approveBtn = h('button', { class: 'btn', disabled: !draft || !p.roomCount || p.needsRecalculation }, icon('check', 16), 'Duyệt kỳ');
   const approve = async (force: boolean) => {
     try {
       await api.post(`/api/billing/periods/${id}/approve${force ? '?force=true' : ''}`);
@@ -167,12 +167,13 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
     h('p', null, h('a', { href: '#/billing' }, '← Các kỳ tính tiền')),
     pageHead(`Kỳ ${monthLabel(p.monthYear).toLowerCase()}`, why, [statusBadge(p.status), alloc, calcBtn, approveBtn, canReopen ? reopenBtn : null, issueBtn].filter(Boolean) as Node[]),
     h('div', { class: 'stack' },
+      p.rentBillingMode === 'ADVANCE' ? h('p', { class: 'muted' }, p.rentPeriod, ' · ', p.utilityPeriod) : null,
       h('section', { class: 'panel route' }, routeLine(stops)),
       h('div', null, quickMeter),
       changeTenantPanel(calc.fees, calc.warnings),
       issues.length || calc.warnings.length ? issuesPanel(issues, calc.warnings) : null,
       cancelledInvoices && !draft && can('LANDLORD', 'MANAGER') ? reissuePanel(invoices.filter((i) => i.paymentStatus === 'CANCELLED'), reload) : null,
-      feesPanel(calc.fees, draft, reload),
+      feesPanel(calc.fees, draft, reload, p.rentBillingMode === 'ADVANCE'),
       anomalies.length ? panel('Phòng có tiền cao bất thường', table<Anomaly>([
         { key: 'r', label: 'Phòng', render: (a) => plate(a.roomCode) },
         { key: 't', label: 'Kỳ này (₫)', num: true, render: (a) => money(a.total) },
@@ -219,7 +220,7 @@ function issuesPanel(issues: Issue[], warnings: Issue[]): HTMLElement {
     h('span', { class: 'st warn' }, icon('warn', 14), i.kind), i.roomCode ? plate(i.roomCode) : null, h('div', { class: 'grow' }, i.message)))), { flush: true });
 }
 
-function feesPanel(fees: Fee[], draft: boolean, reload: () => void): HTMLElement {
+function feesPanel(fees: Fee[], draft: boolean, reload: () => void, showPeriod: boolean): HTMLElement {
   if (!fees.length) return panel('Bảng tính tiền', emptyState('Chưa tính tiền', 'Bấm Tính tiền để tạo bảng tính cho từng phòng có hợp đồng trong tháng.'));
   const sum = (f: (x: Fee) => number) => fees.reduce((a, x) => a + f(x), 0);
   const tdn = (v: number) => h('td', { class: 'num' }, money(v));
@@ -233,20 +234,22 @@ function feesPanel(fees: Fee[], draft: boolean, reload: () => void): HTMLElement
     { key: 'x', label: 'Phụ thu/giảm', num: true, render: (f) => money(f.surchargeAmount - f.discountAmount + f.latePenaltyAmount) },
     { key: 't', label: 'Tổng (₫)', num: true, render: (f) => h('b', null, money(f.totalCalculatedAmount)), sort: (a, b) => a.totalCalculatedAmount - b.totalCalculatedAmount },
   ], fees, {
-    onRow: (f) => openFee(f.calculatedFeeId, draft, reload),
+    onRow: (f) => openFee(f.calculatedFeeId, draft, reload, showPeriod),
     footer: [h('td', { colspan: 2 }, 'Tổng cộng'), tdn(sum((f) => f.rentAmount)), tdn(sum((f) => f.electricAmount)), tdn(sum((f) => f.waterAmount)), tdn(sum((f) => f.serviceAmount)),
       tdn(sum((f) => f.surchargeAmount - f.discountAmount + f.latePenaltyAmount)), tdn(sum((f) => f.totalCalculatedAmount))],
   }), { sub: draft ? 'Bấm một phòng để xem và sửa từng dòng phí' : 'Kỳ đã khóa, chỉ xem', flush: true });
 }
 
-async function openFee(feeId: number, draft: boolean, reload: () => void): Promise<void> {
+async function openFee(feeId: number, draft: boolean, reload: () => void, showPeriod: boolean): Promise<void> {
   const fee = await api.get<Fee>(`/api/billing/fees/${feeId}`).catch((e) => { toast(errText(e), 'err'); return null; });
   if (!fee) return;
   const d = openDialog(`Phòng ${fee.roomCode} · ${fee.tenantName}`, { drawer: true });
   const err = h('div');
   const render = (f: Fee) => {
     mount(d.body, err, table<Fee['items'][number]>([
-      { key: 'n', label: 'Khoản', render: (i) => i.itemName.startsWith('✎ ') ? i.itemName.slice(2) : i.itemName },
+      { key: 'n', label: 'Khoản', render: (i) => h('div', null,
+        i.itemName.startsWith('✎ ') ? i.itemName.slice(2) : i.itemName,
+        showPeriod ? h('span', { class: 'sub' }, `Kỳ ${i.period}`) : null) },
       { key: 'source', label: 'Nguồn', render: feeItemSource },
       { key: 'q', label: 'Số lượng', num: true, render: (i) => draft && i.sourceChargeId == null ? qtyInput(i, f) : i.quantity },
       { key: 'u', label: 'Đơn giá', num: true, render: (i) => draft && i.sourceChargeId == null ? priceInput(i, f) : invoiceAmount(i.unitPrice) },

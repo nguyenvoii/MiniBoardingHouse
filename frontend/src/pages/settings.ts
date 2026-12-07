@@ -330,8 +330,15 @@ function propertyDialog(property: PropertyInfo | null): void {
   const landlordIdentity = input({ value: property?.landlordIdentityNumber ?? '', inputmode: 'numeric', maxlength: 20 });
   const landlordPhone = input({ type: 'tel', value: property?.landlordPhone ?? '', maxlength: 20 });
   const houseRules = h('textarea', { class: 'textarea', maxlength: 4000, rows: 4 }, property?.houseRules ?? '') as HTMLTextAreaElement;
+  const rentMode = select([
+    ['ARREARS', 'Trả sau: tiền phòng và điện nước cùng tháng (cách cũ)'],
+    ['ADVANCE', 'Trả trước: tiền phòng tháng này, điện nước tháng trước'],
+  ], property?.rentBillingMode ?? 'ADVANCE');
+  const refundUnusedRent = h('input', { type: 'checkbox', role: 'switch', checked: property?.refundUnusedRent ?? true }) as HTMLInputElement;
   const save = h('button', { class: 'btn' }, property ? 'Lưu thông tin' : 'Thêm khu trọ');
   d.body.append(error, field('Tên khu trọ', name), field('Địa chỉ khu trọ', address), field('Số điện thoại hỗ trợ', phone),
+    field('Cách thu tiền phòng', rentMode),
+    field('Hoàn tiền phòng những ngày chưa ở khi trả phòng giữa tháng', refundUnusedRent, 'Áp dụng khi thu tiền phòng trả trước.'),
     field('Họ tên chủ trọ đứng tên hợp đồng', landlordName), field('Địa chỉ bên cho thuê', landlordAddress),
     h('div', { class: 'form-grid' },
       field('CCCD bên cho thuê', landlordIdentity, '9 hoặc 12 chữ số'), field('Số điện thoại bên cho thuê', landlordPhone)),
@@ -342,11 +349,22 @@ function propertyDialog(property: PropertyInfo | null): void {
       error.replaceChildren(formError('Nhập tên và địa chỉ khu trọ.'));
       return;
     }
+    if (property && (rentMode.value !== property.rentBillingMode || refundUnusedRent.checked !== property.refundUnusedRent)) {
+      const messages = [];
+      if (rentMode.value !== property.rentBillingMode) {
+        messages.push('Cách thu mới áp dụng cho kỳ tính tiền tạo từ nay. Kỳ đã duyệt và hóa đơn đã phát hành giữ nguyên. Kỳ nháp hiện có cần bấm Tính lại trước khi duyệt.');
+      }
+      if (refundUnusedRent.checked !== property.refundUnusedRent) {
+        messages.push('Cài đặt hoàn tiền áp dụng khi tất toán các hồ sơ trả trước chưa ghi nhận chi hoàn.');
+      }
+      if (!(await confirmDialog('Xác nhận thay đổi cách thu và hoàn tiền', messages.join(' '), 'Xác nhận thay đổi'))) return;
+    }
     const body = {
       propertyName: name.value.trim(), address: address.value.trim(), supportPhone: phone.value.trim(),
       landlordName: landlordName.value.trim(), landlordAddress: landlordAddress.value.trim(),
       landlordIdentityNumber: landlordIdentity.value.trim(), landlordPhone: landlordPhone.value.trim(),
       houseRules: houseRules.value.trim(),
+      rentBillingMode: rentMode.value, refundUnusedRent: refundUnusedRent.checked,
     };
     try {
       if (property) await api.put('/api/chi/properties/' + property.propertyId, body);

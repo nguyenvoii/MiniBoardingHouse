@@ -37,6 +37,12 @@ public class FeeItemDetail {
     @Column(name = "source_charge_id")
     private Integer sourceChargeId;
 
+    @Column(name = "meter_reading_id")
+    private Integer meterReadingId;
+
+    public Integer getMeterReadingId() { return meterReadingId; }
+    public void setMeterReadingId(Integer meterReadingId) { this.meterReadingId = meterReadingId; }
+
     public FeeItemDetail() {}
 
     public Integer getDetailId() { return detailId; }

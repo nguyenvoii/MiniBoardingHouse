@@ -24,6 +24,7 @@ import com.group7.minihouse.shared.entity.Invoice;
 import com.group7.minihouse.shared.entity.InvoiceNotification;
 import com.group7.minihouse.shared.entity.MeterReading;
 import com.group7.minihouse.shared.entity.Property;
+import com.group7.minihouse.shared.entity.RentBillingMode;
 import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.entity.UserActivityLog;
 import com.group7.minihouse.shared.exception.BusinessException;
@@ -138,6 +139,7 @@ public class InvoiceService {
         List<InvoiceResponse> out = new ArrayList<>();
         for (Integer id : feeIds) {
             Invoice invoice = issueOne(id, req.issueDate(), req.dueDate(), false);
+            if (invoice == null) continue;
             writeActivity(actorUserId, "CREATE_INVOICE", "Phát hành hóa đơn " + invoice.getInvoiceCode(), ipAddress);
             out.add(toResponse(invoice));
         }
@@ -153,8 +155,23 @@ public class InvoiceService {
         if (fee == null) {
             throw notFound("Bảng tính tiền " + feeId);
         }
+        if (fee.getBillingPeriod().getProperty() != null) {
+            em.lock(fee.getBillingPeriod().getProperty(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+            em.refresh(fee.getBillingPeriod(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        }
         if ("DRAFT".equals(fee.getBillingPeriod().getStatus())) {
             throw new BusinessException(HttpStatus.CONFLICT, "Kỳ tính tiền chưa được duyệt (đang Nháp)");
+        }
+        if (fee.getBillingPeriod().getProperty() != null) {
+            boolean settled = !em.createQuery("""
+                    select v.refundId from DepositRefundVoucher v where v.checkout.contract = :contract
+                      and v.status = 'REFUNDED' and v.utilityToDate is not null
+                    """, Integer.class).setParameter("contract", fee.getContract())
+                    .setMaxResults(1).getResultList().isEmpty();
+            if (settled) {
+                if (!reissue) return null;
+                throw new BusinessException(HttpStatus.CONFLICT, "Hợp đồng đã tất toán trả phòng");
+            }
         }
         Invoice old = invoiceRepo.findByCalculatedFeeCalculatedFeeId(feeId).orElse(null);
         if (old != null && !(reissue && "CANCELLED".equals(old.getPaymentStatus()))) {
@@ -289,20 +306,24 @@ public class InvoiceService {
         Property property = fee.getBillingPeriod().getProperty();
         YearMonth month = YearMonth.parse(fee.getBillingPeriod().getMonthYear());
         String period = month.format(STATEMENT_MONTH);
+        var mode = fee.getBillingPeriod().getRentBillingMode();
+        YearMonth utilityMonth = mode.utilityMonth(month);
+        String utilityPeriod = utilityMonth.format(STATEMENT_MONTH);
         List<FeeItemDetail> items = feeItems(fee);
         List<Line> lines = new ArrayList<>();
         if (items.isEmpty()) {
             addStatementAmount(lines, "Tiền phòng", period, fee.getRentAmount());
-            addStatementAmount(lines, ELECTRIC, period, fee.getElectricAmount());
-            addStatementAmount(lines, WATER, period, fee.getWaterAmount());
+            addStatementAmount(lines, ELECTRIC, utilityPeriod, fee.getElectricAmount());
+            addStatementAmount(lines, WATER, utilityPeriod, fee.getWaterAmount());
             addStatementAmount(lines, "Dịch vụ", period, fee.getServiceAmount());
             addStatementAmount(lines, "Phụ thu", period, fee.getSurchargeAmount());
             addStatementAmount(lines, "Phạt trễ hạn", period, fee.getLatePenaltyAmount());
             addStatementAmount(lines, "Giảm trừ", period, nz(fee.getDiscountAmount()).negate());
         } else {
-            var meters = statementMeters(inv, month, items);
+            var meters = statementMeters(inv, utilityMonth, items);
             for (FeeItemDetail item : items) {
-                lines.add(statementLine(item, period, meters.get(item), shared));
+                lines.add(statementLine(item, BillingService.itemPeriod(fee.getBillingPeriod(), item.getItemName()),
+                        meters.get(item), shared));
             }
         }
         BigDecimal itemTotal = lines.stream().map(Line::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -316,7 +337,8 @@ public class InvoiceService {
                 shared ? null : inv.getTenant().getFullName(), shared ? null : blankToNull(inv.getTenant().getPhoneNumber()),
                 shared ? null : fee.getRoom().getRoomCode(), shared ? null : fee.getContract().getContractCode(),
                 inv.getInvoiceCode(), inv.getIssueDate(), inv.getDueDate(),
-                "Tiền phòng tháng " + period, "Điện nước tháng " + period, List.copyOf(lines),
+                "Tiền phòng tháng " + period + (mode == RentBillingMode.ADVANCE ? " (trả trước)" : ""),
+                "Điện nước tháng " + utilityPeriod, List.copyOf(lines),
                 total.add(discount), discount, total, VietnameseMoneyWords.read(total),
                 calculator.paidOf(inv), calculator.remainingOf(inv), inv.getPaymentStatus(),
                 cancelled ? null : receivingAccount(property.getPropertyId()), scanCount > 0, staff ? scanCount : null);
@@ -394,6 +416,19 @@ public class InvoiceService {
             return Map.of();
         }
         CalculatedMonthlyFee fee = inv.getCalculatedFee();
+        if (fee.getBillingPeriod().getRentBillingMode() == RentBillingMode.ADVANCE
+                && utilities.stream().anyMatch(i -> i.getMeterReadingId() != null)) {
+            Map<FeeItemDetail, MeterReading> matches = new HashMap<>();
+            for (FeeItemDetail item : utilities) {
+                if (item.getMeterReadingId() == null) continue;
+                MeterReading meter = em.find(MeterReading.class, item.getMeterReadingId());
+                if (meter != null && matchesReading(item, item.getItemName(),
+                        ELECTRIC.equals(item.getItemName()) ? meter.getUsedElectric() : meter.getUsedWater())) {
+                    matches.put(item, meter);
+                }
+            }
+            return matches;
+        }
         List<MeterReading> closing = em.createQuery("select m from MeterReading m join fetch m.room "
                         + "where m.closingContract.contractId = :contract and m.period.startDate between :first and :last "
                         + "order by m.readingId", MeterReading.class)

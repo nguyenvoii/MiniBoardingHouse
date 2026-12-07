@@ -28,9 +28,13 @@ import com.group7.minihouse.shared.entity.ContractCharge;
 import com.group7.minihouse.shared.entity.FeeItemDetail;
 import com.group7.minihouse.shared.entity.MaintenanceLog;
 import com.group7.minihouse.shared.entity.MaintenanceRequest;
+import com.group7.minihouse.shared.entity.MeterReading;
 import com.group7.minihouse.shared.entity.MonthlyBillingPeriod;
 import com.group7.minihouse.shared.entity.Property;
 import com.group7.minihouse.shared.entity.RentalContract;
+import com.group7.minihouse.shared.entity.RentBillingMode;
+import com.group7.minihouse.shared.entity.ServiceRatePlan;
+import com.group7.minihouse.shared.entity.UtilityReadingPeriod;
 import com.group7.minihouse.shared.exception.BusinessException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
@@ -72,6 +76,9 @@ class BillingServiceTest {
     @Mock TypedQuery<Object[]> repairQuery;
     @Mock TypedQuery<CalculatedMonthlyFee> repairFeeQuery;
     @Mock TypedQuery<FeeItemDetail> retainedRepairQuery;
+    @Mock TypedQuery<ServiceRatePlan> planQuery;
+    @Mock TypedQuery<UtilityReadingPeriod> meterPeriodQuery;
+    @Mock TypedQuery<MeterReading> meterQuery;
 
     BillingService service;
     Property property;
@@ -124,6 +131,122 @@ class BillingServiceTest {
         assertEquals(new BigDecimal("1000000"), BillingService.prorateRent(new BigDecimal("3000000"), 10, 30));
         // 10/31 cua 3.000.000 = 967741.93... lam tron len 967742
         assertEquals(new BigDecimal("967742"), BillingService.prorateRent(new BigDecimal("3000000"), 10, 31));
+    }
+
+    @Test
+    void advanceFirstMonthCharges2100000AndCanApproveWithoutOctoberMeters() {
+        MonthlyBillingPeriod p = prepareExample("2026-11", RentBillingMode.ADVANCE);
+        assertTrue(service.validate(10).isEmpty());
+        assertTrue(service.calculate(10, null, null).warnings().isEmpty());
+        var saved = ArgumentCaptor.forClass(CalculatedMonthlyFee.class);
+        verify(feeRepo).save(saved.capture());
+        assertMoney("2100000", saved.getValue().getRentAmount());
+        assertMoney("0", saved.getValue().getElectricAmount());
+        assertMoney("0", saved.getValue().getWaterAmount());
+        when(feeRepo.findByPeriod(10)).thenReturn(List.of(saved.getValue()));
+        assertEquals("APPROVED", service.approve(10, null, null).status());
+        assertEquals("2026-10", p.getRentBillingMode().utilityMonth(java.time.YearMonth.of(2026, 11)).toString());
+    }
+
+    @Test
+    void advanceDecemberBillsNovemberMetersFor3270000() {
+        prepareExample("2026-12", RentBillingMode.ADVANCE);
+        stubExampleMeter(11, 60, 4);
+        assertTrue(service.validate(10).isEmpty());
+        var result = service.calculate(10, null, null);
+        assertTrue(result.warnings().isEmpty());
+        var saved = ArgumentCaptor.forClass(CalculatedMonthlyFee.class);
+        verify(feeRepo).save(saved.capture());
+        var fee = saved.getValue();
+        assertMoney("3000000", fee.getRentAmount());
+        assertMoney("210000", fee.getElectricAmount());
+        assertMoney("60000", fee.getWaterAmount());
+        assertMoney("3270000", fee.getTotalCalculatedAmount());
+        assertEquals("Tiền phòng tháng 12/2026 (trả trước)", result.period().rentPeriod());
+        assertEquals("Điện nước tháng 11/2026", result.period().utilityPeriod());
+        assertEquals("11/2026", BillingService.itemPeriod(fee.getBillingPeriod(), BillingService.ITEM_WATER));
+        assertEquals("12/2026", BillingService.itemPeriod(fee.getBillingPeriod(), "Internet"));
+        verify(meterPeriodQuery, org.mockito.Mockito.atLeastOnce()).setParameter("last", LocalDate.of(2026, 11, 30));
+    }
+
+    @Test
+    void advanceDecemberWarnsAboutMissingNovemberPeriodAndMissingRoomReading() {
+        prepareExample("2026-12", RentBillingMode.ADVANCE);
+        assertTrue(service.validate(10).stream().anyMatch(i -> i.message().contains("Chưa có kỳ ghi chỉ số")
+                && i.message().contains("2026-11")));
+        stubExampleMeter(11, 60, 4);
+        when(meterQuery.getResultList()).thenReturn(List.of());
+        assertTrue(service.validate(10).stream().anyMatch(i -> i.message().equals("Thiếu chỉ số điện nước tháng 2026-11")));
+        assertTrue(service.calculate(10, null, null).warnings().stream()
+                .anyMatch(i -> i.message().contains("Thiếu chỉ số điện nước tháng 2026-11")));
+    }
+
+    @Test
+    void arrearsDecemberStillUsesDecemberMeters() {
+        prepareExample("2026-12", RentBillingMode.ARREARS);
+        stubExampleMeter(12, 30, 6);
+        var result = service.calculate(10, null, null);
+        var saved = ArgumentCaptor.forClass(CalculatedMonthlyFee.class);
+        verify(feeRepo).save(saved.capture());
+        assertMoney("105000", saved.getValue().getElectricAmount());
+        assertMoney("90000", saved.getValue().getWaterAmount());
+        assertMoney("3195000", saved.getValue().getTotalCalculatedAmount());
+        assertEquals("Điện nước tháng 12/2026", result.period().utilityPeriod());
+        verify(meterPeriodQuery).setParameter("last", LocalDate.of(2026, 12, 31));
+    }
+
+    @Test
+    void draftModeChangeRequiresRecalculationButApprovedModeIsStable() {
+        MonthlyBillingPeriod p = prepareExample("2026-12", RentBillingMode.ARREARS);
+        property.setRentBillingMode(RentBillingMode.ADVANCE);
+        assertTrue(service.get(10).period().needsRecalculation());
+        assertThrows(BusinessException.class, () -> service.approve(10, null, null, true));
+        p.setStatus("APPROVED");
+        var result = service.get(10).period();
+        assertFalse(result.needsRecalculation());
+        assertEquals("Điện nước tháng 12/2026", result.utilityPeriod());
+    }
+
+    private MonthlyBillingPeriod prepareExample(String month, RentBillingMode mode) {
+        MonthlyBillingPeriod p = period("DRAFT");
+        p.setMonthYear(month);
+        p.setRentBillingMode(mode);
+        property.setRentBillingMode(mode);
+        RentalContract contract = stubContractForCalculation(p);
+        contract.setStartDate(LocalDate.of(2026, 11, 10));
+        contract.setMonthlyRentPrice(new BigDecimal("3000000"));
+        var plan = new ServiceRatePlan();
+        plan.setElectricUnitPrice(new BigDecimal("3500"));
+        plan.setWaterUnitPrice(new BigDecimal("15000"));
+        when(em.createQuery(anyString(), eq(ServiceRatePlan.class))).thenReturn(planQuery);
+        when(planQuery.setParameter(anyString(), any())).thenReturn(planQuery);
+        when(planQuery.setMaxResults(1)).thenReturn(planQuery);
+        when(planQuery.getResultList()).thenReturn(List.of(plan));
+        return p;
+    }
+
+    private void stubExampleMeter(int month, int electric, int water) {
+        var mp = new UtilityReadingPeriod();
+        mp.setPeriodId(4);
+        mp.setStartDate(LocalDate.of(2026, month, 1));
+        mp.setEndDate(mp.getStartDate().withDayOfMonth(mp.getStartDate().lengthOfMonth()));
+        when(em.createQuery(anyString(), eq(UtilityReadingPeriod.class))).thenReturn(meterPeriodQuery);
+        when(meterPeriodQuery.setParameter(anyString(), any())).thenReturn(meterPeriodQuery);
+        when(meterPeriodQuery.setMaxResults(1)).thenReturn(meterPeriodQuery);
+        when(meterPeriodQuery.getResultList()).thenReturn(List.of(mp));
+        var meter = new MeterReading();
+        meter.setReadingId(34);
+        meter.setPeriod(mp);
+        meter.setIsVerified(true);
+        ReflectionTestUtils.setField(meter, "usedElectric", electric);
+        ReflectionTestUtils.setField(meter, "usedWater", water);
+        when(em.createQuery(contains("m.period.periodId"), eq(MeterReading.class))).thenReturn(meterQuery);
+        when(meterQuery.setParameter(anyString(), any())).thenReturn(meterQuery);
+        when(meterQuery.getResultList()).thenReturn(List.of(meter));
+    }
+
+    private static void assertMoney(String expected, BigDecimal value) {
+        assertEquals(0, new BigDecimal(expected).compareTo(value));
     }
 
     @Test

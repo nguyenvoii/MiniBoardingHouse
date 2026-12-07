@@ -1,5 +1,6 @@
 package com.group7.minihouse.phi.dto;
 
+import com.group7.minihouse.shared.entity.RentBillingMode;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -24,7 +25,9 @@ public final class BillingDtos {
     public record ServicePreview(long rooms, long units, BigDecimal monthlyAmount) {}
 
     public record PeriodResponse(Integer billingPeriodId, Integer propertyId, String monthYear, String status,
-                                 LocalDateTime creationDate, long roomCount, BigDecimal totalAmount) {}
+                                 LocalDateTime creationDate, long roomCount, BigDecimal totalAmount,
+                                 RentBillingMode rentBillingMode, String utilityReadingMonth, String rentPeriod,
+                                 String utilityPeriod, boolean needsRecalculation) {}
 
     /** Hop dong co hieu luc trong thang (UC66). */
     public record EligibleContract(Integer contractId, Integer roomId, String roomCode, Integer tenantId,
@@ -36,7 +39,7 @@ public final class BillingDtos {
     public record Issue(String roomCode, String message) {}
 
     public record ItemResponse(Integer detailId, String itemName, BigDecimal quantity, BigDecimal unitPrice,
-                               BigDecimal subtotal, Integer sourceRequestId, Integer sourceChargeId) {}
+                               BigDecimal subtotal, Integer sourceRequestId, Integer sourceChargeId, String period) {}
 
     public record FeeResponse(Integer calculatedFeeId, Integer roomId, String roomCode, Integer contractId,
                               String tenantName, BigDecimal rentAmount, BigDecimal electricAmount,

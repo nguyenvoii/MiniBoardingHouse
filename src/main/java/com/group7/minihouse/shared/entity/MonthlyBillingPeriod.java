@@ -22,6 +22,13 @@ public class MonthlyBillingPeriod {
     @Column(name = "month_year", nullable = false, length = 7)
     private String monthYear;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "rent_billing_mode", nullable = false, length = 10)
+    private RentBillingMode rentBillingMode = RentBillingMode.ARREARS;
+
+    public RentBillingMode getRentBillingMode() { return rentBillingMode; }
+    public void setRentBillingMode(RentBillingMode mode) { this.rentBillingMode = mode; }
+
     @Column(name = "creation_date", nullable = false)
     private LocalDateTime creationDate;
 

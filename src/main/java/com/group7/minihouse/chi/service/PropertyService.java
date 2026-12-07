@@ -5,15 +5,19 @@ import com.group7.minihouse.chi.repository.PropertyFloorRepository;
 import com.group7.minihouse.chi.repository.PropertyRepository;
 import com.group7.minihouse.chi.repository.RoomRepository;
 import com.group7.minihouse.shared.entity.Property;
+import com.group7.minihouse.shared.entity.RentBillingMode;
 import com.group7.minihouse.shared.entity.User;
+import com.group7.minihouse.shared.entity.UserActivityLog;
 import com.group7.minihouse.shared.exception.BusinessException;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Danh sách khu trọ (chỉ đọc) để giao diện chọn khu đang làm việc. */
@@ -57,6 +61,8 @@ public class PropertyService {
         p.setPropertyName(name);
         p.setAddress(address);
         p.setTotalFloors(dto.getTotalFloors());
+        p.setRentBillingMode(dto.getRentBillingMode() == null ? RentBillingMode.ADVANCE : parseMode(dto.getRentBillingMode()));
+        if (dto.getRefundUnusedRent() != null) p.setRefundUnusedRent(dto.getRefundUnusedRent());
         if (dto.getSupportPhone() != null && !dto.getSupportPhone().isBlank()) p.setSupportPhone(dto.getSupportPhone().trim());
         applyContractDetails(p, dto);
         p.setCreatedAt(LocalDateTime.now());
@@ -66,9 +72,13 @@ public class PropertyService {
     /** UC 14: sửa thông tin khu trọ. */
     @Transactional
     @CacheEvict(cacheNames = "properties", allEntries = true)
-    public PropertyDTO update(Integer id, PropertyDTO dto) {
+    public PropertyDTO update(Integer id, PropertyDTO dto, Integer actorId, String ip) {
         Property p = propertyRepository.findById(id)
                 .orElseThrow(() -> new BusinessException("Không tìm thấy khu trọ ID: " + id));
+        if (dto.getRentBillingMode() != null || dto.getRefundUnusedRent() != null) {
+            em.refresh(p, LockModeType.PESSIMISTIC_WRITE);
+            updateBillingSettings(p, dto, actorId, ip);
+        }
         validateTotalFloors(dto.getTotalFloors());
         if (dto.getPropertyName() != null && !dto.getPropertyName().isBlank()) p.setPropertyName(dto.getPropertyName().trim());
         if (dto.getAddress() != null && !dto.getAddress().isBlank()) p.setAddress(dto.getAddress().trim());
@@ -76,6 +86,34 @@ public class PropertyService {
         if (dto.getSupportPhone() != null) p.setSupportPhone(dto.getSupportPhone().trim());
         applyContractDetails(p, dto);
         return toDTO(propertyRepository.save(p));
+    }
+
+    private void updateBillingSettings(Property p, PropertyDTO dto, Integer actorId, String ip) {
+        var oldMode = p.getRentBillingMode();
+        boolean oldRefund = p.isRefundUnusedRent();
+        if (dto.getRentBillingMode() != null) p.setRentBillingMode(parseMode(dto.getRentBillingMode()));
+        if (dto.getRefundUnusedRent() != null) p.setRefundUnusedRent(dto.getRefundUnusedRent());
+        if (oldMode != p.getRentBillingMode() || oldRefund != p.isRefundUnusedRent()) {
+            if (actorId == null) {
+                throw new BusinessException(HttpStatus.UNAUTHORIZED, "Cần đăng nhập để đổi cách thu tiền phòng hoặc hoàn tiền");
+            }
+            UserActivityLog log = new UserActivityLog();
+            log.setUser(em.getReference(User.class, actorId));
+            log.setActionType("UPDATE_RENT_BILLING_MODE");
+            log.setDescription("Khu trọ " + p.getPropertyId() + ": " + oldMode + " → " + p.getRentBillingMode()
+                    + ", hoàn tiền phòng: " + oldRefund + " → " + p.isRefundUnusedRent());
+            log.setIpAddress(ip);
+            log.setCreatedAt(LocalDateTime.now());
+            em.persist(log);
+        }
+    }
+
+    private static RentBillingMode parseMode(String value) {
+        try {
+            return RentBillingMode.valueOf(value);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException("Cách thu tiền phòng phải là ARREARS hoặc ADVANCE");
+        }
     }
 
     private static void applyContractDetails(Property property, PropertyDTO dto) {
@@ -126,6 +164,8 @@ public class PropertyService {
         dto.setLandlordIdentityNumber(p.getLandlordIdentityNumber());
         dto.setLandlordPhone(p.getLandlordPhone());
         dto.setHouseRules(p.getHouseRules());
+        dto.setRentBillingMode(p.getRentBillingMode().name());
+        dto.setRefundUnusedRent(p.isRefundUnusedRent());
         dto.setRoomCount(roomRepository.countByProperty_PropertyId(p.getPropertyId()));
         dto.setFloors(floorRepository.findByProperty_PropertyIdOrderByFloorNumberAsc(p.getPropertyId()).stream()
                 .map(f -> new PropertyDTO.Floor(f.getFloorId(), f.getFloorNumber(), f.getFloorName()))

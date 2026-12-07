@@ -2,6 +2,7 @@ package com.group7.minihouse.shared.entity;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import jakarta.persistence.*;
 import org.hibernate.annotations.DynamicInsert;
 
@@ -31,6 +32,37 @@ public class DepositRefundVoucher {
 
     @Column(name = "actual_refund_amount", nullable = false, precision = 18, scale = 2)
     private BigDecimal actualRefundAmount;
+
+    @Column(name = "unused_rent_credit", precision = 18, scale = 2)
+    private BigDecimal unusedRentCredit;
+
+    @Column(name = "unused_rent_days")
+    private Integer unusedRentDays;
+
+    @Column(name = "final_electric_amount", precision = 18, scale = 2)
+    private BigDecimal finalElectricAmount;
+
+    @Column(name = "final_water_amount", precision = 18, scale = 2)
+    private BigDecimal finalWaterAmount;
+
+    @Column(name = "utility_from_date")
+    private LocalDate utilityFromDate;
+
+    @Column(name = "utility_to_date")
+    private LocalDate utilityToDate;
+
+    public BigDecimal getUnusedRentCredit() { return unusedRentCredit; }
+    public void setUnusedRentCredit(BigDecimal value) { unusedRentCredit = value; }
+    public Integer getUnusedRentDays() { return unusedRentDays; }
+    public void setUnusedRentDays(Integer value) { unusedRentDays = value; }
+    public BigDecimal getFinalElectricAmount() { return finalElectricAmount; }
+    public void setFinalElectricAmount(BigDecimal value) { finalElectricAmount = value; }
+    public BigDecimal getFinalWaterAmount() { return finalWaterAmount; }
+    public void setFinalWaterAmount(BigDecimal value) { finalWaterAmount = value; }
+    public LocalDate getUtilityFromDate() { return utilityFromDate; }
+    public void setUtilityFromDate(LocalDate value) { utilityFromDate = value; }
+    public LocalDate getUtilityToDate() { return utilityToDate; }
+    public void setUtilityToDate(LocalDate value) { utilityToDate = value; }
 
     @Column(name = "refund_date")
     private LocalDateTime refundDate;

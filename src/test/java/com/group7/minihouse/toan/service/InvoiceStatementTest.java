@@ -126,6 +126,29 @@ class InvoiceStatementTest {
     }
 
     @Test
+    void advanceStatementKeepsDecemberRentAndNovemberMeterLinesAfterPropertyModeChanges() {
+        fee.getBillingPeriod().setMonthYear("2026-12");
+        fee.getBillingPeriod().setRentBillingMode(RentBillingMode.ADVANCE);
+        property.setRentBillingMode(RentBillingMode.ARREARS);
+        invoice.setTotalAmount(amount(3270000));
+        var electric = item("Điện", 60, 3500);
+        var water = item("Nước", 4, 15000);
+        electric.setMeterReadingId(81);
+        water.setMeterReadingId(81);
+        when(em.find(MeterReading.class, 81)).thenReturn(reading(100, 160, 10, 14));
+        query(FeeItemDetail.class, "from FeeItemDetail", List.of(item("Tiền phòng", 1, 3000000), electric, water));
+
+        var statement = service.statement(51);
+
+        assertEquals("Tiền phòng tháng 12/2026 (trả trước)", statement.rentPeriod());
+        assertEquals("Điện nước tháng 11/2026", statement.utilityPeriod());
+        assertEquals(List.of("12/2026", "11/2026", "11/2026"), statement.lines().stream().map(Line::period).toList());
+        assertMeter(statement.lines().get(1), 100, 160, 60, 3500, "kWh", null);
+        assertMeter(statement.lines().get(2), 10, 14, 4, 15000, "m³", null);
+        assertEquals(amount(3270000), statement.totalAmount());
+    }
+
+    @Test
     void mismatchedReadingLeavesIndicesBlankAndKeepsAmountBilled() {
         query(FeeItemDetail.class, "from FeeItemDetail", List.of(item("Điện", 50, 3500), item("Nước", 5, 15000)));
         query(MeterReading.class, "select max(p.startDate)", List.of(reading(100, 151, 10, 15)));

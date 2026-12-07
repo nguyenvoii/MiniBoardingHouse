@@ -49,11 +49,14 @@ public class RoomMeterReferenceService {
                            new_electric AS electric, new_water AS water
                     FROM dbo.meter_readings WHERE room_id = ?
                     UNION ALL
-                    SELECT i.inspected_at, i.inspection_id, 'CHECKOUT', i.final_electric_meter, i.final_water_meter
+                    SELECT COALESCE(CAST(v.utility_to_date AS datetime2), i.inspected_at),
+                           i.inspection_id, 'CHECKOUT', i.final_electric_meter, i.final_water_meter
                     FROM dbo.checkout_inspections i
                     JOIN dbo.checkout_requests q ON q.checkout_id = i.checkout_id
                     JOIN dbo.rental_contracts c ON c.contract_id = q.contract_id
-                    WHERE c.room_id = ? AND q.status = 'FINALIZED'
+                    LEFT JOIN dbo.deposit_refund_vouchers v ON v.checkout_id = q.checkout_id
+                        AND v.status = 'REFUNDED' AND v.utility_to_date IS NOT NULL
+                    WHERE c.room_id = ? AND (q.status = 'FINALIZED' OR v.refund_id IS NOT NULL)
                     UNION ALL
                     SELECT CASE WHEN CAST(created_at AS date) = checkin_date THEN created_at ELSE checkin_date END,
                            inspection_id, 'CHECKIN', initial_electric_meter, initial_water_meter
@@ -84,6 +87,37 @@ public class RoomMeterReferenceService {
         return new RoomMeters(
                 references.getOrDefault("ELECTRIC", initial(room.getInitialElectricMeter())),
                 references.getOrDefault("WATER", initial(room.getInitialWaterMeter())));
+    }
+
+    /** Mốc đã bàn giao sau kỳ chỉ số trước. Chỉ hồ sơ nhận phòng trả trước và tất toán đã chi được chọn. */
+    public RoomMeters billingHandover(Room room, LocalDate after, LocalDate through) {
+        if (!after.isBefore(through)) return null;
+        return jdbc.query("""
+                SELECT TOP (1) electric, water, event_day, source FROM (
+                    SELECT k.initial_electric_meter electric, k.initial_water_meter water,
+                           k.checkin_date event_day, 'CHECKIN' source, k.inspection_id event_id
+                    FROM dbo.checkin_inspections k
+                    JOIN dbo.rooms r ON r.room_id = k.room_id
+                    JOIN dbo.properties p ON p.property_id = r.property_id
+                    JOIN dbo.rental_contracts c ON c.contract_id = k.contract_id
+                    WHERE k.room_id = ? AND p.rent_billing_mode = 'ADVANCE'
+                      AND c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')
+                    UNION ALL
+                    SELECT i.final_electric_meter, i.final_water_meter, v.utility_to_date, 'CHECKOUT', i.inspection_id
+                    FROM dbo.deposit_refund_vouchers v
+                    JOIN dbo.checkout_requests q ON q.checkout_id = v.checkout_id
+                    JOIN dbo.checkout_inspections i ON i.checkout_id = q.checkout_id
+                    JOIN dbo.rental_contracts c ON c.contract_id = q.contract_id
+                    WHERE c.room_id = ? AND v.status = 'REFUNDED' AND v.utility_to_date IS NOT NULL
+                ) handovers WHERE event_day > ? AND event_day <= ?
+                ORDER BY event_day DESC, CASE source WHEN 'CHECKIN' THEN 0 ELSE 1 END, event_id DESC
+                """, rs -> {
+            if (!rs.next()) return null;
+            LocalDate date = rs.getDate("event_day").toLocalDate();
+            String source = rs.getString("source");
+            return new RoomMeters(new Meter(rs.getInt("electric"), date, source),
+                    new Meter(rs.getInt("water"), date, source));
+        }, room.getRoomId(), room.getRoomId(), java.sql.Date.valueOf(after), java.sql.Date.valueOf(through));
     }
 
     private static Meter initial(Integer value) {
