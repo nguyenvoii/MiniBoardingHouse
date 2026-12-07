@@ -1,8 +1,9 @@
 import { optionPicker } from '../ui/roomPicker';
 import { meterConsumption } from './meterConsumption';
+import { meterGrid } from './meterGrid';
 import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
-import { api, ApiError, can, errText, loadSession, PROPERTY_ID } from '../lib/api';
+import { api, can, errText, loadSession, PROPERTY_ID } from '../lib/api';
 import { getMonth } from '../lib/ctx';
 import { date, monthLabel } from '../lib/format';
 import { showPhotos } from '../ui/photo';
@@ -24,10 +25,10 @@ export async function metersPage(view: HTMLElement): Promise<void> {
   const sel = sorted.find((p) => p.startDate.startsWith(month)) ?? null;
 
   const consumption = h('button', { class: 'btn secondary', onclick: meterConsumption }, 'Lịch sử tiêu thụ');
-  const createBtn = h('button', { class: 'btn', disabled: !!sel, title: sel ? `${monthLabel(month)} đã có kỳ ghi chỉ số` : null, onclick: () => createPeriod(month, () => void metersPage(view)) }, icon('plus', 16), `Tạo kỳ ${monthLabel(month)}`);
+  const createBtn = h('button', { class: 'btn', disabled: !!sel, title: sel ? `${monthLabel(month)} đã có kỳ ghi chỉ số` : null, onclick: () => createMeterPeriod(month, PROPERTY_ID, () => void metersPage(view)) }, icon('plus', 16), `Tạo kỳ ${monthLabel(month)}`);
   if (!sel) {
     mount(view,
-      pageHead('Chỉ số điện nước', manager ? `${monthLabel(month)} chưa có kỳ ghi chỉ số. Tạo kỳ rồi ghi chỉ số từng phòng để tính tiền.` : `${monthLabel(month)} chưa có kỳ ghi chỉ số. Nhờ chủ trọ hoặc quản lý tạo kỳ.`, [consumption, ...(manager ? [createBtn] : [])]),
+      pageHead('Chỉ số điện nước', manager ? `${monthLabel(month)} chưa có kỳ ghi chỉ số. Tạo kỳ để nhập chỉ số.` : `${monthLabel(month)} chưa có kỳ ghi chỉ số. Nhờ chủ trọ hoặc quản lý tạo kỳ.`, [consumption, ...(manager ? [createBtn] : [])]),
       sorted.length ? panel('Các kỳ đã có', table<MeterPeriod>([
         { key: 'n', label: 'Kỳ', render: (p) => h('b', null, p.periodName) },
         { key: 'd', label: 'Từ ngày – đến ngày', render: (p) => `${date(p.startDate)} – ${date(p.endDate)}` },
@@ -37,37 +38,65 @@ export async function metersPage(view: HTMLElement): Promise<void> {
     return;
   }
 
-  let missingError: string | null = null;
-  const [readings, missing, alerts] = await Promise.all([
-    api.get<Reading[]>(`/api/meter-periods/${sel.periodId}/readings`),
-    api.get<MissingRoom[]>(`/api/meter-periods/${sel.periodId}/missing-rooms`).catch((e) => {
-      missingError = e instanceof ApiError && e.status === 403 ? 'Tài khoản này không có quyền xem danh sách phòng cần ghi chỉ số.' : errText(e);
-      return [] as MissingRoom[];
-    }),
-    api.get<Alert[]>(`/api/meter-alerts?propertyId=${PROPERTY_ID}&resolved=false`),
-  ]);
-  const reload = () => void metersPage(view);
-  // số mới nhất của kỳ trước, để hiện số cũ và cảnh báo khi nhập thấp hơn
-  const prevPeriod = sorted.find((p) => p.startDate < sel.startDate);
-  const prevReadings = prevPeriod ? await api.get<Reading[]>(`/api/meter-periods/${prevPeriod.periodId}/readings`) : [];
-  const olds = new Map(prevReadings.map((r) => [r.roomId, { e: r.newElectric, w: r.newWater }]));
-  // chỉ số chốt chuyển phòng trong kỳ này là mốc của khách mới (readings đã sắp theo readingId)
-  readings.filter((r) => r.closingContractId != null).forEach((r) => olds.set(r.roomId, { e: r.newElectric, w: r.newWater }));
+  if (!view.isConnected) return;
+  let missing: MissingRoom[] = [];
+  const olds = new Map<number, { e: number; w: number }>();
+  const legacyBody = h('div', { class: 'stack' });
+  const alertHost = h('div', { hidden: true });
+  const details = h('details', { class: 'panel meter-legacy' },
+    h('summary', null, 'Nhập từng phòng, ảnh và điều chỉnh'), legacyBody);
+  const grid = meterGrid({ periodId: sel.periodId, onChange: () => void loadLegacy(), onLoad: (rows) => {
+    olds.clear();
+    for (const row of rows) olds.set(row.roomId, { e: row.oldElectric, w: row.oldWater });
+    missing = rows.filter((row) => row.readingId == null);
+    recordBtn.disabled = sel.closed || !missing.length;
+    recordBtn.title = sel.closed ? 'Kỳ đã đóng' : missing.length
+      ? 'Mở form ghi chỉ số và ảnh cho từng phòng' : 'Mọi phòng đã có chỉ số';
+    if (details.open) renderRoomTools();
+  } });
+  const reload = () => { void grid.refresh(); void loadLegacy(); };
 
   const closeBtn = h('button', { class: 'btn secondary' }, icon('lock', 16), sel.closed ? 'Mở lại kỳ' : 'Đóng kỳ');
   closeBtn.addEventListener('click', () => busy(closeBtn, async () => {
-    try { await api.patch(`/api/meter-periods/${sel.periodId}/closed?value=${!sel.closed}`); toast(sel.closed ? 'Đã mở lại kỳ' : 'Đã đóng kỳ'); reload(); }
+    try { await api.patch(`/api/meter-periods/${sel.periodId}/closed?value=${!sel.closed}`); toast(sel.closed ? 'Đã mở lại kỳ' : 'Đã đóng kỳ'); if (view.isConnected) void metersPage(view); }
     catch (e) { toast(errText(e), 'err'); }
   }));
-  const recordBtn = h('button', { class: 'btn', disabled: sel.closed || !missing.length, title: sel.closed ? 'Kỳ đã đóng' : missingError ? missingError : !missing.length ? 'Mọi phòng đã có chỉ số' : null, onclick: () => record(sel, missing, null, reload, olds) }, icon('plus', 16), 'Ghi chỉ số');
+  const recordBtn = h('button', { class: 'btn secondary', disabled: true, title: sel.closed ? 'Kỳ đã đóng' : 'Đang tải danh sách phòng',
+    onclick: () => record(sel, missing, null, reload, olds) }, icon('plus', 16), 'Ghi chỉ số');
 
   mount(view,
     pageHead(`Chỉ số điện nước · ${sel.periodName}`, `${date(sel.startDate)} – ${date(sel.endDate)}`, [sel.closed ? statusBadge('CLOSED') : h('span', { class: 'st ok' }, icon('check', 14), 'Đang mở'), consumption, ...(manager ? [closeBtn] : []), recordBtn]),
-    h('div', { class: 'stack' },
-      missingError ? formError(missingError) : null,
+    h('div', { class: 'stack' }, grid.root, alertHost, details),
+  );
+  let stored: PromiseSettledResult<Reading[]> | undefined;
+  let legacySequence = 0;
+  details.addEventListener('toggle', () => { if (details.open) void loadLegacy(); });
+  void loadLegacy();
+
+  async function loadLegacy(): Promise<void> {
+    if (!sel) return;
+    const sequence = ++legacySequence;
+    const [flagged, history] = await Promise.allSettled([
+      api.get<Alert[]>(`/api/meter-alerts?propertyId=${PROPERTY_ID}&resolved=false`),
+      details.open ? api.get<Reading[]>(`/api/meter-periods/${sel.periodId}/readings`) : Promise.resolve(undefined),
+    ]);
+    if (!details.isConnected || sequence !== legacySequence) return;
+    const alertContent = flagged.status === 'rejected' ? formError(`Không tải được cảnh báo. ${errText(flagged.reason)}`)
+      : flagged.value.length ? alertPanel(flagged.value, reload, manager) : null;
+    alertHost.hidden = !alertContent;
+    mount(alertHost, alertContent);
+    if (history.status === 'rejected') stored = history;
+    else if (history.value) stored = { status: 'fulfilled', value: history.value };
+    if (details.open) renderRoomTools();
+  }
+
+  function renderRoomTools(): void {
+    if (!sel) return;
+    const readings = stored?.status === 'fulfilled' ? stored.value : [];
+    mount(legacyBody,
       missing.length && !sel.closed ? panel(`Còn ${missing.length} phòng chưa ghi chỉ số`, h('div', { class: 'panel-body', style: 'display:flex;gap:8px;flex-wrap:wrap' },
-        ...missing.map((c) => h('button', { class: 'btn secondary sm', onclick: () => record(sel, missing, c, reload, olds) }, plate(c.roomCode), 'Ghi'))), { sub: 'Phòng có hợp đồng còn hiệu lực nhưng chưa có chỉ số trong kỳ. Thiếu chỉ số thì tiền điện nước của phòng đó tính bằng 0.' }) : null,
-      alerts.length ? alertPanel(alerts, reload, manager) : null,
+        ...missing.map((c) => h('button', { class: 'btn secondary sm', onclick: () => record(sel, missing, c, reload, olds) }, plate(c.roomCode), 'Ghi')))) : null,
+      stored?.status === 'rejected' ? formError(`Không tải được bản ghi. ${errText(stored.reason)}`) :
       panel('Chỉ số từng phòng', table<Reading>([
         { key: 'r', label: 'Phòng', render: (r) => h('span', null, plate(r.roomCode), r.closingContractId != null ? h('span', { class: 'st warn', style: 'margin-left:6px', title: `Chỉ số chốt khi chuyển phòng (hợp đồng ${r.closingContractId})` }, 'Chốt chuyển phòng') : null), sort: (a, b) => a.roomCode.localeCompare(b.roomCode) },
         { key: 'oe', label: 'Điện cũ', num: true, render: (r) => r.oldElectric },
@@ -79,8 +108,8 @@ export async function metersPage(view: HTMLElement): Promise<void> {
         { key: 'v', label: 'Xác nhận', render: (r) => (r.verified ? h('span', { class: 'st ok' }, icon('check', 14), 'Đã xác nhận') : h('span', { class: 'st warn' }, icon('clock', 14), 'Chưa xác nhận')) },
         { key: 'a', label: '', render: (r) => rowActions(r, sel.closed, reload, manager, readings.some((x) => x.roomId === r.roomId && x.readingId > r.readingId)) },
       ], readings, { empty: emptyState('Chưa có chỉ số nào', 'Bấm Ghi chỉ số để nhập số điện nước từng phòng.') }), { flush: true }),
-    ),
-  );
+    );
+  }
 }
 
 function rowActions(r: Reading, closed: boolean, reload: () => void, manager: boolean, used: boolean): HTMLElement {
@@ -176,7 +205,7 @@ function alertPanel(alerts: Alert[], reload: () => void, manager: boolean): HTML
   ], alerts), { sub: manager ? 'So với kỳ trước. Kiểm tra lại công tơ rồi đánh dấu đã xử lý.' : 'So với kỳ trước. Kiểm tra lại công tơ; quản lý sẽ đánh dấu đã xử lý.', flush: true });
 }
 
-function createPeriod(month: string, done: () => void): void {
+export function createMeterPeriod(month: string, propertyId: number, done: (period: MeterPeriod) => void, monthOnly = false): void {
   const d = openDialog(`Tạo kỳ ghi chỉ số ${monthLabel(month)}`);
   const err = h('div');
   const [y, m] = month.split('-').map(Number);
@@ -189,9 +218,13 @@ function createPeriod(month: string, done: () => void): void {
   const ok = h('button', { class: 'btn' }, 'Tạo kỳ');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
+    if (monthOnly && !start.value.startsWith(`${month}-`)) {
+      err.replaceChildren(formError(`Ngày bắt đầu kỳ ghi chỉ số phải thuộc ${monthLabel(month).toLowerCase()}.`));
+      return;
+    }
     try {
-      await api.post('/api/meter-periods', { propertyId: PROPERTY_ID, periodName: name.value.trim(), startDate: start.value, endDate: end.value });
-      d.close(); toast('Đã tạo kỳ ghi chỉ số'); done();
+      const period = await api.post<MeterPeriod>('/api/meter-periods', { propertyId, periodName: name.value.trim(), startDate: start.value, endDate: end.value });
+      d.close(); toast('Đã tạo kỳ ghi chỉ số'); done(period);
     } catch (e) { err.replaceChildren(formError(errText(e))); }
   }));
 }

@@ -58,6 +58,15 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 
 - Chỉ số cũ, mới và chỉ số nhập để điều chỉnh phải từ 0 trở lên. Khi ghi định kỳ, dùng mốc kỳ trước hoặc chỉ số chốt chuyển phòng trong kỳ. Nếu có thay công tơ kể từ mốc đó đến ngày ghi trong kỳ, dùng chỉ số lúc lắp làm mốc riêng cho công tơ đã thay. Trùng ngày thì ưu tiên mốc lắp. Ghi số cuối khi trả phòng xét đến ngày bàn giao. Nguồn: `MeterReadingService`, `RoomMeterReferenceService`.
 
+### Nhập chỉ số điện nước dạng lưới và xuất Excel
+
+- Lưới hiển thị một dòng cho mỗi phòng có hợp đồng chiếm phòng trong kỳ, kể cả hợp đồng kết thúc giữa kỳ. Nếu có nhiều hợp đồng, lưới hiển thị người thuê của hợp đồng bắt đầu muộn nhất. Chỉ số chốt chuyển phòng vẫn xem trong phần nhập từng phòng.
+- Cần đủ hai chỉ số nguyên điện và nước. Mỗi lần lưu nhận tối đa 200 dòng, từng dòng có giao dịch và kết quả riêng. Lưới dùng cùng mốc và kiểm tra chỉ số với form ghi từng phòng. Kỳ đóng chỉ cho xem và xuất.
+- Dòng chưa xác nhận có thể được sửa trên lưới bởi người đã ghi hoặc chủ trọ/quản lý. Hệ thống ghi nhật ký, tính lại cảnh báo và giữ trạng thái chờ xác nhận. Sửa số đã xác nhận dùng chức năng Điều chỉnh. Gửi lại đúng hai số đã lưu không tạo bản ghi hoặc cảnh báo trùng.
+- Chủ trọ và quản lý có thể xác nhận các bản ghi chưa xác nhận của kỳ. Các bản ghi còn cảnh báo chưa xử lý được liệt kê để kiểm tra.
+- Tiền ước tính dùng kế hoạch giá có hiệu lực trong tháng bắt đầu kỳ ghi chỉ số, theo cách màn Tính tiền chọn kế hoạch. Bản xuất giữ dòng cho phòng chưa nhập và để trống phần chỉ số, giá, tiền và ngày ghi. Các chỉ số, sản lượng, đơn giá và thành tiền có dữ liệu là ô số Excel.
+- Màn Tính tiền mở kỳ ghi chỉ số có thời điểm bắt đầu muộn nhất trong tháng của kỳ tính tiền. Đóng lưới làm mới phần kiểm tra. Việc tính tiền vẫn theo thao tác Tính tiền hoặc Tính lại.
+
 ## Quản lý phòng
 
 - Form Thêm phòng chọn sẵn bộ nội thất chuẩn. Có thể bỏ chọn, và khi chọn thì phòng và nội thất phải được lưu trong cùng giao dịch. Nếu danh mục chuẩn trống, người dùng có thể bổ sung danh mục hoặc bỏ chọn để tạo phòng.

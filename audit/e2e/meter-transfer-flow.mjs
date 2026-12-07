@@ -1,6 +1,7 @@
 // E2E thật: UI -> API -> SQL Server QA. Chuyển phòng chốt chỉ số -> khách mới ghi chỉ số cùng kỳ -> tính tiền.
 // Chạy: BASE_URL=http://127.0.0.1:5178 node meter-transfer-flow.mjs (backend QA 18091, jobs tắt).
 import { start, assert, tag, log, base, activateContract } from './lib.mjs';
+import { gotoMonth } from './lib2.mjs';
 
 const { browser, page, api, goto, token } = await start();
 const posts = [];
@@ -79,7 +80,10 @@ await page.keyboard.press('Escape'); // đóng ngăn chi tiết hợp đồng c�
 await checkinUi(c2, roomA);
 // --- màn Chỉ số: phân biệt chỉ số chốt, mốc cho khách mới
 await goto('/meters');
-const rowOf = (code) => page.getByRole('row').filter({ hasText: code });
+const roomTools = (p) => p.locator('.meter-legacy');
+const openRoomTools = (p) => roomTools(p).locator('summary').click();
+await openRoomTools(page);
+const rowOf = (code) => roomTools(page).getByRole('row').filter({ hasText: code });
 await rowOf(roomA.roomCode).first().waitFor();
 assert.equal(await rowOf(roomA.roomCode).count(), 1, 'phòng A chỉ có 1 dòng (chốt) trước khi khách mới ghi');
 assert.ok(await rowOf(roomA.roomCode).getByText('Chốt chuyển phòng').isVisible(), 'dòng chốt phải được gắn nhãn');
@@ -148,8 +152,9 @@ const rctx = await browser.newContext({ viewport: { width: 1440, height: 1000 } 
 await rctx.addInitScript((t) => sessionStorage.setItem('stayly.session', t), rdToken);
 const rp = await rctx.newPage();
 await rp.goto(`${base}/#/meters`); await rp.waitForLoadState('networkidle');
-for (let i = (y - 2026) * 12 + (m - 11); i > 0; i--) await rp.getByRole('button', { name: 'Tháng sau' }).click();
+await gotoMonth(rp, month);
 await rp.waitForLoadState('networkidle');
+await openRoomTools(rp);
 const ghiC = rp.getByRole('button', { name: new RegExp(`${roomC.roomCode}.*Ghi`) });
 await ghiC.waitFor();
 for (const name of ['Đóng kỳ', 'Điều chỉnh', 'Xác nhận', 'Đã xử lý']) assert.equal(await rp.getByRole('button', { name }).count(), 0, `METER_READER không được thấy nút ${name}`);
@@ -166,6 +171,7 @@ log('phân quyền METER_READER OK');
 
 // --- quản lý: xác nhận + điều chỉnh trên UI (lỗi thấp hơn chỉ số cũ, ghi lịch sử), chỉ số chốt đã làm mốc thì bị chặn
 await goto('/billing'); await goto('/meters');
+await openRoomTools(page);
 const rowC = rowOf(roomC.roomCode);
 await rowC.getByRole('button', { name: 'Xác nhận' }).click();
 await page.getByText(`Đã xác nhận chỉ số ${roomC.roomCode}`).waitFor();

@@ -28,6 +28,7 @@ import com.group7.minihouse.toan.repository.MeterPhotoRepository;
 import com.group7.minihouse.toan.repository.MeterReadingRepository;
 import com.group7.minihouse.toan.repository.UtilityReadingPeriodRepository;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 
 /**
@@ -120,6 +121,17 @@ public class MeterReadingService {
     }
 
     private ReadingResponse recordReading(ReadingRequest req, LocalDate day) {
+        validateReadingRequest(req);
+        UtilityReadingPeriod period = findPeriod(req.periodId());
+        requireOpen(period, "Kỳ ghi số đã đóng");
+        Room room = lockRoom(period, req.roomId());
+        if (readingRepo.findByPeriodPeriodIdAndRoomRoomId(req.periodId(), req.roomId()).isPresent()) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Phòng này đã có chỉ số trong kỳ");
+        }
+        return toResponse(saveReading(req, day, period, room));
+    }
+
+    private void validateReadingRequest(ReadingRequest req) {
         if (req.periodId() == null || req.roomId() == null || req.newElectric() == null
                 || req.newWater() == null || req.recordedByUserId() == null) {
             throw bad("Cần periodId, roomId, newElectric, newWater, recordedByUserId");
@@ -129,30 +141,24 @@ public class MeterReadingService {
                 || (req.oldWater() != null && req.oldWater() < 0)) {
             throw bad("Chỉ số điện và nước không được âm");
         }
-        UtilityReadingPeriod period = findPeriod(req.periodId());
-        if (Boolean.TRUE.equals(period.getIsClosed())) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Kỳ ghi số đã đóng");
-        }
-        Room room = em.find(Room.class, req.roomId());
+    }
+
+    private Room lockRoom(UtilityReadingPeriod period, Integer roomId) {
+        Room room = em.find(Room.class, roomId);
         if (room == null) {
-            throw notFound("Phòng " + req.roomId());
+            throw notFound("Phòng " + roomId);
         }
         if (room.getProperty() != null && !room.getProperty().getPropertyId()
                 .equals(period.getProperty().getPropertyId())) {
             throw bad("Phòng không thuộc khu của kỳ ghi số");
         }
-        em.lock(room, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        if (readingRepo.findByPeriodPeriodIdAndRoomRoomId(req.periodId(), req.roomId()).isPresent()) {
-            throw new BusinessException(HttpStatus.CONFLICT, "Phòng này đã có chỉ số trong kỳ");
-        }
+        em.lock(room, LockModeType.PESSIMISTIC_WRITE);
+        return room;
+    }
 
+    private MeterReading saveReading(ReadingRequest req, LocalDate day, UtilityReadingPeriod period, Room room) {
         int[] base = resolveOldValues(room, period, day, req.oldElectric(), req.oldWater());
-        if (req.newElectric() < base[0]) {
-            throw bad("Chỉ số điện mới (" + req.newElectric() + ") nhỏ hơn chỉ số cũ (" + base[0] + ")");
-        }
-        if (req.newWater() < base[1]) {
-            throw bad("Chỉ số nước mới (" + req.newWater() + ") nhỏ hơn chỉ số cũ (" + base[1] + ")");
-        }
+        validateNewValues(req.newElectric(), req.newWater(), base[0], base[1]);
 
         MeterReading r = new MeterReading();
         r.setPeriod(period);
@@ -171,7 +177,87 @@ public class MeterReadingService {
         addPhotoIfPresent(r, "ELECTRIC", req.electricPhotoUrl());
         addPhotoIfPresent(r, "WATER", req.waterPhotoUrl());
         detectAnomalies(r);
-        return toResponse(r);
+        return r;
+    }
+
+    private void validateNewValues(int electric, int water, int oldElectric, int oldWater) {
+        if (electric < oldElectric) {
+            throw bad("Chỉ số điện mới (" + electric + ") nhỏ hơn chỉ số cũ (" + oldElectric + ")");
+        }
+        if (water < oldWater) {
+            throw bad("Chỉ số nước mới (" + water + ") nhỏ hơn chỉ số cũ (" + oldWater + ")");
+        }
+    }
+
+    UtilityReadingPeriod lockOpenPeriod(Integer periodId, String closedMessage) {
+        UtilityReadingPeriod period = em.find(UtilityReadingPeriod.class, periodId, LockModeType.PESSIMISTIC_WRITE);
+        if (period == null) {
+            throw notFound("Kỳ ghi số " + periodId);
+        }
+        requireOpen(period, closedMessage);
+        return period;
+    }
+
+    private void requireOpen(UtilityReadingPeriod period, String closedMessage) {
+        if (Boolean.TRUE.equals(period.getIsClosed())) {
+            throw new BusinessException(HttpStatus.CONFLICT, closedMessage);
+        }
+    }
+
+    // Được gọi trong giao dịch riêng của mỗi dòng lưới.
+    BulkResult saveGridRow(Integer periodId, BulkRow row, Integer actorId, boolean manager) {
+        if (row == null) {
+            throw bad("Dòng chỉ số không hợp lệ");
+        }
+        var req = new ReadingRequest(periodId, row.roomId(), null, row.newElectric(), null, row.newWater(),
+                actorId, null, null);
+        validateReadingRequest(req);
+        UtilityReadingPeriod period = lockOpenPeriod(periodId, "Kỳ ghi số đã đóng");
+        Room room = lockRoom(period, row.roomId());
+        MeterReading reading = readingRepo.findByPeriodPeriodIdAndRoomRoomId(periodId, row.roomId()).orElse(null);
+        if (reading != null) {
+            // Xác nhận từng phòng có thể chạy đồng thời với lô.
+            em.refresh(reading, LockModeType.PESSIMISTIC_WRITE);
+        }
+        SaveStatus status;
+        if (reading == null) {
+            reading = saveReading(req, LocalDate.now(), period, room);
+            status = SaveStatus.SAVED;
+        } else if (row.newElectric().equals(reading.getNewElectric()) && row.newWater().equals(reading.getNewWater())) {
+            status = SaveStatus.UNCHANGED;
+        } else {
+            if (Boolean.TRUE.equals(reading.getIsVerified())
+                    || (!manager && !actorId.equals(reading.getRecordedByUser().getUserId()))) {
+                throw new BusinessException(HttpStatus.CONFLICT, "Phòng này đã có chỉ số trong kỳ");
+            }
+            updatePendingReading(reading, row, actorId);
+            status = SaveStatus.UPDATED;
+        }
+        var alerts = alertRepo.findByReadingReadingId(reading.getReadingId()).stream()
+                .filter(a -> Boolean.FALSE.equals(a.getIsResolved())).map(this::toResponse).toList();
+        var saved = toResponse(reading);
+        return new BulkResult(row.roomId(), status, null, saved.readingId(), saved.oldElectric(), saved.newElectric(),
+                saved.usedElectric(), saved.oldWater(), saved.newWater(), saved.usedWater(), saved.verified(),
+                saved.recordedByUserId(), alerts);
+    }
+
+    private void updatePendingReading(MeterReading reading, BulkRow row, Integer actorId) {
+        int[] base = resolveOldValues(reading.getRoom(), reading.getPeriod(), LocalDate.now(), null, null);
+        if (base[0] != reading.getOldElectric() || base[1] != reading.getOldWater()) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Mốc chỉ số đã thay đổi, cần kiểm tra lại bản ghi");
+        }
+        validateNewValues(row.newElectric(), row.newWater(), reading.getOldElectric(), reading.getOldWater());
+        String reason = "Sửa chỉ số chưa xác nhận trên lưới nhập nhanh";
+        if (!row.newElectric().equals(reading.getNewElectric())) {
+            logAdjustment(reading, "NEW_ELECTRIC", reading.getNewElectric(), row.newElectric(), reason, actorId);
+            reading.setNewElectric(row.newElectric());
+        }
+        if (!row.newWater().equals(reading.getNewWater())) {
+            logAdjustment(reading, "NEW_WATER", reading.getNewWater(), row.newWater(), reason, actorId);
+            reading.setNewWater(row.newWater());
+        }
+        reading.setRecordedByUser(ref(User.class, actorId));
+        refreshAnomalies(reading);
     }
 
     @Transactional(readOnly = true)
@@ -284,7 +370,8 @@ public class MeterReadingService {
     @Transactional
     public ReadingResponse adjustReading(Integer readingId, AdjustRequest req) {
         MeterReading r = findReading(readingId);
-        em.lock(r.getRoom(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        em.lock(r.getRoom(), LockModeType.PESSIMISTIC_WRITE);
+        em.refresh(r, LockModeType.PESSIMISTIC_WRITE);
         if (r.getClosingContract() != null && readingRepo.existsByPeriodPeriodIdAndRoomRoomIdAndReadingIdGreaterThan(
                 r.getPeriod().getPeriodId(), r.getRoom().getRoomId(), readingId)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Chỉ số chốt đã được dùng làm mốc cho chỉ số tiếp theo");
@@ -320,24 +407,31 @@ public class MeterReadingService {
             }
             default -> throw bad("adjustedField phải là NEW_ELECTRIC hoặc NEW_WATER");
         }
+        logAdjustment(r, field, oldVal, req.newValue(), req.reason().trim(), req.adjustedByUserId());
+        r.setIsVerified(true);
+        refreshAnomalies(r);
+        return toResponse(r);
+    }
+
+    private void logAdjustment(MeterReading r, String field, int oldVal, int newVal, String reason, Integer userId) {
         MeterAdjustmentLog log = new MeterAdjustmentLog();
         log.setReading(r);
         log.setAdjustedField(field);
         log.setOldVal(oldVal);
-        log.setNewVal(req.newValue());
-        log.setReason(req.reason().trim());
-        log.setAdjustedBy(ref(User.class, req.adjustedByUserId()));
+        log.setNewVal(newVal);
+        log.setReason(reason);
+        log.setAdjustedBy(ref(User.class, userId));
         log.setAdjustedAt(LocalDateTime.now());
         adjustmentRepo.save(log);
+    }
 
-        r.setIsVerified(true);
+    private void refreshAnomalies(MeterReading r) {
         readingRepo.flush();
         em.refresh(r);
         // tinh lai canh bao chua xu ly cua ban ghi nay
         alertRepo.deleteByReadingReadingIdAndIsResolved(r.getReadingId(), false);
         alertRepo.flush();
         detectAnomalies(r);
-        return toResponse(r);
     }
 
     @Transactional(readOnly = true)

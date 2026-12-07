@@ -109,7 +109,9 @@ if (free.length === 2) {
   await goto('/meters'); await page.waitForTimeout(800);
   await gotoMonth(page, m2);
   await page.getByText('Cảnh báo tiêu thụ bất thường').waitFor();
-  await page.getByRole('row').filter({ hasText: fx.room.roomCode }).first().waitFor();
+  const tools = page.locator('.meter-legacy');
+  await tools.locator('summary').click();
+  await tools.getByRole('row').filter({ hasText: fx.room.roomCode }).first().waitFor();
   // UC58/59 lịch sử tiêu thụ
   await page.getByRole('button', { name: 'Lịch sử tiêu thụ' }).click();
   const hd = page.getByRole('dialog').last();

@@ -91,7 +91,7 @@ public class TableExporter {
                     Cell cell = xr.createCell(c);
                     if (v instanceof Number n) {
                         cell.setCellValue(n.doubleValue());
-                    } else {
+                    } else if (v != null) {
                         cell.setCellValue(text(v));
                     }
                 }

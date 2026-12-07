@@ -1,15 +1,22 @@
 package com.group7.minihouse.shared.config;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.group7.minihouse.phi.controller.CashierPaymentController;
 import com.group7.minihouse.phi.service.PaymentService;
 import com.group7.minihouse.shared.security.AuthUser;
+import com.group7.minihouse.shared.export.TableExporter;
 import com.group7.minihouse.shared.storage.FileStorage;
 import com.group7.minihouse.toan.controller.MeterReadingController;
+import com.group7.minihouse.toan.dto.MeterDtos.GridResponse;
+import com.group7.minihouse.toan.service.MeterGridService;
 import com.group7.minihouse.toan.service.MeterReadingService;
 import com.group7.minihouse.shared.security.JwtService;
 import com.group7.minihouse.shared.security.UserStatusChecker;
@@ -22,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -116,6 +124,8 @@ class SecurityRulesTest {
     @Autowired JwtService jwt;
     @MockBean UserStatusChecker statusChecker;
     @MockBean MeterReadingService meterReadingService;
+    @MockBean MeterGridService meterGridService;
+    @MockBean TableExporter tableExporter;
     @MockBean PaymentService paymentService;
     @MockBean FileStorage storage;
 
@@ -165,6 +175,32 @@ class SecurityRulesTest {
             mvc.perform(get("/api/payments/1").header("Authorization", token))
                     .andExpect(status().is(paymentStatus));
         }
+    }
+
+    @Test
+    void meterGridExportAndBulkSaveUseMeterRolesAndOnlyManagementCanConfirm() throws Exception {
+        String path = "/api/meter-periods/5";
+        String payload = """
+                {"rows":[{"roomId":11,"newElectric":110,"newWater":12}],"recordedByUserId":999}
+                """;
+        when(meterGridService.grid(5)).thenReturn(new GridResponse(5, "Kỳ / 12", false, null, null,
+                java.math.BigDecimal.valueOf(50), 0, 0, List.of()));
+        when(tableExporter.toExcel(any())).thenReturn(new byte[]{1});
+        for (var role : List.of("LANDLORD", "MANAGER", "METER_READER", "CASHIER", "TENANT")) {
+            String authorization = bearer(role);
+            boolean manager = List.of("LANDLORD", "MANAGER").contains(role);
+            int meterStatus = manager || "METER_READER".equals(role) ? 200 : 403;
+            mvc.perform(get(path + "/grid").header("Authorization", authorization)).andExpect(status().is(meterStatus));
+            mvc.perform(get(path + "/export").header("Authorization", authorization)).andExpect(status().is(meterStatus));
+            mvc.perform(post(path + "/readings/bulk").header("Authorization", authorization)
+                    .contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().is(meterStatus));
+            mvc.perform(post(path + "/readings/confirm-all").header("Authorization", authorization))
+                    .andExpect(status().is(manager ? 200 : 403));
+        }
+        verify(meterGridService).save(eq(5), argThat(request -> request.rows().get(0).roomId() == 11),
+                argThat(actor -> actor.userId() == 1 && actor.hasRole("METER_READER")));
+        mvc.perform(post(path + "/readings/bulk").contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isUnauthorized());
     }
 
     private String bearer(String... roles) {

@@ -1,5 +1,6 @@
 package com.group7.minihouse.toan.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -50,6 +51,38 @@ public final class MeterDtos {
     public record AlertResponse(Integer alertId, Integer readingId, Integer roomId, String roomCode,
                                 String utilityType, BigDecimal increasePercentage,
                                 String alertMessage, boolean resolved) {}
+
+    public record BulkRequest(List<BulkRow> rows) {}
+
+    public record BulkRow(Integer roomId, Integer newElectric, Integer newWater) {}
+
+    public enum SaveStatus { SAVED, UPDATED, UNCHANGED, ERROR }
+
+    public record BulkResult(Integer roomId, SaveStatus status, String message, Integer readingId,
+                             Integer oldElectric, Integer newElectric, Integer usedElectric,
+                             Integer oldWater, Integer newWater, Integer usedWater, boolean verified,
+                             Integer recordedByUserId, List<AlertResponse> alerts) {
+        @JsonProperty("hasAnomaly")
+        public boolean hasAnomaly() {
+            return !alerts.isEmpty();
+        }
+    }
+
+    public record GridResponse(Integer periodId, String periodName, boolean closed,
+                               BigDecimal electricUnitPrice, BigDecimal waterUnitPrice,
+                               BigDecimal anomalyThresholdPercent, int confirmableCount, int flaggedCount,
+                               List<GridRow> rows) {}
+
+    public record GridRow(Integer roomId, String roomCode, Integer floorNumber, Integer contractId,
+                          String tenantName, String contractStatus, Integer readingId,
+                          int oldElectric, Integer newElectric, Integer usedElectric,
+                          int oldWater, Integer newWater, Integer usedWater,
+                          Integer previousUsedElectric, Integer previousUsedWater, boolean verified,
+                          Integer recordedByUserId, LocalDateTime readingDate, List<AlertResponse> alerts) {}
+
+    public record ConfirmSkipped(Integer readingId, Integer roomId, String roomCode, String reason) {}
+
+    public record ConfirmAllResult(int confirmedCount, List<ConfirmSkipped> skipped) {}
 
     /** Mot diem du lieu cua bieu do so sanh tieu thu giua cac thang (UC 59). */
     public record ConsumptionPoint(Integer periodId, String periodName, LocalDate startDate,

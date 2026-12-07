@@ -1,10 +1,16 @@
 package com.group7.minihouse.toan.controller;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.export.TableExporter;
+import com.group7.minihouse.shared.security.AuthUser;
 import com.group7.minihouse.shared.storage.FileStorage;
 import org.springframework.core.io.PathResource;
 import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.multipart.MultipartFile;
@@ -13,7 +19,9 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import com.group7.minihouse.toan.dto.MeterDtos.*;
+import com.group7.minihouse.toan.service.MeterGridService;
 import com.group7.minihouse.toan.service.MeterReadingService;
 
 /** API chi so dien nuoc (UC 53-60). */
@@ -27,10 +35,15 @@ public class MeterReadingController {
 
     private final MeterReadingService service;
     private final FileStorage storage;
+    private final MeterGridService gridService;
+    private final TableExporter exporter;
 
-    public MeterReadingController(MeterReadingService service, FileStorage storage) {
+    public MeterReadingController(MeterReadingService service, FileStorage storage,
+                                  MeterGridService gridService, TableExporter exporter) {
         this.service = service;
         this.storage = storage;
+        this.gridService = gridService;
+        this.exporter = exporter;
     }
 
     // UC 53
@@ -69,6 +82,42 @@ public class MeterReadingController {
     @GetMapping("/meter-periods/{periodId}/readings")
     public List<ReadingResponse> listReadings(@PathVariable("periodId") Integer periodId) {
         return service.listReadings(periodId);
+    }
+
+    @PostMapping("/meter-periods/{periodId}/readings/bulk")
+    public List<BulkResult> saveGrid(@PathVariable("periodId") int periodId, @RequestBody BulkRequest request,
+                                     @AuthenticationPrincipal AuthUser actor) {
+        return gridService.save(periodId, request, actor);
+    }
+
+    @GetMapping("/meter-periods/{periodId}/grid")
+    public GridResponse grid(@PathVariable("periodId") int periodId) {
+        return gridService.grid(periodId);
+    }
+
+    @GetMapping("/meter-periods/{periodId}/export")
+    public ResponseEntity<byte[]> export(@PathVariable("periodId") int periodId,
+                                         @RequestParam(defaultValue = "xlsx") String format) {
+        boolean pdf = "pdf".equalsIgnoreCase(format);
+        if (!pdf && !"xlsx".equalsIgnoreCase(format)) {
+            throw new BusinessException("format chỉ nhận xlsx hoặc pdf");
+        }
+        var grid = gridService.grid(periodId);
+        var table = MeterGridService.exportTable(grid);
+        String name = grid.periodName().replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "").replaceAll("[ .]+$", "").strip();
+        String filename = "chi-so-dien-nuoc-" + (name.isBlank() ? periodId : name) + (pdf ? ".pdf" : ".xlsx");
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(pdf ? TableExporter.PDF_TYPE : TableExporter.EXCEL_TYPE))
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(filename, StandardCharsets.UTF_8).build().toString())
+                .body(pdf ? exporter.toPdf(table) : exporter.toExcel(table));
+    }
+
+    @PostMapping("/meter-periods/{periodId}/readings/confirm-all")
+    @PreAuthorize("hasAnyRole('LANDLORD','MANAGER')")
+    public ConfirmAllResult confirmAll(@PathVariable("periodId") int periodId) {
+        return gridService.confirmAll(periodId);
     }
 
     /** Phong can ghi chi so cua ky (theo hop dong chong len ky, khong chi hop dong hom nay). Cho ca METER_READER. */

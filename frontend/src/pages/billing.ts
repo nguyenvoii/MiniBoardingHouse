@@ -6,6 +6,8 @@ import { date, money, monthLabel } from '../lib/format';
 import type { Anomaly, Calculation, EligibleContract, Fee, Invoice, Issue, Period } from '../data/types';
 import { confirmDialog, dl, emptyState, field, formError, input, openDialog, pageHead, panel, plate, select, statusBadge, table, toast } from '../ui/kit';
 import { routeLine, Stop } from '../ui/route';
+import { openMeterGrid } from './meterGrid';
+import { createMeterPeriod } from './meters';
 
 void ({} as Page<unknown>);
 
@@ -69,6 +71,24 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
   const invoices = await api.get<Invoice[]>(`/api/invoices?propertyId=${PROPERTY_ID}&monthYear=${p.monthYear}`);
   const draft = p.status === 'DRAFT';
   const reload = () => billingDetailPage(view, params);
+  const quickMeter = h('button', { class: 'btn secondary' }, 'Nhập chỉ số nhanh');
+  const reloadAfterMeter = () => {
+    if (view.isConnected && location.hash.split('?')[0] === `#/billing/${id}`) {
+      void reload().catch((e) => toast(errText(e), 'err'));
+    }
+  };
+  quickMeter.addEventListener('click', () => busy(quickMeter, async () => {
+    try {
+      const periods = await api.get<{ periodId: number; periodName: string; startDate: string }[]>(
+        `/api/meter-periods?propertyId=${p.propertyId}`);
+      if (!view.isConnected) return;
+      const period = periods.filter((m) => m.startDate.startsWith(`${p.monthYear}-`))
+        .sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
+      if (period) openMeterGrid(period.periodId, period.periodName, reloadAfterMeter);
+      else createMeterPeriod(p.monthYear, p.propertyId,
+        (created) => openMeterGrid(created.periodId, created.periodName, reloadAfterMeter), true);
+    } catch (e) { toast(errText(e), 'err'); }
+  }));
 
   // UC72: cách chia khoản «Điện nước chung» cho các phòng
   const alloc = select([['PER_RESIDENT', 'Chia điện nước chung theo số người ở'], ['PER_ROOM', 'Chia đều theo số phòng']], 'PER_RESIDENT', { 'aria-label': 'Cách chia điện nước chung', disabled: !draft });
@@ -146,6 +166,7 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
     pageHead(`Kỳ ${monthLabel(p.monthYear).toLowerCase()}`, why, [statusBadge(p.status), alloc, calcBtn, approveBtn, canReopen ? reopenBtn : null, issueBtn].filter(Boolean) as Node[]),
     h('div', { class: 'stack' },
       h('section', { class: 'panel route' }, routeLine(stops)),
+      h('div', null, quickMeter),
       changeTenantPanel(calc.fees, calc.warnings),
       issues.length || calc.warnings.length ? issuesPanel(issues, calc.warnings) : null,
       cancelledInvoices && !draft && can('LANDLORD', 'MANAGER') ? reissuePanel(invoices.filter((i) => i.paymentStatus === 'CANCELLED'), reload) : null,
