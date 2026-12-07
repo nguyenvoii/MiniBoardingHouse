@@ -108,6 +108,12 @@ const STATUS: Record<string, StatusDef> = {
   SUCCESS: { label: 'Thành công', tone: 'ok', icon: 'check' },
   FAILED: { label: 'Thất bại', tone: 'danger', icon: 'alert' },
   REVERSED: { label: 'Đã hủy giao dịch', tone: 'off', icon: 'x' },
+  // yêu cầu sửa chữa (CLOSED của kỳ tính tiền giữ nhãn riêng)
+  OPEN: { label: 'Mới gửi', tone: 'warn', icon: 'clock' },
+  ASSIGNED: { label: 'Đã tiếp nhận', tone: 'info', icon: 'check' },
+  IN_PROGRESS: { label: 'Đang sửa', tone: 'info', icon: 'settings' },
+  RESOLVED: { label: 'Hoàn thành', tone: 'ok', icon: 'check' },
+  REJECTED: { label: 'Từ chối', tone: 'off', icon: 'x' },
   // phòng, tài khoản
   RENTED: { label: 'Đang thuê', tone: 'ok', icon: 'key' },
   VACANT: { label: 'Trống', tone: 'wait', icon: 'bed' },
@@ -120,7 +126,6 @@ const STATUS: Record<string, StatusDef> = {
   PENDING: { label: 'Chờ xác nhận', tone: 'wait', icon: 'clock' },
   INSPECTING: { label: 'Đang kiểm tra phòng', tone: 'info', icon: 'search' },
   FINALIZED: { label: 'Đã thanh lý', tone: 'ok', icon: 'check' },
-  REJECTED: { label: 'Từ chối', tone: 'off', icon: 'x' },
   REFUNDED: { label: 'Đã hoàn cọc', tone: 'ok', icon: 'check' },
   INSTALLED: { label: 'Đã lắp', tone: 'ok', icon: 'check' },
   REMOVED: { label: 'Đã gỡ', tone: 'off', icon: 'x' },
@@ -129,6 +134,10 @@ const STATUS: Record<string, StatusDef> = {
 export function statusBadge(code: string | null | undefined): HTMLElement {
   const d = (code && STATUS[code]) || { label: code ?? '–', tone: 'off' as Tone, icon: 'info' as IconName };
   return h('span', { class: `st ${d.tone}` }, icon(d.icon, 14), d.label);
+}
+
+export function maintenanceStatusBadge(code: string): HTMLElement {
+  return statusBadge(code === 'CLOSED' ? 'RESOLVED' : code);
 }
 
 export function addendumStatusBadge(code: string): HTMLElement {

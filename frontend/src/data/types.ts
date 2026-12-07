@@ -10,6 +10,15 @@ export interface Period {
 }
 export interface EligibleContract { contractId: number; roomId: number; roomCode: string; tenantId: number; tenantName: string; contractStatus: string }
 export interface Issue { roomCode: string | null; message: string }
+export interface MaintenanceCharge {
+  chargeTo: 'LANDLORD' | 'TENANT' | 'UNDECIDED';
+  chargeReason: string | null;
+  chargeConfirmed: boolean;
+  chargeConfirmedAt: string | null;
+  rejectReason: string | null;
+  billed: boolean;
+  repairCost: number | null;
+}
 export interface FeeItem { detailId: number; itemName: string; quantity: number; unitPrice: number; subtotal: number }
 export interface Fee {
   calculatedFeeId: number; roomId: number; roomCode: string; contractId: number; tenantName: string;

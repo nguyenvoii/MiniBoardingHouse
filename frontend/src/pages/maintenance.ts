@@ -1,22 +1,23 @@
 import { showPhotos } from '../ui/photo';
-import { h, busy } from '../lib/dom';
+import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, can, errText, loadSession, Page, PROPERTY_ID } from '../lib/api';
 import { dateTime, money } from '../lib/format';
-import type { Invoice } from '../data/types';
+import type { Invoice, MaintenanceCharge, Staff } from '../data/types';
+import { invoiceMoney } from './invoices';
 import { openRepairForm, repairEstimate, type PricedItem } from './repairForm';
-import type { Staff } from '../data/types';
-import { emptyState, field, formError, input, openDialog, pageHead, plate, remotePicker, select, table, toast } from '../ui/kit';
+import { emptyState, field, formError, input, maintenanceStatusBadge, openDialog, pageHead, plate, remotePicker, select, statusLabel, table, toast } from '../ui/kit';
 
-export interface Ticket {
+interface Ticket extends MaintenanceCharge {
   issuePhotoUrl?: string | null; requestId: number; roomId: number; roomCode: string; tenantId: number | null; tenantName: string | null; category: string; description: string;
   priority: string; status: string; createdAt: string; pricedItems?: PricedItem[]; estimatedCost?: number | null;
   log: { assignedStaffId: number | null; assignedStaffName: string | null; repairCost: number | null; tenantRating: number | null; resolutionNotes: string | null; completedAt: string | null } | null;
 }
 interface Category { categoryId: number; categoryCode: string; categoryName: string; categoryType: string; active?: boolean; isActive?: boolean }
 
-export const TICKET_STATUS: Record<string, [string, string]> = {
-  OPEN: ['Mới nhận', 'warn'], ASSIGNED: ['Đã phân công', 'info'], IN_PROGRESS: ['Đang xử lý', 'info'], RESOLVED: ['Chờ xác nhận hoàn tất', 'ok'], CLOSED: ['Đã hoàn tất', 'off'],
+const TICKET_STATUSES = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'REJECTED'];
+const CHARGE_LABEL: Record<MaintenanceCharge['chargeTo'], string> = {
+  LANDLORD: 'Chủ trọ chịu', TENANT: 'Khách chịu', UNDECIDED: 'Chưa quyết',
 };
 const NEXT: Record<string, string> = {
   OPEN: 'Việc tiếp theo: tự xử lý luôn, hoặc giao cho nhân viên.',
@@ -25,30 +26,34 @@ const NEXT: Record<string, string> = {
   RESOLVED: 'Đã sửa xong. Bấm Xác nhận hoàn tất để kết thúc yêu cầu; khách sẽ được mời đánh giá.',
 };
 export const PRIORITY: Record<string, string> = { LOW: 'Thấp', NORMAL: 'Bình thường', URGENT: 'Khẩn cấp' };
-export const ticketBadge = (s: string) => { const [l, t] = TICKET_STATUS[s] ?? [s, 'off']; return h('span', { class: `st ${t}` }, l); };
 
 export async function maintenancePage(view: HTMLElement): Promise<void> {
   const state = { status: '' };
   const holder = h('div');
   const cats = await api.get<Category[]>('/api/incident-categories?type=INCIDENT');
   const catName = (code: string) => cats.find((c) => c.categoryCode === code)?.categoryName ?? code;
-  const status = select([['', 'Mọi trạng thái'], ...Object.entries(TICKET_STATUS).map(([k, v]) => [k, v[0]] as [string, string])], '', { 'aria-label': 'Lọc theo trạng thái sự cố' });
+  const status = select([['', 'Mọi trạng thái'], ...TICKET_STATUSES.map((code): [string, string] => [code, statusLabel(code)])], '', { 'aria-label': 'Lọc theo trạng thái sự cố' });
+  const tickets = (code: string) => api.get<Page<Ticket>>(`/api/maintenance-requests?status=${code}&size=100`);
   const load = async () => {
-    const r = await api.get<Page<Ticket>>(`/api/maintenance-requests?status=${state.status}&size=100`);
+    const selected = state.status;
+    const pages = await Promise.all((selected === 'RESOLVED' ? ['RESOLVED', 'CLOSED'] : [selected]).map(tickets));
+    if (selected !== state.status) return;
+    const rows = pages.flatMap((p) => p.items).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100);
     holder.replaceChildren(table<Ticket>([
       { key: 'd', label: 'Gửi lúc', render: (t) => dateTime(t.createdAt), sort: (a, b) => a.createdAt.localeCompare(b.createdAt) },
       { key: 'r', label: 'Phòng', render: (t) => plate(t.roomCode) },
       { key: 'c', label: 'Loại sự cố', render: (t) => catName(t.category) },
       { key: 'n', label: 'Mô tả', render: (t) => t.description.length > 60 ? t.description.slice(0, 60) + '…' : t.description },
       { key: 'p', label: 'Mức độ', render: (t) => (t.priority === 'URGENT' ? h('span', { class: 'st danger' }, icon('alert', 14), PRIORITY[t.priority]) : PRIORITY[t.priority] ?? t.priority) },
-      { key: 's', label: 'Trạng thái', render: (t) => ticketBadge(t.status) },
+      { key: 's', label: 'Trạng thái', render: (t) => maintenanceStatusBadge(t.status) },
       { key: 'a', label: 'Người xử lý', render: (t) => t.log?.assignedStaffName ?? '–' },
-    ], r.items, { onRow: (t) => openTicket(t, catName(t.category), () => void load()),
+    ], rows, { onRow: (t) => openTicket(t, catName(t.category), refresh),
       empty: emptyState('Chưa có yêu cầu sửa chữa', 'Người thuê gửi sự cố từ ứng dụng, hoặc bạn tạo giúp khách bằng nút Tạo yêu cầu.') }));
   };
-  status.addEventListener('change', () => { state.status = status.value; void load(); });
+  const refresh = () => void load().catch((e) => toast(errText(e), 'err'));
+  status.addEventListener('change', () => { state.status = status.value; refresh(); });
   view.replaceChildren(
-    pageHead('Sửa chữa', 'Sự cố người thuê báo: phân công, theo dõi, ghi chi phí và đóng.', [h('button', { class: 'btn', onclick: () => openRepairForm(false, () => void load()) }, icon('plus', 16), 'Tạo yêu cầu')]),
+    pageHead('Sửa chữa', 'Sự cố người thuê báo: phân công, theo dõi, ghi chi phí và đóng.', [h('button', { class: 'btn', onclick: () => openRepairForm(false, refresh) }, icon('plus', 16), 'Tạo yêu cầu')]),
     h('section', { class: 'panel panel-flush' }, h('div', { class: 'toolbar' }, h('span', { class: 'grow' }), status), holder),
   );
   await load();
@@ -56,14 +61,22 @@ export async function maintenancePage(view: HTMLElement): Promise<void> {
 
 async function openTicket(t: Ticket, catLabel: string, reload: () => void): Promise<void> {
   const d = openDialog(`Sự cố phòng ${t.roomCode}`, { drawer: true });
-  d.body.append(
-    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(t.roomCode, 'lg'), ticketBadge(t.status), t.priority === 'URGENT' ? h('span', { class: 'st danger' }, icon('alert', 14), 'Khẩn cấp') : null),
+  const charge = h('section');
+  const showCharge = (current: Ticket) => {
+    showTicketCharge(charge, current, (updated) => { showCharge(updated); reload(); });
+  };
+  showCharge(t);
+  mount(d.body,
+    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(t.roomCode, 'lg'), maintenanceStatusBadge(t.status), t.priority === 'URGENT' ? h('span', { class: 'st danger' }, icon('alert', 14), 'Khẩn cấp') : null),
     h('dl', { class: 'dl' }, h('dt', null, 'Loại'), h('dd', null, catLabel), h('dt', null, 'Người báo'), h('dd', null, t.tenantName ?? '–'), h('dt', null, 'Gửi lúc'), h('dd', null, dateTime(t.createdAt)),
-      h('dt', null, 'Người xử lý'), h('dd', null, t.log?.assignedStaffName ?? 'Chưa phân công'), h('dt', null, 'Chi phí thực tế'), h('dd', null, t.log?.repairCost != null ? `${money(t.log.repairCost)} ₫` : '–'),
+      h('dt', null, 'Người xử lý'), h('dd', null, t.log?.assignedStaffName ?? 'Chưa phân công'), h('dt', null, 'Chi phí thực tế'), h('dd', null, t.repairCost != null ? invoiceMoney(t.repairCost) : '–'),
+      t.status === 'REJECTED' && t.rejectReason ? h('dt', null, 'Lý do từ chối') : null,
+      t.status === 'REJECTED' && t.rejectReason ? h('dd', null, t.rejectReason) : null,
       h('dt', null, 'Kết quả'), h('dd', null, t.log?.resolutionNotes ?? '–'), h('dt', null, 'Người thuê đánh giá'), h('dd', null, t.log?.tenantRating ? `${t.log.tenantRating}/5 sao` : '–')),
     h('div', null, h('h3', { style: 'margin-bottom:6px' }, 'Mô tả'), h('p', null, t.description),
       t.issuePhotoUrl ? h('button', { class: 'btn secondary sm', onclick: () => showPhotos('Ảnh sự cố', [{ label: `Phòng ${t.roomCode}`, url: t.issuePhotoUrl as string }]) }, 'Xem ảnh sự cố') : null),
-    h('div', null, repairEstimate(t.pricedItems, t.estimatedCost), h('p', { class: 'muted' }, NEXT[t.status] ?? '')),
+    repairEstimate(t.pricedItems, t.estimatedCost), charge,
+    NEXT[t.status] ? h('p', { class: 'muted' }, NEXT[t.status]) : null,
   );
   const act = (label: string, fn: () => void, cls = '') => {
     const b = h('button', { class: `btn ${cls}` }, label);
@@ -74,7 +87,10 @@ async function openTicket(t: Ticket, catLabel: string, reload: () => void): Prom
     try { await api.patch(path, body); d.close(); toast(msg); reload(); } catch (e) { toast(errText(e), 'err'); }
   };
   const foot: HTMLElement[] = [h('button', { class: 'btn secondary', onclick: d.close }, 'Thoát')];
-  if (t.status === 'OPEN' || t.status === 'ASSIGNED') foot.push(act(t.status === 'OPEN' ? 'Giao người khác' : 'Phân công lại', () => { d.close(); assign(t, reload); }, 'secondary'));
+  if (t.status === 'OPEN' || t.status === 'ASSIGNED') {
+    foot.push(h('button', { class: 'btn secondary', onclick: () => rejectTicket(t, () => { d.close(); reload(); }) }, 'Từ chối'));
+    foot.push(act(t.status === 'OPEN' ? 'Giao người khác' : 'Phân công lại', () => { d.close(); assign(t, reload); }, 'secondary'));
+  }
   if (t.status === 'OPEN') {
     // Chủ trọ tự sửa luôn: nhận việc rồi ghi kết quả trong một bước, khỏi qua 3 nút liên tiếp
     foot.push(act('Tôi xử lý xong ngay', async () => {
@@ -87,27 +103,116 @@ async function openTicket(t: Ticket, catLabel: string, reload: () => void): Prom
   if (t.status === 'ASSIGNED' || t.status === 'IN_PROGRESS') foot.push(act('Ghi kết quả, hoàn tất', () => { d.close(); resolve(t, reload); }));
   if ((t.status === 'RESOLVED' || t.status === 'CLOSED') && can('LANDLORD', 'MANAGER')) foot.push(act('Điều chỉnh hóa đơn', () => { d.close(); void adjustInvoice(t, reload); }, 'secondary'));
   if (t.status === 'RESOLVED') foot.push(act('Xác nhận hoàn tất', () => void call(`/api/maintenance-requests/${t.requestId}/close`, undefined, 'Đã hoàn tất yêu cầu')));
+  d.foot.style.flexWrap = 'wrap';
   d.foot.append(...foot);
 }
 
+function showTicketCharge(root: HTMLElement, t: Ticket, updated: (ticket: Ticket) => void): void {
+  const err = h('div');
+  const canManage = can('LANDLORD', 'MANAGER');
+  const canEdit = canManage && !t.chargeConfirmed && ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].includes(t.status);
+  const edit = h('button', { class: 'btn secondary sm', onclick: () => editTicketCharge(t, updated) }, 'Đổi bên chịu phí');
+  mount(root, h('h3', null, 'Ai chịu phí'),
+    h('p', null, CHARGE_LABEL[t.chargeTo]),
+    t.chargeReason ? h('p', { class: 'muted' }, `Lý do đổi bên chịu phí: ${t.chargeReason}`) : null,
+    t.chargeConfirmed ? h('p', { role: 'status' }, h('span', { class: 'st ok' }, 'Đã xác nhận'), ' ',
+      h('span', null, t.billed ? 'Đã lên hóa đơn' : 'Chờ lên hóa đơn kỳ tới')) : null,
+    err, canEdit ? edit : null);
+  if (canManage && t.chargeTo === 'TENANT' && ['RESOLVED', 'CLOSED'].includes(t.status) && (t.repairCost ?? 0) > 0 && !t.chargeConfirmed) {
+    const confirm = h('button', { class: 'btn sm' }, 'Xác nhận tính vào khách');
+    confirm.addEventListener('click', () => void busy(confirm, async () => {
+      err.replaceChildren();
+      edit.disabled = true;
+      try { updated(await api.post<Ticket>(`/api/maintenance/${t.requestId}/confirm-charge`)); }
+      catch (e) { err.replaceChildren(formError(errText(e))); }
+      finally { edit.disabled = false; }
+    }));
+    root.append(h('div', { style: 'margin-top:8px' }, confirm));
+  }
+}
+
+function editTicketCharge(t: Ticket, updated: (ticket: Ticket) => void): void {
+  const d = openDialog('Đổi bên chịu phí');
+  const err = h('div');
+  const payer = select(Object.entries(CHARGE_LABEL), t.chargeTo);
+  const payers = [...new Set(t.pricedItems?.map((item) => item.payer))];
+  const defaultPayer = payers.length === 1 && (payers[0] === 'LANDLORD' || payers[0] === 'TENANT') ? payers[0] : 'UNDECIDED';
+  const reason = h('textarea', { class: 'textarea', rows: 3, maxlength: 255 });
+  const reasonField = h('div', { hidden: true }, field('Lý do đổi bên chịu phí', reason, 'Nhập ít nhất 10 ký tự khi chọn khác mặc định.'));
+  d.body.append(err, field('Ai chịu phí', payer, `Mặc định: ${CHARGE_LABEL[defaultPayer]}`), reasonField);
+  const ok = h('button', { class: 'btn', disabled: true }, 'Lưu');
+  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
+  payer.addEventListener('change', () => {
+    err.replaceChildren();
+    ok.disabled = payer.value === t.chargeTo;
+    reason.required = payer.value !== defaultPayer && !ok.disabled;
+    reasonField.hidden = !reason.required;
+  });
+  ok.addEventListener('click', () => void busy(ok, async () => {
+    err.replaceChildren();
+    const note = reason.required ? reason.value.trim() : null;
+    if (note !== null && note.length < 10) {
+      err.replaceChildren(formError('Lý do đổi bên chịu phí phải có ít nhất 10 ký tự'));
+      reason.focus();
+      return;
+    }
+    payer.disabled = true;
+    reason.disabled = true;
+    try {
+      const saved = await api.put<Ticket>(`/api/maintenance/${t.requestId}/charge`, { chargeTo: payer.value, reason: note });
+      d.foot.inert = true;
+      d.close(); updated(saved); toast('Đã cập nhật bên chịu phí');
+    } catch (e) { err.replaceChildren(formError(errText(e))); }
+    finally { payer.disabled = false; reason.disabled = false; }
+  }));
+}
+
+function rejectTicket(t: Ticket, done: () => void): void {
+  const d = openDialog('Từ chối yêu cầu sửa chữa');
+  const err = h('div');
+  const reason = h('textarea', { class: 'textarea', rows: 3, maxlength: 255, required: true });
+  d.body.append(err, field('Lý do từ chối', reason, 'Nhập ít nhất 10 ký tự. Khách sẽ thấy lý do này.'));
+  const ok = h('button', { class: 'btn' }, 'Từ chối');
+  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
+  ok.addEventListener('click', () => void busy(ok, async () => {
+    err.replaceChildren();
+    const note = reason.value.trim();
+    if (note.length < 10) {
+      err.replaceChildren(formError('Lý do từ chối phải từ 10 đến 255 ký tự'));
+      reason.focus();
+      return;
+    }
+    try {
+      await api.post(`/api/maintenance/${t.requestId}/reject`, { reason: note });
+      d.foot.inert = true;
+      d.close(); done(); toast('Đã từ chối yêu cầu');
+    } catch (e) { err.replaceChildren(formError(errText(e))); }
+  }));
+}
+
 async function assign(t: Ticket, done: () => void): Promise<void> {
-  const staff = await api.get<Page<Staff>>('/api/staff?size=100').catch(() => ({ items: [] as Staff[] }));
   const d = openDialog('Phân công xử lý');
   const err = h('div');
+  d.body.append(err);
+  const staff = await api.get<Page<Staff>>('/api/staff?size=100').catch((e) => {
+    err.replaceChildren(formError(errText(e)));
+    return null;
+  });
   // Chủ nhà, quản lý tự nhận xử lý cũng được: người đang đăng nhập luôn có trong danh sách, kẻo chưa có nhân viên nào thì không phân công được
   const me = loadSession();
   const options: Array<[string, string]> = me ? [[String(me.userId), `${me.name} (tôi)`]] : [];
-  for (const s of staff.items) {
+  for (const s of staff?.items ?? []) {
     if (s.status === 'ACTIVE' && (!me || s.userId !== me.userId)) options.push([String(s.userId), s.fullName]);
   }
   const who = remotePicker(async (q) => options.filter(([, name]) => name.toLowerCase().includes(q.toLowerCase())).slice(0, 12),
     { label: 'Người xử lý', placeholder: 'Tìm theo tên người xử lý…' });
-  d.body.append(err, field('Người xử lý', who.root, staff.items.length ? undefined : 'Chưa có nhân viên nào. Bạn có thể tự nhận xử lý, hoặc thêm nhân viên ở mục Nhân viên'));
+  const hint = staff && !staff.items.length ? 'Chưa có nhân viên nào. Bạn có thể tự nhận xử lý, hoặc thêm nhân viên ở mục Nhân viên' : undefined;
+  d.body.append(field('Người xử lý', who.root, hint));
   const ok = h('button', { class: 'btn' }, 'Phân công');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
     if (!who.value()) { err.replaceChildren(formError('Chọn người xử lý.')); who.input.focus(); return; }
-    try { await api.patch(`/api/maintenance-requests/${t.requestId}/assign`, { staffId: Number(who.value()) }); d.close(); toast('Đã phân công'); done(); }
+    try { await api.patch(`/api/maintenance-requests/${t.requestId}/assign`, { staffId: Number(who.value()) }); d.close(); toast(t.status === 'OPEN' ? 'Đã tiếp nhận yêu cầu' : 'Đã đổi người xử lý'); done(); }
     catch (e) { err.replaceChildren(formError(errText(e))); }
   }));
 }

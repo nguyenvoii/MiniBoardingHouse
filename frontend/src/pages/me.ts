@@ -4,11 +4,11 @@ import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, errText, loadSession, Page } from '../lib/api';
 import { date, dateTime, money, monthLabel, isoDay } from '../lib/format';
-import type { Contract, ContractDetail, ContractVersion, Notification, QrInfo } from '../data/types';
-import { dl, emptyState, field, formError, openDialog, plate, select, statusBadge, toast } from '../ui/kit';
+import type { Contract, ContractDetail, ContractVersion, MaintenanceCharge, Notification, QrInfo } from '../data/types';
+import { dl, emptyState, field, formError, maintenanceStatusBadge, openDialog, plate, select, statusBadge, toast } from '../ui/kit';
 import { signPad, ADJ, fmtVal, isNum, contractAddenda, contractError, contractVersions, overstayText } from './contracts';
 import { input } from '../ui/kit';
-import { invoiceBreakdown, invoiceMoney, invoicePeriod, type InvoiceBreakdown } from './invoices';
+import { invoiceAmount, invoiceBreakdown, invoiceMoney, invoicePeriod, type InvoiceBreakdown } from './invoices';
 import { routeLine } from '../ui/route';
 import { openRepairForm, repairEstimate, type PricedItem } from './repairForm';
 
@@ -301,12 +301,16 @@ const SUPPORT_CATEGORIES: Array<[string, string]> = [
   ['ELECTRIC_ISSUE', 'Điện: mất điện, chập, nhảy aptomat'], ['WATER_ISSUE', 'Nước: yếu, rò rỉ, tắc'], ['AIR_CONDITIONER', 'Máy lạnh'],
   ['DOOR_LOCK', 'Cửa, ổ khóa'], ['INTERNET', 'Mạng Internet'], ['METER_CHECK', 'Nghi ngờ công tơ tính sai'], ['OTHER_INCIDENT', 'Sự cố khác'],
 ];
-const TICKET_LABEL: Record<string, [string, string]> = {
-  OPEN: ['Đã gửi, chờ tiếp nhận', 'warn'], ASSIGNED: ['Đã phân công', 'info'], IN_PROGRESS: ['Đang xử lý', 'info'], RESOLVED: ['Đã xử lý xong', 'ok'], CLOSED: ['Đã đóng', 'off'],
-};
+interface MyTicket extends MaintenanceCharge { requestId: number; roomCode: string; category: string; description: string; priority: string; status: string; createdAt: string; pricedItems?: PricedItem[]; estimatedCost?: number | null;
+  log: { resolutionNotes: string | null; tenantRating: number | null } | null }
 
-interface MyTicket { requestId: number; roomCode: string; category: string; description: string; priority: string; status: string; createdAt: string; pricedItems?: PricedItem[]; estimatedCost?: number | null;
-  log: { resolutionNotes: string | null; tenantRating: number | null; repairCost: number | null } | null }
+function repairChargeNote(t: MyTicket): string | null {
+  if (t.status === 'REJECTED') return t.rejectReason ? `Lý do từ chối: ${t.rejectReason}` : null;
+  if (t.chargeTo === 'LANDLORD') return 'Chủ trọ chịu';
+  if (t.chargeTo !== 'TENANT') return null;
+  if (!t.chargeConfirmed) return 'Chờ chủ trọ xác nhận chi phí';
+  return t.repairCost != null ? `Khách chịu ${invoiceAmount(t.repairCost)} đ, sẽ cộng vào hóa đơn tháng` : null;
+}
 
 interface MyEquip { equipmentRequestId: number; roomCode: string; equipmentName: string; requestType: string; estimatedMonthlyFee: number | null; status: string; note: string | null }
 const EQ_LABEL: Record<string, [string, string]> = { PENDING: ['Chờ chủ trọ duyệt', 'warn'], APPROVED: ['Đã duyệt, chờ lắp đặt', 'info'], REJECTED: ['Bị từ chối', 'off'], INSTALLED: ['Đã lắp đặt, tính phụ phí hàng tháng', 'ok'], REMOVED: ['Đã tháo', 'off'] };
@@ -314,28 +318,33 @@ const EQ_LABEL: Record<string, [string, string]> = { PENDING: ['Chờ chủ tr�
 export async function meSupportPage(view: HTMLElement): Promise<void> {
   const list = await api.get<MyTicket[]>('/api/me/maintenance-requests');
   const equip = await api.get<MyEquip[]>('/api/me/equipment-requests').catch(() => null);
+  const refresh = () => void meSupportPage(view).catch((e) => toast(errText(e), 'err'));
   const booking = h('button', { class: 'btn secondary block', onclick: () => requestBooking() }, 'Gửi yêu cầu thuê phòng');
-  const send = h('button', { class: 'btn lg block', onclick: () => openRepairForm(true, () => void meSupportPage(view)) }, icon('plus', 20), 'Báo sự cố');
+  const send = h('button', { class: 'btn lg block', onclick: () => openRepairForm(true, refresh) }, icon('plus', 20), 'Báo sự cố');
   mount(view,
     h('h2', null, 'Hỗ trợ'),
     send,
-    h('button', { class: 'btn secondary block', onclick: () => newEquipment(() => void meSupportPage(view)) }, icon('plus', 20), 'Xin lắp hoặc dùng thêm thiết bị'),
+    h('button', { class: 'btn secondary block', onclick: () => newEquipment(refresh) }, icon('plus', 20), 'Xin lắp hoặc dùng thêm thiết bị'),
     booking,
     !equip ? h('p', { role: 'alert' }, 'Không tải được yêu cầu thiết bị, thử lại.') : equip.length ? h('section', { class: 'panel panel-flush' }, h('h3', { style: 'padding:12px 16px 0' }, 'Yêu cầu thiết bị của bạn'), ...equip.map((q) => h('div', { class: 'inv-row' },
       h('div', { class: 'inv-top' }, h('b', null, q.equipmentName), (() => { const [l, tone] = EQ_LABEL[q.status] ?? [q.status, 'off']; return h('span', { class: `st ${tone}` }, l); })()),
       h('span', { class: 'muted' }, `Phòng ${q.roomCode} · ${q.requestType === 'INSTALL' ? 'Lắp mới' : 'Dùng thêm'}${q.estimatedMonthlyFee ? ` · phí dự kiến ${money(q.estimatedMonthlyFee)} ₫/tháng` : ''}`),
       q.note ? h('span', { class: 'muted' }, `Ghi chú của chủ trọ: ${q.note}`) : null))) : null,
     list.length
-      ? h('section', { class: 'panel panel-flush' }, ...list.map((t) => h('div', { class: 'inv-row' },
-          h('div', { class: 'inv-top' }, h('b', null, SUPPORT_CATEGORIES.find((c) => c[0] === t.category)?.[1] ?? t.category), (() => { const [l, tone] = TICKET_LABEL[t.status] ?? [t.status, 'off']; return h('span', { class: `st ${tone}` }, l); })()),
+      ? h('section', { class: 'panel panel-flush' }, ...list.map((t) => {
+        const chargeNote = repairChargeNote(t);
+        return h('div', { class: 'inv-row' },
+          h('div', { class: 'inv-top' }, h('b', null, SUPPORT_CATEGORIES.find((c) => c[0] === t.category)?.[1] ?? t.category), maintenanceStatusBadge(t.status)),
           h('span', null, t.description),
           h('span', { class: 'muted' }, `Phòng ${t.roomCode} · ${dateTime(t.createdAt)}`),
           repairEstimate(t.pricedItems, t.estimatedCost),
-          t.log?.repairCost != null ? h('span', null, `Chi phí thực tế ${money(t.log.repairCost)} ₫`) : null,
+          t.repairCost != null ? h('span', null, `Chi phí thực tế ${invoiceMoney(t.repairCost)}`) : null,
+          chargeNote ? h('span', null, chargeNote) : null,
           t.log?.resolutionNotes ? h('span', { class: 'muted' }, `Kết quả: ${t.log.resolutionNotes}`) : null,
           t.status === 'RESOLVED' || t.status === 'CLOSED'
-            ? (t.log?.tenantRating ? h('span', { class: 'st ok', style: 'align-self:flex-start' }, `Bạn đã đánh giá ${t.log.tenantRating}/5 sao`) : h('button', { class: 'btn secondary', onclick: () => rate(t.requestId, () => void meSupportPage(view)) }, 'Đánh giá chất lượng xử lý'))
-            : null)))
+            ? (t.log?.tenantRating ? h('span', { class: 'st ok', style: 'align-self:flex-start' }, `Bạn đã đánh giá ${t.log.tenantRating}/5 sao`) : h('button', { class: 'btn secondary', onclick: () => rate(t.requestId, refresh) }, 'Đánh giá chất lượng xử lý'))
+            : null);
+      }))
       : h('section', { class: 'panel' }, emptyState('Chưa có yêu cầu nào', 'Điện nước hư, máy lạnh, ổ khóa... bấm Báo sự cố, chủ trọ sẽ phân công người xử lý.')),
   );
 }
