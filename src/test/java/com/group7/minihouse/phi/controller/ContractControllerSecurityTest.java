@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -24,6 +25,8 @@ import com.group7.minihouse.shared.storage.FileStorage;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -39,6 +42,11 @@ import org.springframework.test.web.servlet.MockMvc;
         "app.security.enabled=true",
         "app.jwt.secret=unit-test-secret-unit-test-secret-1234567890"})
 class ContractControllerSecurityTest {
+
+    private static final String ADDENDA = "/api/contracts/11/addenda";
+    private static final String ADDENDUM = ADDENDA + "/2";
+    private static final String ADDENDUM_BODY = "{\"type\":\"OTHER\",\"note\":\"Nội dung phụ lục\"}";
+    private static final String CANCEL_BODY = "{\"reason\":\"Khách đổi kế hoạch thuê\"}";
 
     @Autowired MockMvc mvc;
     @Autowired JwtService jwt;
@@ -66,20 +74,48 @@ class ContractControllerSecurityTest {
     }
 
     @Test
-    void cashierKhongKyDuocPhuLucBenChoThue_managerVaLandlordThiDuoc() throws Exception {
+    void cashierChiDuocLamChungKhiKhachKyPhuLuc() throws Exception {
         byte[] bytes = {1, 2};
         var image = new MockMultipartFile("image", "signature.png", "image/png", bytes);
-        String path = "/api/contracts/11/addenda/2/landlord-sign";
-        mvc.perform(multipart(path).file(image).header("Authorization", bearer(1, "CASHIER")))
+        String bearer = bearer(1, "CASHIER");
+        mvc.perform(post(ADDENDA).header("Authorization", bearer)
+                .contentType(MediaType.APPLICATION_JSON).content(ADDENDUM_BODY))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(ADDENDA).header("Authorization", bearer)).andExpect(status().isForbidden());
+        mvc.perform(multipart(ADDENDUM + "/landlord-sign").file(image).header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(ADDENDUM + "/cancel").header("Authorization", bearer)
+                .contentType(MediaType.APPLICATION_JSON).content(CANCEL_BODY))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(addenda);
 
-        mvc.perform(multipart(path).file(image).header("Authorization", bearer(2, "MANAGER")))
+        mvc.perform(multipart(ADDENDUM + "/sign-in-person").file(image).header("Authorization", bearer))
                 .andExpect(status().isOk());
-        mvc.perform(multipart(path).file(image).header("Authorization", bearer(3, "LANDLORD")))
+        verify(addenda).signInPerson(eq(11), eq(2), aryEq(bytes), eq(1), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"MANAGER", "LANDLORD"})
+    void managerVaLandlordQuanLyVaKyPhuLuc(String role) throws Exception {
+        String bearer = bearer(2, role);
+        byte[] bytes = {1, 2};
+        var image = new MockMultipartFile("image", "signature.png", "image/png", bytes);
+        mvc.perform(post(ADDENDA).header("Authorization", bearer)
+                .contentType(MediaType.APPLICATION_JSON).content(ADDENDUM_BODY))
                 .andExpect(status().isOk());
+        mvc.perform(get(ADDENDA).header("Authorization", bearer)).andExpect(status().isOk());
+        mvc.perform(multipart(ADDENDUM + "/sign-in-person").file(image).header("Authorization", bearer))
+                .andExpect(status().isOk());
+        mvc.perform(multipart(ADDENDUM + "/landlord-sign").file(image).header("Authorization", bearer))
+                .andExpect(status().isOk());
+        mvc.perform(post(ADDENDUM + "/cancel").header("Authorization", bearer)
+                .contentType(MediaType.APPLICATION_JSON).content(CANCEL_BODY))
+                .andExpect(status().isOk());
+        verify(addenda).create(eq(11), any(), eq(2), any());
+        verify(addenda).list(11);
+        verify(addenda).signInPerson(eq(11), eq(2), aryEq(bytes), eq(2), any());
         verify(addenda).signAsLandlord(eq(11), eq(2), aryEq(bytes), eq(2), any());
-        verify(addenda).signAsLandlord(eq(11), eq(2), aryEq(bytes), eq(3), any());
+        verify(addenda).cancel(eq(11), eq(2), eq("Khách đổi kế hoạch thuê"), eq(2), any());
     }
 
     @Test

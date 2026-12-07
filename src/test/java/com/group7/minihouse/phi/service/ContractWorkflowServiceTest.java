@@ -26,6 +26,7 @@ import com.group7.minihouse.phi.dto.ContractDtos.UtilityTermsRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ReviseRequest;
 import com.group7.minihouse.phi.dto.TenantAccountInfo;
 import com.group7.minihouse.phi.dto.TenantAccountResponse;
+import com.group7.minihouse.phi.repository.ContractAddendumRepository;
 import com.group7.minihouse.phi.repository.ContractAdjustmentRepository;
 import com.group7.minihouse.phi.repository.ContractChangeRequestRepository;
 import com.group7.minihouse.phi.repository.ContractSignatureRepository;
@@ -91,6 +92,7 @@ class ContractWorkflowServiceTest {
 
     @Mock RentalContractRepository repo;
     @Mock ContractAdjustmentRepository adjustments;
+    @Mock ContractAddendumRepository addenda;
     @Mock TenantReadRepository tenants;
     @Mock UserRepository users;
     @Mock ContractVersionRepository versions;
@@ -120,7 +122,7 @@ class ContractWorkflowServiceTest {
     @BeforeEach
     void setUp() {
         contracts = new ContractService(repo, adjustments, tenants, users, em, storage, exporter, meters, activity,
-                endService, new DepositService(em, receipts, activity), versions, signatures, requests);
+                endService, new DepositService(em, receipts, activity), versions, signatures, requests, addenda);
         workflow = new ContractWorkflowService(contracts, versions, signatures, requests, tenantAccounts, em);
         complete = ContractFixtures.completeContract();
         room = complete.getRoom();

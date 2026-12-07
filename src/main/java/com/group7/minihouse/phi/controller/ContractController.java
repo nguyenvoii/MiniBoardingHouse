@@ -186,14 +186,14 @@ public class ContractController {
     }
 
     @PostMapping("/api/contracts/{id}/addenda")
-    @PreAuthorize(SIGNING_STAFF)
+    @PreAuthorize(STAFF)
     public ApiResponse<AddendumResponse> createAddendum(@PathVariable Integer id, @RequestBody CreateAddendumRequest req,
                                                        @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
         return ApiResponse.ok(addenda.create(id, req, actor(user), http.getRemoteAddr()));
     }
 
     @GetMapping("/api/contracts/{id}/addenda")
-    @PreAuthorize(SIGNING_STAFF)
+    @PreAuthorize(STAFF)
     public ApiResponse<List<AddendumResponse>> listAddenda(@PathVariable Integer id) {
         return ApiResponse.ok(addenda.list(id));
     }

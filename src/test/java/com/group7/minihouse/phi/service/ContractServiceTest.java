@@ -17,6 +17,7 @@ import com.group7.minihouse.phi.dto.ContractDtos.CreateContractRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TerminateRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TransferRequest;
+import com.group7.minihouse.phi.repository.ContractAddendumRepository;
 import com.group7.minihouse.phi.repository.ContractAdjustmentRepository;
 import com.group7.minihouse.phi.repository.ContractChangeRequestRepository;
 import com.group7.minihouse.phi.repository.ContractSignatureRepository;
@@ -76,6 +77,7 @@ class ContractServiceTest {
     @Mock ContractVersionRepository versions;
     @Mock ContractSignatureRepository signatures;
     @Mock ContractChangeRequestRepository changeRequests;
+    @Mock ContractAddendumRepository addenda;
 
     ContractService service;
     Room room;
@@ -86,7 +88,7 @@ class ContractServiceTest {
     void setUp() {
         service = new ContractService(repo, adjustmentRepo, tenantRepo, userRepo, em, fileStorage, exporter,
                 meterService, activityLogService, new ContractEndService(publisher, em), depositService,
-                versions, signatures, changeRequests);
+                versions, signatures, changeRequests, addenda);
         room = room(1, "P101", "VACANT");
         room2 = room(2, "P102", "VACANT");
         tenant = new Tenant();
@@ -229,10 +231,14 @@ class ContractServiceTest {
         t2.setTenantId(8);
         t2.setFullName("B");
         when(tenantRepo.findById(8)).thenReturn(Optional.of(t2));
+        when(addenda.findPendingByContractId(100)).thenReturn(List.of());
         service.adjust(100, new AdjustRequest(null, 8), 5, "ip");
         assertEquals(8, c.getTenant().getTenantId());
         assertEquals(new BigDecimal("3000000"), c.getMonthlyRentPrice());
         assertEquals(null, c.getDigitalSignatureUrl());
+        var adjustment = ArgumentCaptor.forClass(ContractAdjustment.class);
+        verify(em).persist(adjustment.capture());
+        assertEquals("TENANT_CHANGE", adjustment.getValue().getAdjustmentType());
     }
 
     @ParameterizedTest

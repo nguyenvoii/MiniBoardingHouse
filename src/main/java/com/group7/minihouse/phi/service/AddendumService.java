@@ -105,12 +105,14 @@ public class AddendumService {
         return response(addendum, List.of());
     }
 
+    @Transactional(readOnly = true)
     public List<AddendumResponse> list(Integer contractId) {
-        return listOf(contracts.lock(contractId));
+        return listOf(contracts.load(contractId));
     }
 
+    @Transactional(readOnly = true)
     public List<AddendumResponse> listOfTenant(Integer contractId, Integer tenantId) {
-        return listOf(contracts.lockOfTenant(contractId, tenantId));
+        return listOf(contracts.loadOfTenant(contractId, tenantId));
     }
 
     public AddendumResponse signAsTenant(Integer contractId, Integer no, Integer tenantId, byte[] image,

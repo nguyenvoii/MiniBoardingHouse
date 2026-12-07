@@ -17,6 +17,10 @@ public interface ContractAddendumRepository extends JpaRepository<ContractAddend
 
     boolean existsByContractContractIdAndTypeAndStatusIn(Integer contractId, String type, Collection<String> statuses);
 
+    @Query("select a from ContractAddendum a where a.contract.contractId = :contractId "
+            + "and a.status in ('PENDING_TENANT_SIGN', 'PENDING_LANDLORD_SIGN') order by a.addendumNo")
+    List<ContractAddendum> findPendingByContractId(@Param("contractId") Integer contractId);
+
     @Query("select coalesce(max(a.addendumNo), 0) from ContractAddendum a where a.contract.contractId = :contractId")
     int maxAddendumNo(@Param("contractId") Integer contractId);
 

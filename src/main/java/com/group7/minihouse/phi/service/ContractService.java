@@ -12,6 +12,7 @@ import com.group7.minihouse.phi.dto.ContractDtos.TransferRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.UtilityTermsRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ChangeRequestResponse;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SignatureResponse;
+import com.group7.minihouse.phi.repository.ContractAddendumRepository;
 import com.group7.minihouse.phi.repository.ContractAdjustmentRepository;
 import com.group7.minihouse.phi.repository.ContractChangeRequestRepository;
 import com.group7.minihouse.phi.repository.ContractSignatureRepository;
@@ -91,13 +92,15 @@ public class ContractService {
     private final ContractVersionRepository versions;
     private final ContractSignatureRepository signatures;
     private final ContractChangeRequestRepository changeRequests;
+    private final ContractAddendumRepository addenda;
 
     public ContractService(RentalContractRepository repo, ContractAdjustmentRepository adjustmentRepo,
                            TenantReadRepository tenantRepo, UserRepository userRepo, EntityManager em,
                            FileStorage fileStorage, TableExporter exporter, MeterReadingService meterService,
                            ActivityLogService activityLogService, ContractEndService endService,
                            DepositService depositService, ContractVersionRepository versions,
-                           ContractSignatureRepository signatures, ContractChangeRequestRepository changeRequests) {
+                           ContractSignatureRepository signatures, ContractChangeRequestRepository changeRequests,
+                           ContractAddendumRepository addenda) {
         this.endService = endService;
         this.depositService = depositService;
         this.repo = repo;
@@ -112,6 +115,7 @@ public class ContractService {
         this.versions = versions;
         this.signatures = signatures;
         this.changeRequests = changeRequests;
+        this.addenda = addenda;
     }
 
     // ------------------------------------------------------------------ UC41: lap hop dong
@@ -259,11 +263,7 @@ public class ContractService {
     /** Nguoi thue chi duoc xem hop dong cua minh (dung cho /api/me/contracts/{id}). */
     @Transactional(readOnly = true)
     public ContractDetail detailOfTenant(Integer id, Integer tenantId) {
-        RentalContract c = load(id);
-        if ("DRAFT".equals(c.getStatus()) || !c.getTenant().getTenantId().equals(tenantId)) {
-            throw BusinessException.notFound("Hợp đồng " + id);
-        }
-        return detail(c);
+        return detail(loadOfTenant(id, tenantId));
     }
 
     // ------------------------------------------------------------------ UC42-44: dieu khoan
@@ -601,6 +601,7 @@ public class ContractService {
         }
         if (req.tenantId() != null && !req.tenantId().equals(c.getTenant().getTenantId())) {
             Tenant newTenant = tenant(req.tenantId());
+            cancelPendingAddendaOnTenantChange(c, actorId);
             record(c, "TENANT_CHANGE", String.valueOf(c.getTenant().getTenantId()),
                     String.valueOf(newTenant.getTenantId()), actorId);
             c.setTenant(newTenant);
@@ -614,6 +615,14 @@ public class ContractService {
         }
         audit(actorId, "ADJUST_CONTRACT", "Dieu chinh hop dong " + c.getContractCode(), ip);
         return toResponse(c);
+    }
+
+    private void cancelPendingAddendaOnTenantChange(RentalContract c, Integer actorId) {
+        for (var addendum : addenda.findPendingByContractId(c.getContractId())) {
+            record(c, "ADDENDUM_CANCELLED", addendum.getStatus(),
+                    "Hủy phụ lục số " + addendum.getAddendumNo() + " do đổi người đứng tên", actorId);
+            addendum.setStatus("CANCELLED");
+        }
     }
 
     // ------------------------------------------------------------------ UC50: chuyen phong
@@ -751,6 +760,10 @@ public class ContractService {
         return repo.findById(id).orElseThrow(() -> BusinessException.notFound("Hợp đồng " + id));
     }
 
+    RentalContract loadOfTenant(Integer id, Integer tenantId) {
+        return requireTenantAccess(load(id), tenantId);
+    }
+
     /** Hop dong con hieu luc (ACTIVE/EXPIRING_SOON); het han hoac da cham dut thi khong sua duoc. */
     private RentalContract liveContract(Integer id) {
         RentalContract c = lock(id);
@@ -765,9 +778,12 @@ public class ContractService {
     }
 
     RentalContract lockOfTenant(Integer id, Integer tenantId) {
-        RentalContract c = lock(id);
+        return requireTenantAccess(lock(id), tenantId);
+    }
+
+    private static RentalContract requireTenantAccess(RentalContract c, Integer tenantId) {
         if ("DRAFT".equals(c.getStatus()) || !c.getTenant().getTenantId().equals(tenantId)) {
-            throw BusinessException.notFound("Hợp đồng " + id);
+            throw BusinessException.notFound("Hợp đồng " + c.getContractId());
         }
         return c;
     }

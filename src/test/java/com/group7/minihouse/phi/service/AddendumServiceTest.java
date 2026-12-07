@@ -6,17 +6,21 @@ import static org.mockito.Mockito.*;
 
 import com.group7.minihouse.phi.dto.ContractAddendumDtos.AddendumResponse;
 import com.group7.minihouse.phi.dto.ContractAddendumDtos.CreateAddendumRequest;
+import com.group7.minihouse.phi.dto.ContractDtos.AdjustRequest;
 import com.group7.minihouse.phi.dto.TenantAccountInfo;
 import com.group7.minihouse.phi.repository.BillingPeriodRepository;
 import com.group7.minihouse.phi.repository.ContractAddendumRepository;
+import com.group7.minihouse.phi.repository.ContractChangeRequestRepository;
 import com.group7.minihouse.phi.repository.ContractSignatureRepository;
 import com.group7.minihouse.phi.repository.ContractVersionRepository;
 import com.group7.minihouse.phi.repository.RentalContractRepository;
+import com.group7.minihouse.phi.repository.TenantReadRepository;
 import com.group7.minihouse.shared.entity.ContractAddendum;
 import com.group7.minihouse.shared.entity.ContractAdjustment;
 import com.group7.minihouse.shared.entity.ContractSignature;
 import com.group7.minihouse.shared.entity.ContractVersion;
 import com.group7.minihouse.shared.entity.RentalContract;
+import com.group7.minihouse.shared.entity.Tenant;
 import com.group7.minihouse.shared.entity.User;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.storage.FileStorage;
@@ -53,9 +57,11 @@ class AddendumServiceTest {
     private static final byte[] IMAGE = {1, 2};
 
     @Mock ContractAddendumRepository addenda;
+    @Mock ContractChangeRequestRepository changeRequests;
     @Mock ContractVersionRepository versions;
     @Mock ContractSignatureRepository signatures;
     @Mock RentalContractRepository rentalContracts;
+    @Mock TenantReadRepository tenants;
     @Mock BillingPeriodRepository periods;
     @Mock TenantAccountService tenantAccounts;
     @Mock EntityManager em;
@@ -63,6 +69,7 @@ class AddendumServiceTest {
     @Mock ActivityLogService activity;
 
     AddendumService service;
+    ContractService contracts;
     RentalContract contract;
     LocalDate originalEnd;
     final List<ContractAddendum> savedAddenda = new ArrayList<>();
@@ -76,8 +83,8 @@ class AddendumServiceTest {
         contract.getRoom().getProperty().setPropertyId(9);
         originalEnd = contract.getEndDate();
 
-        var contracts = new ContractService(rentalContracts, null, null, null, em, files, null, null,
-                activity, null, null, versions, signatures, null);
+        contracts = new ContractService(rentalContracts, null, tenants, null, em, files, null, null,
+                activity, null, null, versions, signatures, changeRequests, addenda);
         service = new AddendumService(contracts, addenda, versions, signatures, rentalContracts, periods,
                 new ContractPricing(addenda), tenantAccounts, em);
         when(rentalContracts.findById(ID)).thenReturn(Optional.of(contract));
@@ -267,6 +274,57 @@ class AddendumServiceTest {
     }
 
     @Test
+    void xemDanhSachKhongKhoaGhiHopDong() {
+        assertTrue(service.list(ID).isEmpty());
+        assertTrue(service.listOfTenant(ID, TENANT).isEmpty());
+        verifyNoInteractions(em);
+    }
+
+    @Test
+    void doiNguoiDungTenHuyPhuLucDangChoKyVaChanChuTroKyTiep() {
+        var waitingForTenant = price(contract.getStartDate());
+        var extension = extension();
+        signTenant(extension.addendumNo());
+        when(addenda.findPendingByContractId(ID)).thenReturn(List.copyOf(savedAddenda));
+
+        changeTenant();
+
+        assertEquals(List.of("CANCELLED", "CANCELLED"), savedAddenda.stream().map(ContractAddendum::getStatus).toList());
+        assertStatus(HttpStatus.CONFLICT, () -> service.signAsLandlord(ID, extension.addendumNo(), IMAGE, STAFF, IP));
+        assertEquals(1, savedSignatures.size());
+        assertEquals(originalEnd, contract.getEndDate());
+        var adjustments = ArgumentCaptor.forClass(ContractAdjustment.class);
+        verify(em, times(3)).persist(adjustments.capture());
+        var cancelled = adjustments.getAllValues().stream()
+                .filter(a -> "ADDENDUM_CANCELLED".equals(a.getAdjustmentType())).toList();
+        assertEquals(List.of("PENDING_TENANT_SIGN", "PENDING_LANDLORD_SIGN"),
+                cancelled.stream().map(ContractAdjustment::getOldValue).toList());
+        assertEquals(List.of("Hủy phụ lục số " + waitingForTenant.addendumNo() + " do đổi người đứng tên",
+                        "Hủy phụ lục số " + extension.addendumNo() + " do đổi người đứng tên"),
+                cancelled.stream().map(ContractAdjustment::getNewValue).toList());
+    }
+
+    @Test
+    void doiNguoiDungTenGiuPhuLucDaKyVaNgayGiaHanDaApDung() {
+        var created = extension();
+        signTenant(created.addendumNo());
+        var signed = service.signAsLandlord(ID, created.addendumNo(), IMAGE, STAFF, IP);
+        when(addenda.findPendingByContractId(ID)).thenReturn(List.of());
+
+        changeTenant();
+
+        assertEquals("SIGNED", savedAddenda.get(0).getStatus());
+        assertEquals(signed.signedAt(), savedAddenda.get(0).getSignedAt());
+        assertEquals(signed.newEndDate(), contract.getEndDate());
+        assertEquals(2, savedSignatures.size());
+        assertEquals(TENANT_USER, savedSignatures.get(0).getSignerUser().getUserId());
+        var adjustments = ArgumentCaptor.forClass(ContractAdjustment.class);
+        verify(em, times(2)).persist(adjustments.capture());
+        assertEquals(List.of("EXTENSION", "TENANT_CHANGE"),
+                adjustments.getAllValues().stream().map(ContractAdjustment::getAdjustmentType).toList());
+    }
+
+    @Test
     void chuTroKhongKyTruocKhachVaMoiBenChiKyMotLan() {
         var created = extension();
         assertStatus(HttpStatus.CONFLICT, () -> service.signAsLandlord(ID, created.addendumNo(), IMAGE, STAFF, IP));
@@ -332,6 +390,15 @@ class AddendumServiceTest {
 
     private AddendumResponse signTenant(int no) {
         return service.signAsTenant(ID, no, TENANT, IMAGE, TENANT_USER, IP);
+    }
+
+    private void changeTenant() {
+        var newTenant = new Tenant();
+        newTenant.setTenantId(TENANT + 1);
+        newTenant.setFullName("Nguyễn Văn Bình");
+        when(tenants.findById(newTenant.getTenantId())).thenReturn(Optional.of(newTenant));
+        var adjusted = contracts.adjust(ID, new AdjustRequest(null, newTenant.getTenantId()), STAFF, IP);
+        assertEquals(newTenant.getTenantId(), adjusted.tenantId());
     }
 
     private static void assertStatus(HttpStatus status, Executable action) {
