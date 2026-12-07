@@ -183,8 +183,10 @@ async function servicesTab(reload: () => void): Promise<HTMLElement> {
       { key: 'a', label: '', render: (s) => h('div', { class: 'row-actions' },
         h('button', { class: 'btn secondary sm', onclick: () => svcDialog(s, reload) }, icon('edit', 14), 'Sửa'),
         h('button', { class: 'btn secondary sm', onclick: async () => {
-          if (!(await confirmDialog('Xóa dịch vụ', `Xóa «${s.serviceName}»? Các kỳ đã tính không bị ảnh hưởng.`, 'Xóa', true))) return;
-          try { await api.del(`/api/property-service-rates/${s.rateId}`); toast('Đã xóa'); reload(); } catch (x) { toast(errText(x), 'err'); }
+          if (!await confirmDialog('Xóa dịch vụ',
+            `Xóa “${s.serviceName}” khỏi đơn giá dịch vụ của khu trọ. Khoản này không còn được áp dụng khi tính kỳ mới.`,
+            'Xóa dịch vụ', true, () => api.del(`/api/property-service-rates/${s.rateId}`))) return;
+          toast('Đã xóa dịch vụ'); reload();
         } }, 'Xóa')) },
     ], list, { empty: emptyState('Chưa có dịch vụ', 'Thêm Internet, vệ sinh, gửi xe... để cộng vào tiền hàng tháng.') }),
   );
@@ -248,7 +250,13 @@ async function customTab(): Promise<HTMLElement> {
         { key: 'o', label: 'Ghi chú', render: (c) => c.notes ?? '–' },
         { key: 'a', label: '', render: (c) => h('div', { class: 'row-actions' },
           h('button', { class: 'btn secondary sm', onclick: () => customDialog(roomId, c, load) }, icon('edit', 14), 'Sửa'),
-          h('button', { class: 'btn secondary sm', onclick: async () => { try { await api.del(`/api/room-custom-rates/${c.customRateId}`); toast('Đã xóa'); void load(); } catch (x) { toast(errText(x), 'err'); } } }, 'Xóa')) },
+          h('button', { class: 'btn secondary sm', onclick: async () => {
+            const code = rooms.find((r) => r.roomId === roomId)?.code ?? `#${roomId}`;
+            if (!await confirmDialog('Xóa khoản định kỳ',
+              `Xóa “${c.rateName}” (${money(c.customPrice)} ₫) của phòng ${code}. Các kỳ sau sẽ không tính khoản này.`,
+              'Xóa khoản định kỳ', true, () => api.del(`/api/room-custom-rates/${c.customRateId}`))) return;
+            toast('Đã xóa khoản định kỳ'); void load();
+          } }, 'Xóa')) },
       ], list, { empty: emptyState('Phòng này không có phụ thu hay giảm trừ', 'Khoản dương là phụ thu (ví dụ máy lạnh), khoản âm là giảm trừ (ví dụ khuyến mãi). Cộng vào tiền hàng tháng của phòng.') }));
     } catch {
       if (Number(sel.value()) === roomId) holder.replaceChildren(formError('Không tải được phụ thu, giảm trừ.'),
@@ -309,11 +317,10 @@ async function propertyTab(reload: () => void): Promise<HTMLElement> {
         { key: 'actions', label: '', render: (f) => h('div', { class: 'row-actions' },
           h('button', { class: 'btn secondary sm', onclick: () => floorDialog(f, reload) }, 'Sửa'),
           h('button', { class: 'btn secondary sm', onclick: async () => {
-            if (!(await confirmDialog('Xóa tầng', 'Xóa ' + f.floorName + '?', 'Xóa tầng', true))) return;
-            try {
-              await api.del('/api/chi/floors/' + f.floorId);
-              toast('Đã xóa tầng'); reload();
-            } catch (e) { toast(errText(e), 'err'); }
+            if (!await confirmDialog('Xóa tầng',
+              `Xóa tầng ${f.floorName} khỏi khu ${property.propertyName}. Tầng này sẽ không còn để chọn khi xếp phòng.`,
+              'Xóa tầng', true, () => api.del('/api/chi/floors/' + f.floorId))) return;
+            toast('Đã xóa tầng'); reload();
           } }, 'Xóa')) },
       ], property.floors, { empty: emptyState('Chưa có tầng', 'Thêm tầng để xếp phòng theo tầng.') })) : null);
 }
@@ -357,6 +364,8 @@ function propertyDialog(property: PropertyInfo | null): void {
       if (refundUnusedRent.checked !== property.refundUnusedRent) {
         messages.push('Cài đặt hoàn tiền áp dụng khi tất toán các hồ sơ trả trước chưa ghi nhận chi hoàn.');
       }
+      const modeLabel = rentMode.selectedOptions[0]?.textContent ?? rentMode.value;
+      messages.unshift(`Khu ${property.propertyName} sẽ dùng cách thu “${modeLabel}” và ${refundUnusedRent.checked ? 'hoàn' : 'không hoàn'} tiền phòng cho các ngày chưa ở.`);
       if (!(await confirmDialog('Xác nhận thay đổi cách thu và hoàn tiền', messages.join(' '), 'Xác nhận thay đổi'))) return;
     }
     const body = {
@@ -409,7 +418,11 @@ async function roomTypesTab(reload: () => void): Promise<HTMLElement> {
       { key: 'x', label: 'Mô tả', render: (x) => x.description ?? '–' },
       { key: 'a', label: '', render: (x) => h('div', { class: 'row-actions' },
         h('button', { class: 'btn secondary sm', onclick: () => roomTypeDialog(x, reload) }, icon('edit', 14), 'Sửa'),
-        h('button', { class: 'btn secondary sm', onclick: async () => { try { await api.del(`/api/chi/room-types/${x.roomTypeId}`); toast('Đã xóa loại phòng'); reload(); } catch (e) { toast(errText(e), 'err'); } } }, 'Xóa')) },
+        h('button', { class: 'btn secondary sm', onclick: async () => {
+          if (!await confirmDialog('Xóa loại phòng', `Xóa “${x.typeName}”. Loại phòng này sẽ không còn để chọn khi thêm hoặc sửa phòng.`,
+            'Xóa loại phòng', true, () => api.del(`/api/chi/room-types/${x.roomTypeId}`))) return;
+          toast('Đã xóa loại phòng'); reload();
+        } }, 'Xóa')) },
     ], list, { empty: emptyState('Chưa có loại phòng', 'Thêm loại phòng để quản lý giá mặc định theo từng kiểu phòng.') }),
   );
 }
@@ -456,15 +469,26 @@ function bankActions(b: Bank, reload: () => void): HTMLElement {
   file.addEventListener('change', async () => {
     const f = file.files?.[0];
     if (!f) return;
-    try { await api.upload(`/api/bank-accounts/${b.bankAccountId}/qr`, f, 'PUT'); toast('Đã tải ảnh QR'); reload(); } catch (e) { toast(errText(e), 'err'); }
+    file.value = '';
+    if (!await confirmDialog('Cập nhật ảnh QR ngân hàng',
+      `Dùng tệp “${f.name}” làm ảnh QR cho tài khoản ${b.bankName} ${b.accountNumber} của ${b.accountHolder}. Người thuê có thể sử dụng ảnh này để chuyển tiền.`,
+      'Cập nhật ảnh QR', false, () => api.upload(`/api/bank-accounts/${b.bankAccountId}/qr`, f, 'PUT'))) return;
+    toast('Đã tải ảnh QR'); reload();
   });
   return h('div', { class: 'row-actions' }, file,
     h('button', { class: 'btn secondary sm', onclick: () => file.click() }, icon('qr', 14), 'Ảnh QR'),
-    b.isDefault ? null : h('button', { class: 'btn secondary sm', onclick: async () => { try { await api.put(`/api/bank-accounts/${b.bankAccountId}/default`); toast('Đã đặt mặc định'); reload(); } catch (e) { toast(errText(e), 'err'); } } }, 'Đặt mặc định'),
+    b.isDefault ? null : h('button', { class: 'btn secondary sm', onclick: async () => {
+      if (!await confirmDialog('Đổi tài khoản nhận tiền mặc định',
+        `Dùng ${b.bankName} ${b.accountNumber} của ${b.accountHolder} cho các mã QR thanh toán tạo sau thay đổi này.`,
+        'Đặt làm mặc định', false, () => api.put(`/api/bank-accounts/${b.bankAccountId}/default`))) return;
+      toast('Đã đặt mặc định'); reload();
+    } }, 'Đặt mặc định'),
     h('button', { class: 'btn secondary sm', onclick: () => bankDialog(b, reload) }, icon('edit', 14), 'Sửa'),
     h('button', { class: 'btn secondary sm', onclick: async () => {
-      if (!(await confirmDialog('Ngừng dùng tài khoản', `Ngừng dùng ${b.bankName} ${b.accountNumber}?`, 'Ngừng dùng', true))) return;
-      try { await api.del(`/api/bank-accounts/${b.bankAccountId}`); toast('Đã ngừng dùng'); reload(); } catch (e) { toast(errText(e), 'err'); }
+      if (!await confirmDialog('Ngừng dùng tài khoản',
+        `Ngừng dùng ${b.bankName} ${b.accountNumber} của ${b.accountHolder}. Tài khoản này sẽ không được chọn để nhận thanh toán mới.`,
+        'Ngừng dùng tài khoản', true, () => api.del(`/api/bank-accounts/${b.bankAccountId}`))) return;
+      toast('Đã ngừng dùng'); reload();
     } }, 'Ngừng'));
 }
 

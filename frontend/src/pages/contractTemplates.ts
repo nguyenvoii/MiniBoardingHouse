@@ -34,9 +34,10 @@ export function manageContractTemplates(): void {
         { key: 'a', label: '', render: (t) => h('div', { class: 'row-actions' },
           h('button', { class: 'btn secondary sm', onclick: () => editTemplate(t, load) }, 'Sửa mẫu'),
           h('button', { class: 'btn secondary sm', onclick: async () => {
-            if (!(await confirmDialog('Xóa mẫu hợp đồng', 'Xóa mẫu ' + t.templateName + '?', 'Xóa mẫu', true))) return;
-            try { await api.del(endpoint + '/' + t.templateId); await load(); }
-            catch (e) { toast(errText(e), 'err'); }
+            if (!await confirmDialog('Xóa mẫu hợp đồng',
+              `Xóa mẫu “${t.templateName}”. Bạn sẽ không thể chọn mẫu này khi lập hợp đồng mới.`,
+              'Xóa mẫu', true, () => api.del(endpoint + '/' + t.templateId))) return;
+            toast('Đã xóa mẫu hợp đồng'); await load();
           } }, 'Xóa mẫu')) },
       ], templates, { empty: emptyState('Chưa có mẫu hợp đồng', 'Thêm mẫu để dùng khi lập hợp đồng.') }));
     } catch (e) { list.replaceChildren(formError(errText(e))); }

@@ -51,7 +51,9 @@ log('UC90 biên nhận phía khách OK');
 
 // ---------- UC86 payOS: cổng chưa bật -> thông báo rõ, không treo; code sẵn sàng khi có khóa
 await tp.getByRole('button', { name: 'Thanh toán online (payOS)' }).first().click();
+await tp.getByRole('dialog', { name: 'Mở thanh toán qua payOS' }).getByRole('button', { name: 'Mở payOS', exact: true }).click();
 await tp.getByText(/Cổng thanh toán online chưa được bật/).first().waitFor();
+await tp.getByRole('dialog', { name: 'Mở thanh toán qua payOS' }).getByRole('button', { name: 'Hủy bỏ', exact: true }).click();
 log('UC86 payOS: giao diện + luồng gọi API xong, BLOCKED chờ app.payment.payos.* (khóa thật)');
 
 // ---------- UC123 trung tâm thông báo
@@ -66,6 +68,7 @@ assert.equal(after.filter((n) => !n.isRead).length, unread - 1, 'đánh dấu m�
 await tp.getByRole('button', { name: 'Đánh dấu đã đọc hết' }).click();
 await tp.waitForTimeout(800);
 await tp.getByRole('button', { name: 'Xóa', exact: true }).first().click();
+await tp.getByRole('dialog', { name: 'Xóa thông báo', exact: true }).getByRole('button', { name: 'Xóa thông báo', exact: true }).click();
 await tp.waitForTimeout(800);
 const left = (await s.raw('GET', '/api/me/notifications?size=30', undefined, tTok).then((r) => r.json())).data.items;
 assert.equal(left.length, after.length - 1, 'xóa một thông báo đã đọc');

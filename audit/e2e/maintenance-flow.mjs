@@ -49,6 +49,7 @@ assert.equal((await api('GET', `/api/maintenance-requests/${tick.requestId}`)).s
 await page.reload();
 dlg = await open();
 await dlg.getByRole('button', { name: 'Bắt đầu xử lý' }).click();
+await page.getByRole('dialog', { name: 'Bắt đầu xử lý', exact: true }).getByRole('button', { name: 'Bắt đầu xử lý', exact: true }).click();
 await toast('Đã bắt đầu xử lý');
 assert.equal((await api('GET', `/api/maintenance-requests/${tick.requestId}`)).status, 'IN_PROGRESS');
 await page.reload();
@@ -94,6 +95,7 @@ log('UC111 điều chỉnh hóa đơn OK');
 await page.reload();
 dlg = await open();
 await dlg.getByRole('button', { name: 'Xác nhận hoàn tất' }).click();
+await page.getByRole('dialog', { name: 'Đóng yêu cầu sửa chữa', exact: true }).getByRole('button', { name: 'Đóng yêu cầu sửa chữa', exact: true }).click();
 await toast('Đã hoàn tất yêu cầu');
 assert.equal((await api('GET', `/api/maintenance-requests/${tick.requestId}`)).status, 'CLOSED');
 await page.getByRole('row').filter({ hasText: fx.room.roomCode }).getByText('Hoàn thành', { exact: true }).waitFor();

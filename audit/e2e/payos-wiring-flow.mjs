@@ -12,6 +12,7 @@ await t.page.goto(`${base}/#/me/invoices`); await t.page.waitForLoadState('netwo
 const popup = t.page.waitForEvent('popup');
 const checkout = t.page.waitForResponse((r) => /\/api\/me\/payments\/\d+\/payos\/checkout/.test(r.url()));
 await t.page.getByRole('button', { name: 'Thanh toán online (payOS)' }).first().click();
+await t.page.getByRole('dialog', { name: 'Mở thanh toán qua payOS' }).getByRole('button', { name: 'Mở payOS', exact: true }).click();
 const r = await checkout;
 assert.equal(r.status(), 200);
 const co = (await r.json()).data;

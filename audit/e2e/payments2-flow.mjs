@@ -49,10 +49,13 @@ log('UC78 chi tiết + in hóa đơn OK');
 // ---------- UC80 gửi email: chưa cấu hình SMTP -> báo rõ, không giả vờ gửi
 dlg = await openInvoice(fa.invoice.invoiceCode);
 await dlg.getByRole('button', { name: 'Gửi email' }).click();
+await page.getByRole('dialog', { name: 'Gửi email hóa đơn', exact: true }).getByRole('button', { name: 'Gửi email hóa đơn', exact: true }).click();
 await page.getByText(/chưa có email|chua co email/i).first().waitFor(); // khách chưa có email: báo rõ
+await page.getByRole('dialog', { name: 'Gửi email hóa đơn', exact: true }).getByRole('button', { name: 'Hủy bỏ', exact: true }).click();
 await api('PUT', `/api/chi/tenants/${fa.tenant.tenantId}`, { fullName: fa.tenant.fullName, phoneNumber: fa.tenant.phoneNumber, identityNumber: fa.tenant.identityNumber, email: `e2e.px.${tag}@example.test` });
 dlg = await openInvoice(fa.invoice.invoiceCode);
 await dlg.getByRole('button', { name: 'Gửi email' }).click();
+await page.getByRole('dialog', { name: 'Gửi email hóa đơn', exact: true }).getByRole('button', { name: 'Gửi email hóa đơn', exact: true }).click();
 await page.getByText(/chưa cấu hình gửi thư|Gửi email thất bại|Đã gửi hóa đơn qua email/).first().waitFor(); // có email: gửi hoặc báo chưa cấu hình SMTP
 log('UC80 gửi email: giao diện + API xong, BLOCKED chờ SMTP thật (spring.mail.* / app.mail.*)');
 

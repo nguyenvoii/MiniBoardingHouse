@@ -135,6 +135,14 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 - Khoản nhập tay từ Tính tiền áp dụng cho kỳ đang mở và giữ khi tính lại. Trên phiếu thu, khoản từ Hợp đồng hiện với tên “Khoản phát sinh: …”, khoản nhập tay hiện với nhãn “Khoản một lần”.
 - Khi hoàn cọc, khoản còn chờ được cộng vào đền bù (giảm trừ làm giảm số ròng), đánh dấu đã xử lý và lưu `CHARGE_SETTLED` theo mã khoản. Bản quyết toán sau hoàn cọc đọc lại dấu đã lưu. Các bảng tính đã duyệt hoặc đã phát hành không nhận khoản phát sinh tự động.
 
+## Xác nhận trước thao tác dễ nhầm
+
+- **Cao.** Hủy, xóa, chấm dứt, thanh lý, khóa hoặc cấp lại thông tin đăng nhập, từ chối, chốt hoặc mở lại kỳ, tính lại, phát hành hóa đơn, xác nhận tiền, hoàn cọc, gửi hàng loạt và thay đổi điều khoản thu tiền cần một bước xem lại trước khi gửi. Với thao tác có form nghiệp vụ riêng, form phải nêu rõ đối tượng và tác động, rồi mới cho bấm nút thực hiện.
+- **Trung bình.** Xác nhận khi một cú bấm làm đổi trạng thái phòng, chỉ số, yêu cầu, thiết bị, người ở hoặc cấu hình có ảnh hưởng đến người khác hay kỳ tính tiền. Form có nút gửi riêng có thể đảm nhiệm bước này.
+- Hộp thoại nêu đúng hành động, đối tượng và hệ quả bằng dữ liệu hiện có như mã phòng, tên khách, mã chứng từ, kỳ và số tiền. Nút thực hiện ghi đúng động từ. Với thao tác phá hủy, dùng kiểu nguy hiểm và đặt focus ban đầu ở nút hủy. Yêu cầu gõ lại mã đối tượng khi xóa ảnh chứng từ, hủy hợp đồng có cọc hoặc chấm dứt hợp đồng sớm. Phục hồi hệ thống giữ bước nhập chuỗi xác nhận hiện có.
+- Bấm Hủy, Esc hoặc nền trước khi gửi phải giữ nguyên dữ liệu và không phát sinh request ghi. Khóa nút thực hiện trong khi gửi. Nếu máy chủ báo lỗi, giữ hộp thoại và hiển thị thông điệp gốc để người dùng xử lý. Sau thành công, báo ngắn và tải lại trạng thái liên quan.
+- Đọc, lọc, sắp xếp, xem trước và lưu form thông thường không cần thêm xác nhận. Mở màn Công nợ đọc tổng hợp hiện có. Muốn chạy tính lại ngay, chủ trọ hoặc quản lý dùng nút Tính lại công nợ.
+
 ## Cần xác nhận trước khi thay đổi
 
 - Quy tắc chính thức về số người ở cùng, phí dịch vụ và thời điểm bắt đầu tính trong mọi loại hợp đồng.

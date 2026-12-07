@@ -89,8 +89,9 @@ await closeAll();
 await tab('Ngân hàng và mã QR');
 await page.getByRole('row').filter({ hasText: acctNo }).first().waitFor();
 // tải ảnh QR
-await page.getByRole('row').filter({ hasText: acctNo }).locator('input[type=file]').setInputFiles({ name: 'qr.png', mimeType: 'image/png', buffer: png }).catch(() => log('chưa tìm thấy ô tải QR theo hàng'));
-await page.waitForTimeout(1500);
+await page.getByRole('row').filter({ hasText: acctNo }).locator('input[type=file]').setInputFiles({ name: 'qr.png', mimeType: 'image/png', buffer: png });
+await page.getByRole('dialog', { name: 'Cập nhật ảnh QR ngân hàng', exact: true }).getByRole('button', { name: 'Cập nhật ảnh QR', exact: true }).click();
+await page.getByText('Đã tải ảnh QR', { exact: true }).waitFor();
 log('UC119 ngân hàng OK');
 
 // ---------- UC117 chi phí vận hành

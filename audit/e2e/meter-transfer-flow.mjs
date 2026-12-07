@@ -204,6 +204,7 @@ await page.getByRole('dialog').getByRole('button', { name: 'Tạo kỳ', exact: 
 await page.waitForURL(/#\/billing\/\d+/);
 const billingId = Number(page.url().match(/billing\/(\d+)/)[1]);
 await page.getByRole('button', { name: 'Tính tiền', exact: true }).click();
+await page.getByRole('dialog', { name: 'Tính tiền kỳ', exact: true }).getByRole('button', { name: 'Tính tiền', exact: true }).click();
 await page.getByRole('button', { name: 'Tính lại' }).waitFor();
 const calc = await api('GET', `/api/billing/periods/${billingId}`);
 const f1 = calc.fees.find((f) => f.contractId === c1.contractId);
@@ -222,6 +223,7 @@ const force = page.getByRole('dialog').getByRole('button', { name: 'Vẫn duyệ
 await Promise.race([page.getByText('Đã duyệt kỳ').waitFor(), force.waitFor()]);
 if (await force.isVisible().catch(() => false)) { log('kỳ còn phòng thiếu chỉ số (fixture cũ), dùng Vẫn duyệt'); await force.click(); await page.getByText('Đã duyệt kỳ').waitFor(); }
 await page.getByRole('button', { name: 'Phát hành hóa đơn', exact: true }).click();
+await page.getByRole('dialog', { name: 'Phát hành hóa đơn hàng loạt' }).getByRole('button', { name: /^Phát hành \d+ hóa đơn$/ }).click();
 await page.getByText(/Đã phát hành \d+ hóa đơn/).waitFor();
 const invs = await api('GET', `/api/invoices?propertyId=1&monthYear=${month}`);
 for (const [f, c] of [[f1, c1], [f2, c2]]) {

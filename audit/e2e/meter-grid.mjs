@@ -119,6 +119,7 @@ try {
   await grid.getByRole('button', { name: 'Xác nhận tất cả', exact: true }).click();
   const confirm = page.getByRole('dialog', { name: 'Xác nhận chỉ số điện nước' });
   await confirm.getByText(/2 bản ghi đủ điều kiện/).waitFor();
+  await confirm.getByText(period.periodName, { exact: false }).waitFor();
   await confirm.getByRole('button', { name: 'Xác nhận tất cả', exact: true }).click();
   await grid.getByText('Đã xác nhận 2 bản ghi.', { exact: true }).waitFor();
   await grid.getByText(`${c.roomCode} · Còn cảnh báo bất thường chưa xử lý`, { exact: true }).waitFor();

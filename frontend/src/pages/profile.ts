@@ -1,6 +1,6 @@
 import { h, busy } from '../lib/dom';
 import { api, clearMustChangePassword, errText, loadSession, setMyProfile } from '../lib/api';
-import { dl, field, formError, input, pageHead, panel, toast } from '../ui/kit';
+import { confirmDialog, dl, field, formError, input, pageHead, panel, toast } from '../ui/kit';
 import { ROLE_NAMES } from '../ui/shell';
 
 interface Profile { fullName: string; email: string | null; phoneNumber: string | null; avatarUrl: string | null }
@@ -35,8 +35,11 @@ export async function profilePage(view: HTMLElement): Promise<void> {
   const err2 = h('div');
   const chg = h('button', { class: 'btn' }, 'Đổi mật khẩu');
   chg.addEventListener('click', () => busy(chg, async () => {
-    try { await api.post('/api/auth/password', { currentPassword: cur.value, newPassword: nw.value }); err2.replaceChildren(); cur.value = nw.value = ''; clearMustChangePassword(); toast('Đã đổi mật khẩu'); }
-    catch (e) { err2.replaceChildren(formError(errText(e))); }
+    err2.replaceChildren();
+    if (!await confirmDialog('Đổi mật khẩu của tôi',
+      `Đổi mật khẩu tài khoản ${p.fullName} (${p.email ?? p.phoneNumber ?? s.userId}). Từ lần đăng nhập sau, bạn sẽ cần mật khẩu mới.`,
+      'Đổi mật khẩu', false, () => api.post('/api/auth/password', { currentPassword: cur.value, newPassword: nw.value }))) return;
+    cur.value = nw.value = ''; clearMustChangePassword(); toast('Đã đổi mật khẩu');
   }));
 
   view.replaceChildren(

@@ -72,11 +72,11 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
   const p = calc.period;
   const invoices = await api.get<Invoice[]>(`/api/invoices?propertyId=${PROPERTY_ID}&monthYear=${p.monthYear}`);
   const draft = p.status === 'DRAFT';
-  const reload = () => billingDetailPage(view, params);
+  const reload = () => billingDetailPage(view, params).catch((e) => toast(errText(e), 'err'));
   const quickMeter = h('button', { class: 'btn secondary' }, 'Nhập chỉ số nhanh');
   const reloadAfterMeter = () => {
     if (view.isConnected && location.hash.split('?')[0] === `#/billing/${id}`) {
-      void reload().catch((e) => toast(errText(e), 'err'));
+      void reload();
     }
   };
   quickMeter.addEventListener('click', () => busy(quickMeter, async () => {
@@ -95,57 +95,64 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
   // UC72: cách chia khoản «Điện nước chung» cho các phòng
   const alloc = select([['PER_RESIDENT', 'Chia điện nước chung theo số người ở'], ['PER_ROOM', 'Chia đều theo số phòng']], 'PER_RESIDENT', { 'aria-label': 'Cách chia điện nước chung', disabled: !draft });
   const calcBtn = h('button', { class: draft && p.roomCount ? 'btn secondary' : 'btn', disabled: !draft }, icon('calc', 16), p.roomCount ? 'Tính lại' : 'Tính tiền');
+  const periodLabel = monthLabel(p.monthYear);
   calcBtn.addEventListener('click', async () => {
-    if (p.roomCount && !(await confirmDialog('Tính lại kỳ', 'Các dòng tự tính sẽ được tính lại theo dữ liệu mới nhất, mọi chỉnh sửa tay trên dòng tự tính sẽ mất. Khoản bạn đã «Thêm khoản» thì được giữ lại. Tiếp tục?', 'Tính lại'))) return;
-    await calcNow();
-  });
-  const calcNow = () => busy(calcBtn, async () => {
-    try {
-      const r = await api.post<Calculation>(`/api/billing/periods/${id}/calculate?sharedAllocation=${alloc.value}`);
-      toast(`Đã tính ${r.fees.length} phòng${r.warnings.length ? `, ${r.warnings.length} cảnh báo` : ''}`);
-      await reload();
-    } catch (e) { toast(errText(e), 'err'); }
+    let calculated: Calculation | undefined;
+    const label = p.roomCount ? 'Tính lại kỳ' : 'Tính tiền kỳ';
+    if (!await confirmDialog(label, p.roomCount
+      ? `Tính lại ${periodLabel} cho ${p.roomCount} phòng. Các dòng tự tính dùng dữ liệu mới nhất và mất chỉnh sửa tay. Khoản thêm một lần được giữ lại.`
+      : `Tạo bảng tính nháp cho các hợp đồng đủ điều kiện trong ${periodLabel}. Bạn có thể kiểm tra các khoản trước khi duyệt.`,
+    p.roomCount ? 'Tính lại' : 'Tính tiền', p.roomCount > 0, async () => {
+      calculated = await api.post<Calculation>(`/api/billing/periods/${id}/calculate?sharedAllocation=${alloc.value}`);
+    })) return;
+    if (!calculated) return;
+    toast(`Đã tính ${calculated.fees.length} phòng${calculated.warnings.length ? `, ${calculated.warnings.length} cảnh báo` : ''}`);
+    await reload();
   });
   const approveBtn = h('button', { class: 'btn', disabled: !draft || !p.roomCount || p.needsRecalculation }, icon('check', 16), 'Duyệt kỳ');
-  const approve = async (force: boolean) => {
-    try {
-      await api.post(`/api/billing/periods/${id}/approve${force ? '?force=true' : ''}`);
-      toast('Đã duyệt kỳ');
-      await reload();
-    } catch (e) {
-      // 409 thiếu chỉ số: cho xem danh sách phòng và quyết định "Vẫn duyệt" (điện nước đang tính 0)
-      if (!force && e instanceof ApiError && e.status === 409 && /thieu chi so|thiếu chỉ số/i.test(e.message)) {
-        const rooms = /\[(.*?)\]/.exec(e.message)?.[1];
-        const msg = `Phòng thiếu chỉ số điện nước${rooms ? `: ${rooms}` : ''}. Điện nước các phòng này đang bằng 0. Nên ghi chỉ số rồi tính lại; chỉ bấm «Vẫn duyệt» nếu đúng là không tính điện nước.`;
-        if (await confirmDialog('Còn phòng thiếu chỉ số', msg, 'Vẫn duyệt', true)) await approve(true);
-        return;
-      }
-      toast(errText(e), 'err');
-    }
-  };
+  const approvePath = `/api/billing/periods/${id}/approve`;
   approveBtn.addEventListener('click', async () => {
-    if (!(await confirmDialog('Duyệt kỳ tính tiền', `Sau khi duyệt, ${monthLabel(p.monthYear)} bị khóa, không sửa hoặc tính lại được (muốn sửa thì dùng «Mở lại kỳ» khi chưa có hóa đơn hiệu lực). Tiếp tục?`, 'Duyệt kỳ'))) return;
-    await approve(false);
+    if (!await confirmDialog('Duyệt kỳ tính tiền',
+      `Duyệt ${periodLabel} cho ${p.roomCount} phòng, tổng ${invoiceMoney(p.totalAmount)}. Bảng tính sẽ bị khóa và sẵn sàng phát hành hóa đơn.`, 'Duyệt kỳ', false, async () => {
+        try {
+          await api.post(approvePath);
+        } catch (e) {
+          // Thiếu chỉ số: giữ lỗi gốc và yêu cầu quyết định riêng trước khi duyệt với điện nước bằng 0.
+          if (!(e instanceof ApiError && e.status === 409 && /thieu chi so|thiếu chỉ số/i.test(e.message))) throw e;
+          if (!await confirmDialog('Còn phòng thiếu chỉ số',
+            `${e.message} Nếu vẫn duyệt ${periodLabel}, các phòng này được tính điện nước bằng 0.`,
+            'Vẫn duyệt', true, () => api.post(approvePath + '?force=true'))) throw e;
+        }
+      })) return;
+    toast('Đã duyệt kỳ');
+    await reload();
   });
   const reopenBtn = h('button', { class: 'btn secondary' }, icon('refresh', 16), 'Mở lại kỳ');
   reopenBtn.addEventListener('click', async () => {
-    if (!(await confirmDialog('Mở lại kỳ', 'Kỳ trở về Nháp để sửa và tính lại. Chỉ mở được khi không còn hóa đơn đang hiệu lực (hóa đơn đã hủy thì được). Tiếp tục?', 'Mở lại kỳ'))) return;
-    busy(reopenBtn, async () => {
-      try { await api.post(`/api/billing/periods/${id}/reopen`); toast('Đã mở lại kỳ về Nháp'); await reload(); }
-      catch (e) { toast(errText(e), 'err'); }
-    });
+    if (!await confirmDialog('Mở lại kỳ tính tiền',
+      `Đưa ${periodLabel} với ${p.roomCount} phòng về Nháp để sửa hoặc tính lại. Bạn cần duyệt lại trước khi phát hành hóa đơn.`,
+      'Mở lại kỳ', false, () => api.post(`/api/billing/periods/${id}/reopen`))) return;
+    toast('Đã mở lại kỳ về Nháp');
+    await reload();
   });
   const activeInvoices = invoices.filter((i) => i.paymentStatus !== 'CANCELLED').length;
   const cancelledInvoices = invoices.filter((i) => i.paymentStatus === 'CANCELLED').length;
   const canReopen = p.status === 'APPROVED' && activeInvoices === 0 && can('LANDLORD', 'MANAGER');
-  const issueBtn = h('button', { class: 'btn plate', disabled: p.status === 'DRAFT' || invoices.length >= calc.fees.length && calc.fees.length > 0, title: invoices.length >= calc.fees.length && calc.fees.length > 0 ? 'Mọi phòng đã có hóa đơn (hóa đơn đã hủy thì phát hành lại từng phòng ở bảng bên dưới)' : null }, icon('send', 16), 'Phát hành hóa đơn');
-  issueBtn.addEventListener('click', () => busy(issueBtn, async () => {
-    try {
-      const list = await api.post<Invoice[]>('/api/invoices/batch', { billingPeriodId: Number(id) });
-      toast(`Đã phát hành ${list.length} hóa đơn`);
-      await reload();
-    } catch (e) { toast(errText(e), 'err'); }
-  }));
+  const invoicedFees = new Set(invoices.map((inv) => inv.calculatedFeeId));
+  const unbilled = calc.fees.filter((fee) => !invoicedFees.has(fee.calculatedFeeId));
+  const issueBtn = h('button', { class: 'btn plate', disabled: draft || !unbilled.length,
+    title: !unbilled.length ? 'Không còn bảng tính chưa có hóa đơn. Hóa đơn đã hủy được phát hành lại từng phòng.' : null }, icon('send', 16), 'Phát hành hóa đơn');
+  issueBtn.addEventListener('click', async () => {
+    const total = unbilled.reduce((sum, fee) => sum + fee.totalCalculatedAmount, 0);
+    let issued: Invoice[] = [];
+    if (!await confirmDialog('Phát hành hóa đơn hàng loạt',
+      `Phát hành tối đa ${unbilled.length} hóa đơn ${periodLabel} với tổng bảng tính ${invoiceMoney(total)}. Hệ thống bỏ qua hợp đồng đã tất toán trả phòng. Hóa đơn đã phát hành chỉ có thể hủy hoặc điều chỉnh.`,
+      `Phát hành ${unbilled.length} hóa đơn`, false, async () => {
+        issued = await api.post<Invoice[]>('/api/invoices/batch', { billingPeriodId: Number(id) });
+      })) return;
+    toast(`Đã phát hành ${issued.length} hóa đơn`);
+    await reload();
+  });
 
   const live = invoices.filter((i) => i.paymentStatus !== 'CANCELLED');
   const paidCount = live.filter((i) => i.paymentStatus === 'PAID').length;
@@ -172,7 +179,7 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
       h('div', null, quickMeter),
       changeTenantPanel(calc.fees, calc.warnings),
       issues.length || calc.warnings.length ? issuesPanel(issues, calc.warnings) : null,
-      cancelledInvoices && !draft && can('LANDLORD', 'MANAGER') ? reissuePanel(invoices.filter((i) => i.paymentStatus === 'CANCELLED'), reload) : null,
+      cancelledInvoices && !draft && can('LANDLORD', 'MANAGER') ? reissuePanel(invoices.filter((i) => i.paymentStatus === 'CANCELLED'), calc.fees, reload) : null,
       feesPanel(calc.fees, draft, reload, p.rentBillingMode === 'ADVANCE'),
       anomalies.length ? panel('Phòng có tiền cao bất thường', table<Anomaly>([
         { key: 'r', label: 'Phòng', render: (a) => plate(a.roomCode) },
@@ -197,7 +204,7 @@ function changeTenantPanel(fees: Fee[], warnings: Issue[]): HTMLElement | null {
       'Mỗi phòng có hai bảng tính riêng, mỗi bảng chỉ tính tiền phòng theo số ngày của khách đó. Mở từng bảng kiểm tra chỉ số điện nước cuối của khách cũ và đầu của khách mới, rồi hãy duyệt.'));
 }
 
-function reissuePanel(cancelled: Invoice[], reload: () => void): HTMLElement {
+function reissuePanel(cancelled: Invoice[], fees: Fee[], reload: () => void): HTMLElement {
   return panel('Hóa đơn đã hủy, có thể phát hành lại', table<Invoice>([
     { key: 'r', label: 'Phòng', render: (i) => plate(i.roomCode) },
     { key: 'c', label: 'Mã hóa đơn', render: (i) => i.invoiceCode },
@@ -205,10 +212,15 @@ function reissuePanel(cancelled: Invoice[], reload: () => void): HTMLElement {
     { key: 'a', label: 'Tổng (₫)', num: true, render: (i) => money(i.totalAmount) },
     { key: 'x', label: '', render: (i) => {
       const b = h('button', { class: 'btn secondary sm' }, icon('send', 14), 'Phát hành lại');
-      b.addEventListener('click', () => busy(b, async () => {
-        try { await api.post('/api/invoices', { calculatedFeeId: i.calculatedFeeId }); toast(`Đã phát hành lại hóa đơn phòng ${i.roomCode}`); reload(); }
-        catch (e) { toast(errText(e), 'err'); }
-      }));
+      b.addEventListener('click', async () => {
+        const fee = fees.find((f) => f.calculatedFeeId === i.calculatedFeeId);
+        const total = fee ? ` với tổng ${invoiceMoney(fee.totalCalculatedAmount)}` : '';
+        if (!await confirmDialog('Phát hành lại hóa đơn',
+          `Phát hành lại ${i.invoiceCode} cho ${i.tenantName}, phòng ${i.roomCode}, ${monthLabel(i.monthYear)}${total}. Hệ thống lấy số tiền từ bảng tính đã duyệt và hiển thị hóa đơn cho khách.`,
+          'Phát hành lại hóa đơn', false, () => api.post('/api/invoices', { calculatedFeeId: i.calculatedFeeId }))) return;
+        toast(`Đã phát hành lại hóa đơn phòng ${i.roomCode}`);
+        reload();
+      });
       return b;
     } },
   ], cancelled), { sub: 'Phát hành hàng loạt không lấy lại hóa đơn đã hủy; bấm từng phòng. Nếu số liệu sai, hãy Mở lại kỳ để sửa trước.', flush: true });
@@ -244,40 +256,46 @@ async function openFee(feeId: number, draft: boolean, reload: () => void, showPe
   const fee = await api.get<Fee>(`/api/billing/fees/${feeId}`).catch((e) => { toast(errText(e), 'err'); return null; });
   if (!fee) return;
   const d = openDialog(`Phòng ${fee.roomCode} · ${fee.tenantName}`, { drawer: true });
-  const err = h('div');
   const render = (f: Fee) => {
-    mount(d.body, err, table<Fee['items'][number]>([
+    mount(d.body, table<Fee['items'][number]>([
       { key: 'n', label: 'Khoản', render: (i) => h('div', null,
         i.itemName.startsWith('✎ ') ? i.itemName.slice(2) : i.itemName,
         showPeriod ? h('span', { class: 'sub' }, `Kỳ ${i.period}`) : null) },
       { key: 'source', label: 'Nguồn', render: feeItemSource },
-      { key: 'q', label: 'Số lượng', num: true, render: (i) => draft && i.sourceChargeId == null ? qtyInput(i, f) : i.quantity },
-      { key: 'u', label: 'Đơn giá', num: true, render: (i) => draft && i.sourceChargeId == null ? priceInput(i, f) : invoiceAmount(i.unitPrice) },
+      { key: 'q', label: 'Số lượng', num: true, render: (i) => draft && i.sourceChargeId == null ? qtyInput(i) : i.quantity },
+      { key: 'u', label: 'Đơn giá', num: true, render: (i) => draft && i.sourceChargeId == null ? priceInput(i) : invoiceAmount(i.unitPrice) },
       { key: 's', label: 'Thành tiền', num: true, render: (i) => invoiceAmount(i.subtotal) },
-      { key: 'x', label: '', render: (i) => (draft && i.sourceChargeId == null ? h('button', { class: 'btn secondary sm', 'aria-label': `Xóa dòng ${i.itemName}`, onclick: () => void removeItem(i.detailId) }, 'Xóa') : '') },
+      { key: 'x', label: '', render: (i) => (draft && i.sourceChargeId == null ? h('button', { class: 'btn secondary sm', 'aria-label': `Xóa dòng ${i.itemName}`, onclick: () => void removeItem(i) }, 'Xóa') : '') },
     ], f.items, { footer: [h('td', { colspan: 4 }, 'Tổng'), h('td', { class: 'num' }, invoiceAmount(f.totalCalculatedAmount)), h('td')] }),
     draft ? h('div', { class: 'stack', style: 'gap:10px' },
       h('button', { class: 'btn', style: 'align-self:flex-start', onclick: () => addItemDialog(f.calculatedFeeId, (nf) => { render(nf); toast('Đã thêm khoản một lần'); reload(); }) }, icon('plus', 16), 'Thêm khoản một lần'),
-      h('p', { class: 'muted' }, 'Khoản một lần chỉ áp dụng cho kỳ này và được giữ khi tính lại. Khoản đã ghi trên Hợp đồng được giữ nguyên. Sửa số lượng hoặc đơn giá rồi bấm ra ngoài ô để lưu. Dòng giảm trừ có đơn giá âm.')) : null);
+      h('p', { class: 'muted' }, 'Khoản một lần chỉ áp dụng cho kỳ này và được giữ khi tính lại. Khoản đã ghi trên Hợp đồng được giữ nguyên. Sửa số lượng hoặc đơn giá rồi bấm ra ngoài ô để xem lại trước khi lưu. Dòng giảm trừ có đơn giá âm.')) : null);
   };
-  const removeItem = async (detailId: number) => {
-    try {
-      const f = await api.del<Fee>(`/api/billing/fee-items/${detailId}`);
-      render(f);
-      toast('Đã xóa dòng');
-      reload();
-    } catch (e) { err.replaceChildren(formError(errText(e))); }
+  const removeItem = async (item: Fee['items'][number]) => {
+    let updated: Fee | undefined;
+    if (!await confirmDialog('Xóa dòng phí',
+      `Xóa “${item.itemName}” (${invoiceMoney(item.subtotal)}) của phòng ${fee.roomCode}, khách ${fee.tenantName}. Tổng bảng tính nháp sẽ được cập nhật.`,
+      'Xóa dòng phí', true, async () => { updated = await api.del<Fee>(`/api/billing/fee-items/${item.detailId}`); })) return;
+    if (updated) render(updated);
+    toast('Đã xóa dòng');
+    reload();
   };
-  const save = async (detailId: number, body: { quantity?: number; unitPrice?: number }) => {
-    try {
-      const f = await api.put<Fee>(`/api/billing/fee-items/${detailId}`, body);
-      render(f);
-      toast('Đã lưu');
-      reload();
-    } catch (e) { err.replaceChildren(formError(errText(e))); }
+  const save = async (item: Fee['items'][number], fieldName: 'quantity' | 'unitPrice', value: number) => {
+    const label = fieldName === 'quantity' ? 'số lượng' : 'đơn giá';
+    const format = fieldName === 'quantity' ? String : invoiceMoney;
+    let updated: Fee | undefined;
+    if (!await confirmDialog(`Đổi ${label} dòng phí`,
+      `Đổi ${label} của “${item.itemName}”, phòng ${fee.roomCode}, từ ${format(item[fieldName])} thành ${format(value)}. Tổng bảng tính nháp sẽ được cập nhật.`,
+      `Lưu ${label} mới`, false, async () => {
+        updated = await api.put<Fee>(`/api/billing/fee-items/${item.detailId}`, { [fieldName]: value });
+      })) return false;
+    if (updated) render(updated);
+    toast('Đã lưu dòng phí');
+    reload();
+    return true;
   };
-  const qtyInput = (i: Fee['items'][number], _f: Fee) => numInput(i.quantity, (v) => save(i.detailId, { quantity: v }));
-  const priceInput = (i: Fee['items'][number], _f: Fee) => numInput(i.unitPrice, (v) => save(i.detailId, { unitPrice: v }));
+  const qtyInput = (i: Fee['items'][number]) => numInput(i.quantity, (v) => save(i, 'quantity', v));
+  const priceInput = (i: Fee['items'][number]) => numInput(i.unitPrice, (v) => save(i, 'unitPrice', v));
   render(fee);
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'));
 }
@@ -321,11 +339,11 @@ function addItemDialog(feeId: number, done: (f: Fee) => void): void {
   }));
 }
 
-function numInput(v: number, onSave: (n: number) => void): HTMLElement {
+function numInput(v: number, onSave: (n: number) => Promise<boolean>): HTMLElement {
   const i = input({ type: 'number', step: 'any', value: String(v), class: 'input num-in', style: 'width:130px;min-height:32px;padding:4px 8px', 'aria-label': 'Giá trị' });
-  i.addEventListener('change', () => {
-    const n = Number(i.value);
-    if (Number.isFinite(n) && n !== v) onSave(n);
+  i.addEventListener('change', async () => {
+    const n = i.valueAsNumber;
+    if (Number.isFinite(n) && n !== v && !await onSave(n)) i.value = String(v);
   });
   return i;
 }

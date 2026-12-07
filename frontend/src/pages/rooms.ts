@@ -98,8 +98,9 @@ function openRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
     h('button', { class: 'btn secondary', onclick: () => { d.close(); editRoom(r, types, done); } }, icon('edit', 16), 'Sửa phòng'),
     !c && r.status !== 'RENTED' && r.status !== 'CLEANING' ? h('button', { class: 'btn secondary', onclick: () => { d.close(); changeRoomStatus(r, done); } }, 'Đổi trạng thái') : null,
     r.status === 'CLEANING' ? h('button', { class: 'btn', onclick: async () => {
-      if (!(await confirmDialog('Phòng đã dọn xong', `Xác nhận phòng ${r.code} đã dọn dẹp, kiểm tra xong và sẵn sàng cho thuê lại?`, 'Đã dọn xong'))) return;
-      try { await api.patch(`/api/chi/rooms/${r.roomId}/confirm-cleaned`); d.close(); toast(`Phòng ${r.code} đã sẵn sàng cho thuê`); done(); } catch (e) { toast(errText(e), 'err'); }
+      if (!await confirmDialog('Phòng đã dọn xong', `Phòng ${r.code} sẽ chuyển sang Trống và có thể cho thuê lại.`,
+        'Đã dọn xong', false, () => api.patch(`/api/chi/rooms/${r.roomId}/confirm-cleaned`))) return;
+      d.close(); toast(`Phòng ${r.code} đã sẵn sàng cho thuê`); done();
     } }, icon('check', 16), 'Đã dọn xong, cho thuê lại') : null,
     c ? h('a', { class: 'btn', href: `#/contracts?open=${c.contractId}`, onclick: d.close }, icon('file', 16), 'Mở hợp đồng') : null,
     r.status === 'VACANT' && !r.holdUntil ? h('a', { class: 'btn', href: `#/contracts?new=${r.roomId}`, onclick: d.close }, icon('file', 16), 'Lập hợp đồng') : null);
@@ -128,9 +129,10 @@ function roomPhotos(room: LiveRoom): HTMLElement {
           catch (e) { toast(errText(e), 'err'); }
         }));
         remove.addEventListener('click', () => busy(remove, async () => {
-          if (!(await confirmDialog('Xóa ảnh phòng', 'Xóa ảnh này khỏi phòng ' + room.code + '?', 'Xóa ảnh', true))) return;
-          try { await api.del(path); await load(); }
-          catch (e) { toast(errText(e), 'err'); }
+          if (!await confirmDialog('Xóa ảnh phòng',
+            `Xóa ảnh số ${index + 1}${photo.isCover ? ' (ảnh bìa)' : ''} khỏi phòng ${room.code}. Ảnh sẽ biến mất khỏi album phòng.`,
+            'Xóa ảnh', true, () => api.del(path))) return;
+          toast('Đã xóa ảnh phòng'); await load();
         }));
         return h('div', { class: 'list-row' },
           h('img', { src: photo.mediaUrl, alt: 'Phòng ' + room.code + ', ảnh ' + (index + 1), width: 112, height: 76, style: 'object-fit:cover' }),

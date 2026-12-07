@@ -70,6 +70,7 @@ const st = await api('GET', `/api/checkout-requests/${co.checkoutId}/settlement`
 assert.equal(st.refundable, 3000000 - 25000 - st.debtTotal, 'hoàn = cọc - bồi thường - nợ');
 dlg = page.getByRole('dialog').last();
 await dlg.getByRole('button', { name: 'Lập phiếu hoàn cọc' }).click();
+await page.getByRole('dialog', { name: 'Lập phiếu hoàn cọc', exact: true }).getByRole('button', { name: 'Lập phiếu hoàn cọc', exact: true }).click();
 await toast('Đã lập phiếu hoàn cọc');
 dlg = page.getByRole('dialog').last();
 await dlg.getByRole('button', { name: 'Ghi nhận đã hoàn cọc' }).click();
@@ -80,11 +81,11 @@ log('UC104-106 quyết toán + hoàn cọc OK');
 // ---------- UC107 thanh lý + biên bản
 dlg = page.getByRole('dialog').last();
 await dlg.getByRole('button', { name: 'Thanh lý hợp đồng' }).click();
-await page.getByRole('dialog').last().getByRole('button', { name: 'Thanh lý', exact: true }).click();
+await page.getByRole('dialog').last().getByRole('button', { name: 'Thanh lý hợp đồng', exact: true }).click();
 await page.waitForTimeout(1500);
 const after = await api('GET', `/api/checkout-requests/${co.checkoutId}`);
 assert.equal(after.status, 'FINALIZED');
-assert.equal((await api('GET', `/api/chi/rooms/${fx.room.roomId}`)).status, 'CLEANING', 'phòng sang chờ dọn sau thanh lý');
+assert.equal((await api('GET', `/api/chi/rooms/${fx.room.roomId}`)).status, 'VACANT', 'phòng chuyển sang Trống sau thanh lý (ContractEndService)');
 log('UC107 thanh lý OK');
 
 // ---------- UC105 có nợ hóa đơn: khấu trừ nợ trước rồi mới tới bồi thường; cọc thiếu thì khách phải trả thêm

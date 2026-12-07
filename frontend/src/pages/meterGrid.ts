@@ -362,11 +362,13 @@ export function meterGrid({ periodId, onChange, onLoad, showTitle = true }: {
     try {
       const latest = await api.get<Grid>(`${path}/grid`);
       if (!root.isConnected) return;
-      const ok = await confirmDialog('Xác nhận chỉ số điện nước',
-        `Có ${latest.confirmableCount} bản ghi đủ điều kiện xác nhận và ${latest.flaggedCount} bản ghi còn cảnh báo trong kỳ.`,
-        'Xác nhận tất cả');
-      if (!ok || !root.isConnected || drafts.size) return;
-      const result = await api.post<Confirmation>(`${path}/readings/confirm-all`);
+      let result: Confirmation | undefined;
+      if (!await confirmDialog('Xác nhận chỉ số điện nước',
+        `Kỳ ${latest.periodName} có ${latest.confirmableCount} bản ghi đủ điều kiện và ${latest.flaggedCount} bản ghi còn cảnh báo. Các bản ghi đủ điều kiện sẽ được đánh dấu đã kiểm tra để tính tiền.`,
+        'Xác nhận tất cả', false, async () => {
+          if (!root.isConnected || drafts.size) throw new Error('Mở lại kỳ và lưu chỉ số trước khi xác nhận.');
+          result = await api.post<Confirmation>(`${path}/readings/confirm-all`);
+        }) || !result) return;
       await refresh();
       mount(notice, h('p', null, `Đã xác nhận ${result.confirmedCount} bản ghi.`),
         result.skipped.length ? h('ul', { class: 'meter-grid-warning' },

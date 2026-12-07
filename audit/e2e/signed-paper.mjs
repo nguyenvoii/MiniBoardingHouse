@@ -84,7 +84,8 @@ try {
   assert.ok(updated.ok());
   await terms.waitFor({ state: 'hidden' });
   await detail.getByText('3.500 đồng/kWh theo công tơ', { exact: true }).waitFor();
-  const [submitted] = await Promise.all([response(`${contractPath}/submit`), click(detail, 'Gửi khách')]);
+  await click(detail, 'Gửi khách');
+  const [submitted] = await Promise.all([response(`${contractPath}/submit`), click(dialog('Gửi hợp đồng cho khách'), 'Gửi hợp đồng')]);
   assert.equal((await submitted.json()).data.contract.status, 'PENDING_TENANT_SIGN');
   await click(dialog('Đã cấp tài khoản cho khách'), 'Xong');
 
@@ -152,7 +153,8 @@ try {
 
   await click(receipt, `Xóa ảnh ${scan.originalName}`);
   const confirm = dialog('Xóa ảnh bản ký');
-  await confirm.getByText(`Xóa ảnh “${scan.originalName}” khỏi phiếu thu?`, { exact: true }).waitFor();
+  await confirm.getByText(`Xóa ảnh “${scan.originalName}” khỏi phiếu thu ${invoice.invoiceCode}`, { exact: false }).waitFor();
+  await confirm.getByLabel(`Gõ lại ${invoice.invoiceCode} để xác nhận`, { exact: true }).fill(invoice.invoiceCode);
   await shot('06-xac-nhan-xoa');
   const [deleted] = await Promise.all([response(`${scanPath}/${scan.scanId}`, 'DELETE'), click(confirm, 'Xóa ảnh')]);
   assert.equal(deleted.status(), 204);

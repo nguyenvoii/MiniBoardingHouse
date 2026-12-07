@@ -1,4 +1,4 @@
-import { h, append } from '../lib/dom';
+import { h, append, busy } from '../lib/dom';
 import { icon, IconName } from '../lib/icons';
 import { money } from '../lib/format';
 import { reducedMotion } from '../lib/motion';
@@ -31,7 +31,7 @@ export function closeAppDialogs(): void {
   activeDialogs.forEach((close) => close());
 }
 
-export function openDialog(title: string, opts: { drawer?: boolean; width?: number; locked?: boolean; onClose?: () => void } = {}): DialogHandle {
+export function openDialog(title: string, opts: { drawer?: boolean; width?: number; locked?: boolean; onClose?: () => void; canDismiss?: () => boolean } = {}): DialogHandle {
   const titleId = 'dlg-title-' + ++dialogSequence;
   const dlg = h('dialog', { class: `dlg ${opts.drawer ? 'drawer' : ''}`, 'aria-labelledby': titleId }) as HTMLDialogElement;
   if (opts.width) dlg.style.width = `min(${opts.width}px, calc(100vw - 16px))`;
@@ -41,6 +41,7 @@ export function openDialog(title: string, opts: { drawer?: boolean; width?: numb
   const close = () => {
     if (closing) return;
     closing = true;
+    dlg.inert = true;
     const done = () => {
       dlg.close();
       dlg.remove();
@@ -51,17 +52,18 @@ export function openDialog(title: string, opts: { drawer?: boolean; width?: numb
     dlg.classList.add('closing');
     setTimeout(done, 170);
   };
+  const dismiss = () => { if (!opts.locked && opts.canDismiss?.() !== false) close(); };
   dlg.append(
-    h('div', { class: 'dlg-head' }, h('h2', { id: titleId }, title), opts.locked ? null : h('button', { class: 'icon-btn', 'aria-label': 'Đóng', onclick: close }, icon('x'))),
+    h('div', { class: 'dlg-head' }, h('h2', { id: titleId }, title), opts.locked ? null : h('button', { class: 'icon-btn', 'aria-label': 'Đóng', onclick: dismiss }, icon('x'))),
     body,
     foot,
   );
   dlg.addEventListener('cancel', (e) => {
     e.preventDefault();
-    if (!opts.locked) close();
+    dismiss();
   });
   dlg.addEventListener('click', (e) => {
-    if (e.target === dlg && !opts.locked) close();
+    if (e.target === dlg) dismiss();
   });
   document.body.appendChild(dlg);
   dlg.showModal();
@@ -69,14 +71,40 @@ export function openDialog(title: string, opts: { drawer?: boolean; width?: numb
   return { close, body, foot };
 }
 
-export function confirmDialog(title: string, message: string, okLabel: string, danger = false): Promise<boolean> {
+export function confirmDialog(title: string, message: string, okLabel: string, danger = false,
+  run?: () => Promise<unknown>, confirmText?: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const d = openDialog(title, { onClose: () => resolve(false) });
-    d.body.append(h('p', null, message));
-    d.foot.append(
-      h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'),
-      h('button', { class: `btn ${danger ? 'danger' : ''}`, onclick: () => { resolve(true); d.close(); } }, okLabel),
-    );
+    let pending = false;
+    let confirmed = false;
+    const d = openDialog(title, { canDismiss: () => !pending, onClose: () => resolve(confirmed) });
+    const error = h('div', { 'aria-live': 'polite' });
+    const summary = h('p', { id: `dlg-description-${dialogSequence}`, style: 'overflow-wrap:anywhere' }, message);
+    d.body.closest('dialog')?.setAttribute('aria-describedby', summary.id);
+    const code = confirmText == null ? null : input({ autocomplete: 'off' });
+    const cancel = h('button', { class: 'btn secondary', type: 'button', onclick: d.close }, 'Hủy bỏ');
+    const ok = h('button', { class: `btn ${danger ? 'danger' : ''}`, type: 'button', disabled: !!code }, okLabel);
+    code?.addEventListener('input', () => { ok.disabled = code.value.trim() !== confirmText; });
+    append(d.body, [summary, code ? field(`Gõ lại ${confirmText} để xác nhận`, code) : null, error]);
+    d.foot.style.flexWrap = 'wrap';
+    d.foot.append(cancel, ok);
+    cancel.focus();
+    ok.addEventListener('click', () => busy(ok, async () => {
+      if (pending || (code && code.value.trim() !== confirmText)) return;
+      pending = true;
+      cancel.disabled = true;
+      if (code) code.disabled = true;
+      error.replaceChildren();
+      try {
+        if (run) await run();
+        confirmed = true;
+        d.close();
+      } catch (e) {
+        error.replaceChildren(formError(e instanceof Error ? e.message : 'Có lỗi xảy ra, thử lại sau.'));
+        cancel.disabled = false;
+        if (code) code.disabled = false;
+        cancel.focus();
+      } finally { pending = false; }
+    }));
   });
 }
 

@@ -3,7 +3,7 @@ import { icon } from '../lib/icons';
 import { api, can, errText, Page } from '../lib/api';
 import { getMonth } from '../lib/ctx';
 import { date, dateTime, money, monthLabel } from '../lib/format';
-import type { Invoice, Payment } from '../data/types';
+import type { Fee, Invoice, Payment } from '../data/types';
 import { confirmDialog, emptyState, field, formError, input, openDialog, pageHead, plate, select, statusBadge, table, toast } from '../ui/kit';
 import { signedImageError, signedImagePicker, viewSignedImage } from '../ui/signedImage';
 import { openPaymentDialog } from './payments';
@@ -101,26 +101,36 @@ async function openInvoice(row: Invoice, reload: () => void): Promise<void> {
   const d = openDialog(`Hóa đơn ${inv.invoiceCode}`, { drawer: true });
   const scanStatus = h('p', { class: 'muted', role: 'status' }, signedScanStatus(statement.signedScanCount ?? 0));
   d.body.append(invoiceStatementView(statement, false, scanStatus),
-    invoiceScans(id, inv.paymentStatus === 'CANCELLED', scanStatus));
+    invoiceScans(inv, inv.paymentStatus === 'CANCELLED', scanStatus));
+  const subject = `hóa đơn ${inv.invoiceCode}, phòng ${inv.roomCode}, khách ${inv.tenantName}, ${monthLabel(inv.monthYear)}`;
   const pay = h('button', { class: 'btn', disabled: inv.paymentStatus === 'PAID' || inv.paymentStatus === 'CANCELLED' }, icon('wallet', 16), 'Thu tiền');
   pay.addEventListener('click', () => { d.close(); openPaymentDialog(inv, reload); });
   const print = printInvoiceButton(`/api/invoices/${id}/print`);
   const mail = h('button', { class: 'btn secondary' }, icon('mail', 16), 'Gửi email');
   mail.addEventListener('click', async () => {
-    try {
-      const r = await api.post<{ status: string }>(`/api/invoices/${id}/send-email`);
-      if (r?.status === 'SENT') toast('Đã gửi hóa đơn qua email');
-      else if (r?.status === 'FAILED') toast('Gửi email thất bại. Kiểm tra cấu hình thư và địa chỉ email của khách.', 'err');
-      else toast('Chưa gửi được: máy chủ chưa cấu hình gửi thư, hóa đơn mới chỉ được ghi vào hàng chờ.', 'err');
-    } catch (e) { toast(errText(e), 'err'); }
+    let status: string | undefined;
+    if (!await confirmDialog('Gửi email hóa đơn',
+      `Gửi ${subject} (${invoiceMoney(inv.totalAmount)}) đến địa chỉ email đã đăng ký của khách.`,
+      'Gửi email hóa đơn', false, async () => {
+        const r = await api.post<{ status: string }>(`/api/invoices/${id}/send-email`);
+        status = r?.status;
+        if (status === 'FAILED') throw new Error('Gửi email thất bại. Kiểm tra cấu hình thư và địa chỉ email của khách.');
+      })) return;
+    if (status === 'SENT') toast('Đã gửi hóa đơn qua email');
+    else toast('Chưa gửi được: máy chủ chưa cấu hình gửi thư, hóa đơn mới chỉ được ghi vào hàng chờ.', 'err');
   });
   const app = h('button', { class: 'btn secondary' }, icon('send', 16), 'Gửi vào ứng dụng');
   app.addEventListener('click', async () => {
-    try { const r = await api.post<{ status: string }>(`/api/invoices/${id}/send-app`); toast(r?.status === 'SENT' ? 'Đã gửi thông báo hóa đơn vào ứng dụng của khách' : 'Chưa gửi được: khách chưa có tài khoản đăng nhập', r?.status === 'SENT' ? 'ok' : 'err'); void paintNotifs(); }
-    catch (e) { toast(errText(e), 'err'); }
+    if (!await confirmDialog('Gửi thông báo hóa đơn',
+      `Gửi ${subject} (${invoiceMoney(inv.totalAmount)}) vào ứng dụng của khách.`, 'Gửi thông báo hóa đơn', false, async () => {
+        const r = await api.post<{ status: string }>(`/api/invoices/${id}/send-app`);
+        if (r?.status !== 'SENT') throw new Error('Chưa gửi được: khách chưa có tài khoản đăng nhập');
+      })) return;
+    toast('Đã gửi thông báo hóa đơn vào ứng dụng của khách');
+    void paintNotifs();
   });
   const share = h('button', { class: 'btn secondary', disabled: inv.paymentStatus === 'CANCELLED' }, icon('route', 16), 'Liên kết chia sẻ');
-  share.addEventListener('click', () => shareDialog(id));
+  share.addEventListener('click', () => shareDialog(inv));
   d.foot.style.flexWrap = 'wrap'; // nhiều nút: xuống dòng thay vì tràn khỏi ngăn
   d.foot.append(print, mail, app, share, pay);
 
@@ -150,8 +160,10 @@ async function openInvoice(row: Invoice, reload: () => void): Promise<void> {
   if (inv.paidAmount > inv.totalAmount) {
     const toBal = h('button', { class: 'btn secondary sm' }, icon('wallet', 14), 'Chuyển phần trả dư vào số dư');
     toBal.addEventListener('click', async () => {
-      try { await api.post(`/api/invoices/${id}/overpayment/to-balance`); d.close(); toast('Đã chuyển phần trả dư vào số dư trả trước của khách'); reload(); }
-      catch (e) { toast(errText(e), 'err'); }
+      if (!await confirmDialog('Chuyển phần trả dư',
+        `Chuyển ${invoiceMoney(inv.paidAmount - inv.totalAmount)} trả dư từ ${subject} sang số dư trả trước của khách để cấn trừ sau.`,
+        'Chuyển vào số dư', false, () => api.post(`/api/invoices/${id}/overpayment/to-balance`))) return;
+      d.close(); toast('Đã chuyển phần trả dư vào số dư trả trước của khách'); reload();
     });
     d.body.append(h('div', { class: 'danger-zone' }, h('p', null, `Khách đã trả dư ${money(inv.paidAmount - inv.totalAmount)} ₫.`), toBal));
   }
@@ -164,10 +176,17 @@ async function openInvoice(row: Invoice, reload: () => void): Promise<void> {
 
   if (inv.paymentStatus === 'CANCELLED' && can('LANDLORD', 'MANAGER')) {
     const re = h('button', { class: 'btn secondary' }, icon('send', 16), 'Phát hành lại');
-    re.addEventListener('click', async () => {
-      try { await api.post('/api/invoices', { calculatedFeeId: inv.calculatedFeeId }); d.close(); toast('Đã phát hành lại hóa đơn'); reload(); }
-      catch (e) { toast(errText(e), 'err'); }
-    });
+    re.addEventListener('click', () => busy(re, async () => {
+      const fee = await api.get<Fee>(`/api/billing/fees/${inv.calculatedFeeId}`).catch((e) => {
+        toast(e instanceof Error ? e.message : errText(e), 'err');
+        return null;
+      });
+      if (!fee || !re.isConnected) return;
+      if (!await confirmDialog('Phát hành lại hóa đơn',
+        `Phát hành lại ${subject} với tổng ${invoiceMoney(fee.totalCalculatedAmount)} theo bảng tính đã duyệt. Hóa đơn sẽ hiển thị cho khách.`,
+        'Phát hành lại hóa đơn', false, () => api.post('/api/invoices', { calculatedFeeId: inv.calculatedFeeId }))) return;
+      d.close(); toast('Đã phát hành lại hóa đơn'); reload();
+    }));
     d.body.append(h('div', { class: 'danger-zone' }, h('p', null, 'Hóa đơn này đã hủy. Nếu kỳ tính tiền còn đúng, phát hành lại để người thuê thấy hóa đơn mới.'), re));
   } else if (inv.paymentStatus !== 'CANCELLED') {
     const reason = h('textarea', { class: 'textarea', maxlength: '500', placeholder: 'Lý do hủy (bắt buộc), ví dụ: phát hành nhầm kỳ, sai chỉ số' }) as HTMLTextAreaElement;
@@ -176,11 +195,10 @@ async function openInvoice(row: Invoice, reload: () => void): Promise<void> {
     cancel.addEventListener('click', async () => {
       err.replaceChildren();
       if (!reason.value.trim()) { err.replaceChildren(formError('Nhập lý do hủy hóa đơn.')); reason.focus(); return; }
-      if (!(await confirmDialog('Hủy hóa đơn', `Hủy hóa đơn ${inv.invoiceCode}? Người thuê không còn thấy hóa đơn này. Chỉ hủy được khi chưa thu tiền. Sau đó bạn mở lại kỳ để sửa hoặc phát hành lại.`, 'Hủy hóa đơn', true))) return;
-      try {
-        await api.patch(`/api/invoices/${id}/cancel`, { reason: reason.value.trim() });
-        d.close(); toast('Đã hủy hóa đơn'); reload();
-      } catch (e) { err.replaceChildren(formError(errText(e))); }
+      if (!await confirmDialog('Hủy hóa đơn',
+        `Hủy ${subject} (${invoiceMoney(inv.totalAmount)}). Người thuê sẽ không còn thấy hóa đơn này. Chỉ hủy được khi chưa thu tiền.`,
+        'Hủy hóa đơn', true, () => api.patch(`/api/invoices/${id}/cancel`, { reason: reason.value.trim() }))) return;
+      d.close(); toast('Đã hủy hóa đơn'); reload();
     });
     d.body.append(h('details', { class: 'danger-zone' }, h('summary', { style: 'cursor:pointer;font-weight:600' }, 'Hủy hóa đơn (phát hành nhầm)'),
       h('p', null, 'Chỉ dùng khi phát hành nhầm hoặc sai số liệu và chưa thu tiền.'), err, field('Lý do hủy', reason), cancel));
@@ -195,8 +213,8 @@ interface InvoiceScan {
   fileUrl: string;
 }
 
-function invoiceScans(invoiceId: number, cancelled: boolean, status: HTMLElement): HTMLElement {
-  const path = `/api/invoices/${invoiceId}/scans`;
+function invoiceScans(inv: Invoice, cancelled: boolean, status: HTMLElement): HTMLElement {
+  const path = `/api/invoices/${inv.invoiceId}/scans`;
   const loading = h('p', { class: 'muted' }, 'Đang tải ảnh bản ký…');
   const list = h('div', { class: 'stack' }, loading);
   const error = h('div');
@@ -217,13 +235,11 @@ function invoiceScans(invoiceId: number, cancelled: boolean, status: HTMLElement
         const remove = can('LANDLORD', 'MANAGER') ? h('button', { class: 'btn ghost sm', type: 'button',
           'aria-label': `Xóa ảnh ${name}` }, 'Xóa ảnh') : null;
         remove?.addEventListener('click', () => busy(remove, async () => {
-          if (!(await confirmDialog('Xóa ảnh bản ký', `Xóa ảnh “${name}” khỏi phiếu thu?`, 'Xóa ảnh', true))) return;
-          error.replaceChildren();
-          try {
-            await api.del(`${path}/${scan.scanId}`);
-            toast('Đã xóa ảnh bản ký');
-            await refresh();
-          } catch (e) { error.replaceChildren(signedImageError(e)); }
+          if (!await confirmDialog('Xóa ảnh bản ký',
+            `Xóa ảnh “${name}” khỏi phiếu thu ${inv.invoiceCode} của phòng ${inv.roomCode}. Ảnh bị xóa vĩnh viễn và cần tải lại nếu muốn sử dụng.`,
+            'Xóa ảnh', true, () => api.del(`${path}/${scan.scanId}`), inv.invoiceCode)) return;
+          toast('Đã xóa ảnh bản ký');
+          await refresh();
         }));
         return h('div', { class: 'stack', style: 'gap:6px' },
           h('strong', { style: 'overflow-wrap:anywhere' }, name),
@@ -271,23 +287,32 @@ function uploadInvoiceScan(path: string, done: () => void): void {
   }));
 }
 
-function shareDialog(id: number): void {
+function shareDialog(inv: Invoice): void {
+  const id = inv.invoiceId;
   const d = openDialog('Liên kết chia sẻ hóa đơn');
-  const box = h('div', { class: 'stack' }, 'Đang tạo liên kết…');
-  d.body.append(box);
-  d.foot.append(h('button', { class: 'btn', onclick: d.close }, 'Xong'));
-  void (async () => {
+  const box = h('div', { class: 'stack' });
+  const create = h('button', { class: 'btn' }, 'Tạo liên kết chia sẻ');
+  d.body.append(h('p', null, `Ai có liên kết đều xem được tổng tiền và hạn trả của hóa đơn ${inv.invoiceCode}, phòng ${inv.roomCode}, mà không cần đăng nhập.`), box);
+  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Quay lại'), create);
+  create.addEventListener('click', () => busy(create, async () => {
     try {
       const r = await api.post<{ shareLink: string }>(`/api/invoices/${id}/share-link`);
       const url = `${location.origin}${location.pathname}#/share/${r.shareLink.split('/').pop()}`;
       const copy = h('button', { class: 'btn secondary' }, icon('check', 16), 'Chép liên kết');
       copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(url); toast('Đã chép liên kết'); } catch { toast('Không chép được, hãy chép tay', 'err'); } });
       const revoke = h('button', { class: 'btn danger' }, 'Thu hồi liên kết');
-      revoke.addEventListener('click', async () => { try { await api.del(`/api/invoices/${id}/share-link`); d.close(); toast('Đã thu hồi liên kết'); } catch (e) { toast(errText(e), 'err'); } });
-      box.replaceChildren(h('p', { class: 'muted' }, 'Ai có liên kết xem được tổng tiền và hạn trả của hóa đơn này, không cần đăng nhập. Thu hồi nếu gửi nhầm.'),
-        h('input', { class: 'input', readonly: true, value: url, 'aria-label': 'Liên kết chia sẻ' }), h('div', { style: 'display:flex;gap:8px' }, copy, revoke));
-    } catch (e) { box.replaceChildren(formError(errText(e))); }
-  })();
+      revoke.addEventListener('click', async () => {
+        if (!await confirmDialog('Thu hồi liên kết hóa đơn',
+          `Thu hồi liên kết của hóa đơn ${inv.invoiceCode}, phòng ${inv.roomCode}. Người đang giữ liên kết sẽ mất quyền xem qua liên kết này.`,
+          'Thu hồi liên kết', true, () => api.del(`/api/invoices/${id}/share-link`))) return;
+        d.close(); toast('Đã thu hồi liên kết');
+      });
+      create.remove();
+      box.replaceChildren(h('input', { class: 'input', readonly: true, value: url, 'aria-label': 'Liên kết chia sẻ' }),
+        h('div', { style: 'display:flex;gap:8px' }, copy, revoke));
+      toast('Đã tạo liên kết chia sẻ');
+    } catch (e) { box.replaceChildren(formError(e instanceof Error ? e.message : errText(e))); }
+  }));
 }
 
 function adjustDialog(inv: Invoice, done: () => void): void {

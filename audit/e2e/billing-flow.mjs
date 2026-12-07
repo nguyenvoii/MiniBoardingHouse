@@ -79,8 +79,7 @@ const calcUi = async (label) => {
   await page.getByLabel('Cách chia điện nước chung').selectOption(label);
   const calc = page.waitForResponse((r) => r.url().includes(`/api/billing/periods/${billingId}/calculate`) && r.request().method() === 'POST');
   await page.getByRole('button', { name: /^Tính (tiền|lại)$/ }).click();
-  const dlgOk = page.getByRole('dialog').last().getByRole('button', { name: 'Tính lại', exact: true });
-  if (await dlgOk.isVisible().catch(() => false)) await dlgOk.click();
+  await page.getByRole('dialog', { name: /^Tính (tiền|lại) kỳ$/ }).getByRole('button', { name: /^Tính (tiền|lại)$/ }).click();
   assert.equal((await calc).status(), 200);
   await page.waitForTimeout(1200);
   return api('GET', `/api/billing/periods/${billingId}`);
@@ -162,10 +161,19 @@ assert.ok(Array.isArray(an));
 // ---------- UC76 bảng tổng hợp tiền phải thu theo tháng (sau khi duyệt, phát hành)
 await goto('/billing'); await goto(`/billing/${billingId}`); await page.waitForTimeout(1000);
 await page.getByRole('button', { name: 'Duyệt kỳ', exact: true }).first().click();
-await page.getByRole('dialog').last().getByRole('button', { name: 'Duyệt kỳ', exact: true }).click();
-const force = page.getByRole('dialog').last().getByRole('button', { name: 'Vẫn duyệt' });
-await Promise.race([page.waitForResponse((r) => r.url().includes('/approve') && r.status() === 200), force.waitFor().then(() => 'force')]).then(async (x) => { if (x === 'force') { await force.click(); } });
-await page.waitForTimeout(1500);
+const approved = () => page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(`/${billingId}/approve`) && r.request().method() === 'POST');
+let [approval] = await Promise.all([
+  approved(),
+  page.getByRole('dialog', { name: 'Duyệt kỳ tính tiền' }).getByRole('button', { name: 'Duyệt kỳ', exact: true }).click(),
+]);
+if (approval.status() === 409) {
+  [approval] = await Promise.all([
+    approved(),
+    page.getByRole('dialog', { name: 'Còn phòng thiếu chỉ số' }).getByRole('button', { name: 'Vẫn duyệt', exact: true }).click(),
+  ]);
+}
+assert.ok(approval.ok(), await approval.text());
+await page.getByText('Đã duyệt kỳ', { exact: true }).first().waitFor();
 assert.equal((await api('GET', `/api/billing/periods/${billingId}`)).period.status, 'APPROVED');
 const tTok1 = await tenantToken(s, r1.tenant.tenantId); // khách có tài khoản trước khi phát hành để nhận thông báo (UC79)
 const issued = await api('POST', '/api/invoices/batch', { billingPeriodId: billingId });

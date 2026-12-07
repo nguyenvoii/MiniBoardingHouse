@@ -23,9 +23,11 @@ export function roomFurnishings(roomId?: number): HTMLElement {
       list.replaceChildren(...(items.length ? items.map((item) => {
         const remove = h('button', { class: 'btn secondary sm' }, 'Xóa');
         remove.addEventListener('click', () => busy(remove, async () => {
-          if (!(await confirmDialog('Xóa thiết bị', 'Xóa ' + item.itemName + (catalog ? ' khỏi danh mục?' : ' khỏi phòng?'), 'Xóa thiết bị', true))) return;
-          try { await api.del(target + '/' + item.furnishingId); await load(); }
-          catch (e) { toast(errText(e), 'err'); }
+          const where = catalog ? 'danh mục chuẩn' : `phòng #${roomId}`;
+          if (!await confirmDialog('Xóa thiết bị',
+            `Xóa “${item.itemName}” (số lượng ${item.quantity}) khỏi ${where}. Thiết bị sẽ không còn trong danh sách này.`,
+            'Xóa thiết bị', true, () => api.del(target + '/' + item.furnishingId))) return;
+          toast('Đã xóa thiết bị'); await load();
         }));
         return h('div', { class: 'list-row' },
           h('div', { class: 'grow' }, h('b', null, item.itemName),
@@ -40,8 +42,12 @@ export function roomFurnishings(roomId?: number): HTMLElement {
     try {
       const items = await api.get<Furnishing[]>(endpoint + '/standard-catalog');
       if (!items.length) { toast('Danh mục thiết bị chuẩn đang trống'); return; }
-      if (!(await confirmDialog('Áp dụng bộ nội thất chuẩn', items.map((item) => item.itemName).join(', '), 'Áp dụng'))) return;
-      const added = await api.post<Furnishing[]>(endpoint + '/apply-standard/' + roomId);
+      let added: Furnishing[] = [];
+      if (!await confirmDialog('Áp dụng bộ nội thất chuẩn',
+        `Bổ sung cho phòng #${roomId} các thiết bị còn thiếu trong bộ chuẩn: ${items.map((item) => item.itemName).join(', ')}.`,
+        'Áp dụng bộ nội thất', false, async () => {
+          added = await api.post<Furnishing[]>(endpoint + '/apply-standard/' + roomId);
+        })) return;
       toast(added.length ? 'Đã thêm ' + added.length + ' thiết bị' : 'Phòng đã có đủ thiết bị trong bộ chuẩn');
       await load();
     } catch (e) { toast(errText(e), 'err'); }

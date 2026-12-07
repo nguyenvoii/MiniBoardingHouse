@@ -2,12 +2,15 @@
 import { start, assert, tag, log } from './lib.mjs';
 const s = await start();
 const { page, api, goto } = s;
-const DB = 'MiniBoardingHouseQA_20261122';
+const DB = process.env.TMP_DB ?? 'MBH_P123_TMP';
 await goto('/settings'); await page.waitForTimeout(600);
 await page.getByRole('tab', { name: 'Sao lưu', exact: true }).click(); await page.waitForTimeout(600);
 const before = (await api('GET', '/api/admin/backups')).length;
 await page.getByRole('button', { name: 'Sao lưu ngay' }).click();
-await page.waitForResponse((r) => r.url().endsWith('/api/admin/backups') && r.request().method() === 'POST');
+await Promise.all([
+  page.waitForResponse((r) => r.url().endsWith('/api/admin/backups') && r.request().method() === 'POST'),
+  page.getByRole('dialog', { name: 'Sao lưu cơ sở dữ liệu' }).getByRole('button', { name: 'Tạo bản sao lưu', exact: true }).click(),
+]);
 const backups = await api('GET', '/api/admin/backups');
 assert.equal(backups.length, before + 1);
 const bk = backups[0];

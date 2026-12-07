@@ -96,6 +96,7 @@ try {
   await screenshot(manager, '02-quan-ly-tiep-nhan');
   const started = response(manager, 'PATCH', `${requestPath}/start`);
   await click(accepted, 'Bắt đầu xử lý');
+  await manager.getByRole('dialog', { name: 'Bắt đầu xử lý', exact: true }).getByRole('button', { name: 'Bắt đầu xử lý', exact: true }).click();
   assert.equal((await data(started)).status, 'IN_PROGRESS');
   await accepted.waitFor({ state: 'hidden' });
   const fixing = await openTicket(manager, description, 'Đang sửa');
@@ -114,6 +115,7 @@ try {
   await screenshot(manager, '04-hoan-thanh');
   const closed = response(manager, 'PATCH', `${requestPath}/close`);
   await click(resolvedDetail, 'Xác nhận hoàn tất');
+  await manager.getByRole('dialog', { name: 'Đóng yêu cầu sửa chữa', exact: true }).getByRole('button', { name: 'Đóng yêu cầu sửa chữa', exact: true }).click();
   assert.equal((await data(closed)).status, 'CLOSED');
   await resolvedDetail.waitFor({ state: 'hidden' });
   await manager.getByLabel('Lọc theo trạng thái sự cố').selectOption({ label: 'Hoàn thành' });
@@ -161,6 +163,7 @@ try {
   const ownerTicket = await openTicket(page, description, 'Hoàn thành');
   const confirmed = response(page, 'POST', `${chargePath}/confirm-charge`);
   await click(ownerTicket, 'Xác nhận tính vào khách');
+  await page.getByRole('dialog', { name: 'Xác nhận phí sửa chữa', exact: true }).getByRole('button', { name: 'Xác nhận tính vào khách', exact: true }).click();
   const charged = await data(confirmed);
   assert.deepEqual([charged.chargeTo, charged.chargeConfirmed, charged.billed, Number(charged.repairCost)], ['TENANT', true, true, cost]);
   assert.ok(charged.chargeConfirmedAt);
@@ -242,6 +245,7 @@ try {
   }
   const qrResponse = response(customer, 'POST', '/api/me/payments/qr');
   await click(invoiceCard, `Trả ${amount(expectedTotal)} ₫ bằng QR`);
+  await click(dialog(customer, 'Tạo mã QR thanh toán'), 'Tạo mã QR thanh toán');
   const { payment } = await data(qrResponse);
   assert.deepEqual([payment.status, Number(payment.amountPaid)], ['PENDING', expectedTotal]);
   const qr = dialog(customer, 'Quét mã để trả tiền');
@@ -279,12 +283,12 @@ try {
   const reject = dialog(page, 'Từ chối yêu cầu sửa chữa');
   const rejectedNote = reject.getByLabel('Lý do từ chối', { exact: true });
   await rejectedNote.fill('ngắn');
-  await click(reject, 'Từ chối');
+  await click(reject, 'Từ chối yêu cầu');
   await visible(reject.getByRole('alert'), 'Lý do từ chối phải từ 10 đến 255 ký tự');
   await screenshot(page, '18-bat-buoc-ly-do-tu-choi');
   await rejectedNote.fill(rejectReason);
   const rejection = response(page, 'POST', `/api/maintenance/${rejected.requestId}/reject`);
-  await click(reject, 'Từ chối');
+  await click(reject, 'Từ chối yêu cầu');
   const rejectedTicket = await data(rejection);
   assert.deepEqual([rejectedTicket.status, rejectedTicket.rejectReason, rejectedTicket.billed], ['REJECTED', rejectReason, false]);
   await reject.waitFor({ state: 'hidden' });

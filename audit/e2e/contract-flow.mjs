@@ -120,6 +120,7 @@ log('UC45 PDF OK');
 const path = `/api/contracts/${c.contractId}`;
 const submission = response(page, `${path}/submit`);
 await dlg.getByRole('button', { name: 'Gửi khách' }).click();
+await page.getByRole('dialog', { name: 'Gửi hợp đồng cho khách', exact: true }).getByRole('button', { name: 'Gửi hợp đồng', exact: true }).click();
 const submitted = await submission;
 assert.equal(submitted.status(), 200);
 assert.equal((await submitted.json()).data.contract.status, 'PENDING_TENANT_SIGN');

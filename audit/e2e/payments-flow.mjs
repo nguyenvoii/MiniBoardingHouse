@@ -78,11 +78,13 @@ const tTok = await tenantToken(s, fx.tenant.tenantId);
 const tenantUi = await openAs(s, tTok, { width: 420, height: 900 });
 dlg = await openInvoice();
 await dlg.getByRole('button', { name: 'Gửi vào ứng dụng' }).click();
+await page.getByRole('dialog', { name: 'Gửi thông báo hóa đơn', exact: true }).getByRole('button', { name: 'Gửi thông báo hóa đơn', exact: true }).click();
 await toast('Đã gửi thông báo hóa đơn vào ứng dụng của khách');
 await dlg.getByText(/Ứng dụng · đã gửi/).first().waitFor();
 await dlg.getByRole('button', { name: 'Liên kết chia sẻ' }).click();
 const sd = page.getByRole('dialog').last();
-const url = await sd.getByLabel('Liên kết chia sẻ').inputValue();
+await sd.getByRole('button', { name: 'Tạo liên kết chia sẻ', exact: true }).click();
+const url = await sd.getByLabel('Liên kết chia sẻ', { exact: true }).inputValue();
 assert.match(url, /#\/share\/[\w-]+$/);
 const anon = await s.browser.newContext();
 const ap = await anon.newPage();
@@ -90,6 +92,7 @@ await ap.goto(url);
 await ap.getByText(`Hóa đơn ${inv.invoiceCode}`).waitFor();
 await ap.getByText('Còn phải trả').waitFor();
 await sd.getByRole('button', { name: 'Thu hồi liên kết' }).click();
+await page.getByRole('dialog', { name: 'Thu hồi liên kết hóa đơn', exact: true }).getByRole('button', { name: 'Thu hồi liên kết', exact: true }).click();
 await toast('Đã thu hồi liên kết');
 await ap.reload();
 await ap.getByText('Liên kết không còn hiệu lực').waitFor();
@@ -123,6 +126,7 @@ log('UC83 điều chỉnh + báo khách OK');
 // ---------- UC92 trả dư -> số dư -> hoàn tiền / cấn trừ / hủy cấn trừ
 dlg = await openInvoice();
 await dlg.getByRole('button', { name: 'Chuyển phần trả dư vào số dư' }).click();
+await page.getByRole('dialog', { name: 'Chuyển phần trả dư', exact: true }).getByRole('button', { name: 'Chuyển vào số dư', exact: true }).click();
 await toast('Đã chuyển phần trả dư vào số dư trả trước của khách');
 let bal = await api('GET', `/api/tenants/${fx.tenant.tenantId}/prepayment`);
 assert.equal(bal.excessBalance, 100000 + 0, 'số dư = phần trả dư');
@@ -143,6 +147,7 @@ if (fx2) {
   assert.equal(autoInv.paidAmount, 100000, 'phần cấn trừ tính vào số đã trả của hóa đơn được cấn trừ');
   const undone = page.waitForResponse((r) => r.url().includes('/api/prepayments/deductions/') && r.request().method() === 'DELETE');
   await pd.getByRole('button', { name: 'Hủy cấn trừ' }).click();
+  await page.getByRole('dialog', { name: 'Hủy cấn trừ', exact: true }).getByRole('button', { name: 'Hủy cấn trừ', exact: true }).click();
   const ur = await undone;
   assert.equal(ur.status(), 200, await ur.text());
   assert.equal((await api('GET', `/api/tenants/${fx.tenant.tenantId}/prepayment`)).excessBalance, 100000);
@@ -152,21 +157,28 @@ await pd.getByRole('button', { name: 'Hoàn tiền cho khách' }).click();
 await pd.getByText('Nhập số tiền lớn hơn 0.').waitFor();
 await pd.getByLabel('Số tiền').fill('500000'); // vượt số dư
 await pd.getByRole('button', { name: 'Hoàn tiền cho khách' }).click();
-await pd.locator('.form-error, [role=alert]').first().waitFor();
+await page.getByRole('dialog', { name: 'Hoàn tiền cho khách', exact: true }).getByRole('button', { name: 'Hoàn tiền cho khách', exact: true }).click();
+await page.getByRole('dialog', { name: 'Hoàn tiền cho khách', exact: true }).getByRole('alert').waitFor();
+await page.getByRole('dialog', { name: 'Hoàn tiền cho khách', exact: true }).getByRole('button', { name: 'Hủy bỏ', exact: true }).click();
 assert.equal((await api('GET', `/api/tenants/${fx.tenant.tenantId}/prepayment`)).excessBalance, 100000, 'hoàn vượt số dư bị từ chối');
 if (fx2) {
   await pd.getByLabel('Số tiền').fill('40000');
   await pd.getByRole('button', { name: 'Cấn trừ vào hóa đơn' }).click();
+  await page.getByRole('dialog', { name: 'Cấn trừ vào hóa đơn', exact: true }).getByRole('button', { name: 'Cấn trừ vào hóa đơn', exact: true }).click();
   await toast('Đã cấn trừ vào hóa đơn');
   assert.equal((await api('GET', `/api/tenants/${fx.tenant.tenantId}/prepayment`)).excessBalance, 60000);
   assert.equal((await api('GET', `/api/tenants/${fx.tenant.tenantId}/prepayment/deductions`)).length, 1, 'ghi nhận lần cấn trừ tay');
   await pd.getByRole('row').filter({ hasText: '40.000' }).getByRole('button', { name: 'Hủy cấn trừ' }).click();
-  await page.waitForResponse((r) => r.url().includes('/api/prepayments/deductions/') && r.request().method() === 'DELETE');
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/api/prepayments/deductions/') && r.request().method() === 'DELETE'),
+    page.getByRole('dialog', { name: 'Hủy cấn trừ', exact: true }).getByRole('button', { name: 'Hủy cấn trừ', exact: true }).click(),
+  ]);
   await page.waitForTimeout(500);
   assert.equal((await api('GET', `/api/tenants/${fx.tenant.tenantId}/prepayment`)).excessBalance, 100000);
 }
 await pd.getByLabel('Số tiền').fill('30000');
 await pd.getByRole('button', { name: 'Hoàn tiền cho khách' }).click();
+await page.getByRole('dialog', { name: 'Hoàn tiền cho khách', exact: true }).getByRole('button', { name: 'Hoàn tiền cho khách', exact: true }).click();
 await toast('Đã hoàn tiền, số dư đã trừ');
 assert.equal((await api('GET', `/api/tenants/${fx.tenant.tenantId}/prepayment`)).excessBalance, 70000);
 log('UC92 trả dư / số dư / cấn trừ / hoàn tiền OK', fx2 ? '' : '(chưa chứng minh cấn trừ)');

@@ -2,7 +2,7 @@ import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, errText } from '../lib/api';
 import { money } from '../lib/format';
-import { emptyState, field, formError, input, openDialog, select, table, toast } from '../ui/kit';
+import { confirmDialog, emptyState, field, formError, input, openDialog, select, table, toast } from '../ui/kit';
 import { payerLabel, type RepairCategory, type RepairPrice } from './repairForm';
 
 const PATH = '/api/repair-prices';
@@ -24,13 +24,12 @@ export async function repairPricesTab(reload: () => void): Promise<HTMLElement> 
         !p.active ? 'Đã ẩn' : p.categoryActive ? 'Đang niêm yết' : 'Nhóm đã tắt') },
       { key: 'actions', label: 'Thao tác', render: (p) => {
         const toggle = h('button', { class: 'btn secondary sm' }, p.active ? 'Ẩn' : 'Hiện');
-        toggle.addEventListener('click', () => void busy(toggle, async () => {
-          try {
-            await api.patch(`${PATH}/${p.priceId}/active?active=${!p.active}`);
-            toast(p.active ? 'Đã ẩn hạng mục' : 'Đã bật hạng mục');
-            reload();
-          } catch (e) { toast(errText(e), 'err'); }
-        }));
+        toggle.addEventListener('click', async () => {
+          const label = p.active ? 'Ẩn hạng mục' : 'Niêm yết hạng mục';
+          if (!await confirmDialog(label, `${label} “${p.name}” (${money(p.unitPrice)} ₫/${p.unit}). Thay đổi áp dụng cho yêu cầu sửa chữa mới.`,
+            label, false, () => api.patch(`${PATH}/${p.priceId}/active?active=${!p.active}`))) return;
+          toast(p.active ? 'Đã ẩn hạng mục' : 'Đã bật hạng mục'); reload();
+        });
         return h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
           h('button', { class: 'btn secondary sm', onclick: () => editPrice(p, categories, reload) }, 'Sửa'), toggle);
       } },

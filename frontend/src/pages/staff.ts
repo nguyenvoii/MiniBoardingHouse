@@ -80,9 +80,11 @@ function edit(s: Staff, done: () => void): void {
 
 async function toggle(s: Staff, done: () => void): Promise<void> {
   const lock = s.status === 'ACTIVE';
-  if (!(await confirmDialog(lock ? 'Khóa tài khoản' : 'Mở khóa tài khoản', lock ? `${s.fullName} sẽ không đăng nhập được ngay lập tức.` : `${s.fullName} đăng nhập lại được.`, lock ? 'Khóa' : 'Mở khóa', lock))) return;
-  try { await api.patch(`/api/staff/${s.userId}/status`, { status: lock ? 'LOCKED' : 'ACTIVE' }); toast(lock ? 'Đã khóa' : 'Đã mở khóa'); done(); }
-  catch (e) { toast(errText(e), 'err'); }
+  const action = lock ? 'Khóa tài khoản' : 'Mở khóa tài khoản';
+  if (!await confirmDialog(action,
+    `${s.fullName} (${s.email ?? s.phoneNumber ?? '#' + s.userId}) ${lock ? 'sẽ mất quyền đăng nhập ngay.' : 'sẽ đăng nhập được trở lại.'}`,
+    lock ? 'Khóa' : 'Mở khóa', lock, () => api.patch(`/api/staff/${s.userId}/status`, { status: lock ? 'LOCKED' : 'ACTIVE' }))) return;
+  toast(lock ? 'Đã khóa' : 'Đã mở khóa'); done();
 }
 
 export async function activityTable(): Promise<HTMLElement> {

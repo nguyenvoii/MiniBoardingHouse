@@ -102,6 +102,7 @@ try {
   await click(dialog(), 'Lưu');
   await page.getByText('Đã lưu điều khoản', { exact: true }).waitFor();
   await click(page, 'Gửi khách');
+  await page.getByRole('dialog', { name: 'Gửi hợp đồng cho khách', exact: true }).getByRole('button', { name: 'Gửi hợp đồng', exact: true }).click();
   const account = page.getByRole('dialog', { name: 'Đã cấp tài khoản', exact: true });
   const tempA = account.locator('dd').last();
   assert.ok(await tempA.innerText());
@@ -140,6 +141,7 @@ try {
   await api('PUT', `${path}/utility-terms`, { electricTerms: 'Điện theo công tơ', waterTerms: 'Nước theo công tơ' });
   await goto(`/contracts?open=${cB.contractId}`);
   await click(dialog(), 'Gửi khách');
+  await page.getByRole('dialog', { name: 'Gửi hợp đồng cho khách', exact: true }).getByRole('button', { name: 'Gửi hợp đồng', exact: true }).click();
   const remoteAccount = page.getByRole('dialog', { name: 'Đã cấp tài khoản cho khách', exact: true });
   const password = await remoteAccount.locator('dd').innerText();
   assert.ok(password);

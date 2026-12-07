@@ -7,7 +7,7 @@ import { money, isoDay, date } from '../lib/format';
 import { contractsByStatus, loadLive } from '../data/live';
 import { tenantPicker } from '../ui/tenantPicker';
 import type { Contract, ContractDetail, ContractSubmit } from '../data/types';
-import { card, dl, field, formError, input, pageHead, plate, select, searchablePicker, statusBadge, toast } from '../ui/kit';
+import { card, dl, field, formError, input, pageHead, plate, select, searchablePicker, statusBadge, toast, confirmDialog } from '../ui/kit';
 import { addTenant, showPassword } from './tenants';
 import { contractError, editTerms, PAYMENT_METHODS, PRE_EFFECTIVE, signPad } from './contracts';
 import { primaryResidenceBox, primaryResidences, residentsBox, tempBadge, vehiclesBox, type Resident, type TempResidencePerson } from '../ui/occupancy';
@@ -316,7 +316,12 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
   }
 
   async function submitContract(c: Contract): Promise<void> {
-    const submitted = await api.post<ContractSubmit>(`/api/contracts/${c.contractId}/submit`);
+    let submitted: ContractSubmit | undefined;
+    if (!await confirmDialog('Gửi hợp đồng cho khách',
+      `Gửi hợp đồng ${c.contractCode} cho ${c.tenantName}, phòng ${c.roomCode}. Bản nháp sẽ chuyển sang Chờ khách ký.`,
+      'Gửi hợp đồng', false, async () => {
+        submitted = await api.post<ContractSubmit>(`/api/contracts/${c.contractId}/submit`);
+      }) || !submitted) return;
     st.contract = submitted.contract;
     st.accountDone = true;
     workflowError = '';

@@ -26,25 +26,38 @@ export async function equipmentTab(reload: () => void): Promise<HTMLElement> {
     api.get<AddonFee[]>('/api/room-addon-fees'),
   ]);
   const act = (label: string, fn: () => void, cls = 'secondary') => h('button', { class: `btn ${cls} sm`, onclick: fn }, label);
-  const call = (b: HTMLElement, fn: () => Promise<unknown>, ok: string) => busy(b as HTMLButtonElement, async () => { try { await fn(); toast(ok); reload(); } catch (e) { toast(errText(e), 'err'); } });
   const requestActions = (r: EquipReq): HTMLElement => {
     const box = h('div', { class: 'row-actions' });
     if (r.status === 'PENDING') {
       const yes = h('button', { class: 'btn sm' }, icon('check', 14), 'Duyệt');
-      yes.addEventListener('click', () => call(yes, () => api.patch(`/api/equipment-requests/${r.equipmentRequestId}/review`, { approve: true, note: null }), 'Đã duyệt yêu cầu'));
+      yes.addEventListener('click', async () => {
+        if (!await confirmDialog('Duyệt yêu cầu thiết bị', `Duyệt ${r.equipmentName} cho ${r.tenantName}, phòng ${r.roomCode}. Yêu cầu chuyển sang chờ lắp đặt.`,
+          'Duyệt yêu cầu', false, () => api.patch(`/api/equipment-requests/${r.equipmentRequestId}/review`, { approve: true, note: null }))) return;
+        toast('Đã duyệt yêu cầu'); reload();
+      });
       box.append(yes, act('Từ chối', () => rejectDialog(r, reload)));
     }
     if (r.status === 'APPROVED') box.append(act('Đã lắp đặt', () => installDialog(r, reload), ''));
     if (r.status === 'INSTALLED') {
       const rm = h('button', { class: 'btn secondary sm' }, 'Đã tháo');
-      rm.addEventListener('click', async () => { if (await confirmDialog('Đã tháo thiết bị', `Tắt phụ phí hàng tháng của ${r.equipmentName} (phòng ${r.roomCode})?`, 'Xác nhận')) call(rm, () => api.post(`/api/equipment-requests/${r.equipmentRequestId}/remove`), 'Đã tháo, phụ phí đã tắt'); });
+      rm.addEventListener('click', async () => {
+        if (!await confirmDialog('Ghi nhận tháo thiết bị', `Ghi nhận đã tháo ${r.equipmentName} của ${r.tenantName}, phòng ${r.roomCode}. Phụ phí định kỳ của thiết bị sẽ bị tắt.`,
+          'Ghi nhận đã tháo', false, () => api.post(`/api/equipment-requests/${r.equipmentRequestId}/remove`))) return;
+        toast('Đã tháo, phụ phí đã tắt'); reload();
+      });
       box.append(rm);
     }
     return box;
   };
   const toggle = (f: AddonFee) => {
     const b = h('button', { class: 'btn secondary sm' }, f.isActive ? 'Tắt phí' : 'Bật phí');
-    b.addEventListener('click', () => call(b, () => api.patch(`/api/chi/addon-fees/${f.addonFeeId}/toggle`), f.isActive ? 'Đã tắt phụ phí' : 'Đã bật phụ phí'));
+    b.addEventListener('click', async () => {
+      const label = f.isActive ? 'Tắt phụ phí' : 'Bật phụ phí';
+      if (!await confirmDialog(label,
+        `${label} “${f.feeName}” (${money(f.amount)} ₫ mỗi ${f.billingCycleMonths} tháng) của phòng ${f.roomCode}. Các kỳ tiếp theo sẽ ${f.isActive ? 'bỏ' : 'tính'} khoản phí này.`,
+        label, false, () => api.patch(`/api/chi/addon-fees/${f.addonFeeId}/toggle`))) return;
+      toast(f.isActive ? 'Đã tắt phụ phí' : 'Đã bật phụ phí'); reload();
+    });
     return b;
   };
   return h('div', { class: 'stack' },
@@ -75,9 +88,11 @@ function rejectDialog(r: EquipReq, done: () => void): void {
   const d = openDialog(`Từ chối yêu cầu ${r.equipmentName}`);
   const err = h('div');
   const note = h('textarea', { class: 'textarea', placeholder: 'Lý do từ chối (bắt buộc)', 'aria-label': 'Lý do từ chối' }) as HTMLTextAreaElement;
-  d.body.append(err, field('Lý do', note));
-  const ok = h('button', { class: 'btn danger' }, 'Từ chối');
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
+  d.body.append(h('p', null, `Từ chối yêu cầu ${r.equipmentName} của ${r.tenantName}, phòng ${r.roomCode}. Yêu cầu sẽ ngừng xử lý và khách có thể xem lý do.`), err, field('Lý do', note));
+  const ok = h('button', { class: 'btn danger' }, 'Từ chối yêu cầu');
+  const back = h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy bỏ');
+  d.foot.append(back, ok);
+  back.focus();
   ok.addEventListener('click', () => busy(ok, async () => {
     if (!note.value.trim()) { err.replaceChildren(formError('Nhập lý do từ chối để khách biết.')); return; }
     try { await api.patch(`/api/equipment-requests/${r.equipmentRequestId}/review`, { approve: false, note: note.value.trim() }); d.close(); toast('Đã từ chối yêu cầu'); done(); }
@@ -130,7 +145,12 @@ export async function categoriesTab(reload: () => void): Promise<HTMLElement> {
   const list = await api.get<Category[]>('/api/incident-categories');
   const toggle = (c: Category) => {
     const b = h('button', { class: 'btn secondary sm' }, c.isActive ? 'Ngừng dùng' : 'Dùng lại');
-    b.addEventListener('click', () => busy(b, async () => { try { await api.patch(`/api/incident-categories/${c.categoryId}/active`, { active: !c.isActive }); toast(c.isActive ? 'Đã ngừng dùng nhóm' : 'Đã dùng lại nhóm'); reload(); } catch (e) { toast(errText(e), 'err'); } }));
+    b.addEventListener('click', async () => {
+      const label = c.isActive ? 'Ngừng dùng nhóm' : 'Dùng lại nhóm';
+      if (!await confirmDialog(label, `${label} “${c.categoryName}”. Nhóm này ${c.isActive ? 'sẽ ẩn khỏi' : 'sẽ xuất hiện trong'} danh sách chọn khi tạo yêu cầu mới.`,
+        label, false, () => api.patch(`/api/incident-categories/${c.categoryId}/active`, { active: !c.isActive }))) return;
+      toast(c.isActive ? 'Đã ngừng dùng nhóm' : 'Đã dùng lại nhóm'); reload();
+    });
     return b;
   };
   return h('div', { class: 'stack' },
@@ -172,7 +192,12 @@ export async function templatesTab(reload: () => void): Promise<HTMLElement> {
   const list = await api.get<Template[]>('/api/notification-templates');
   const toggle = (t: Template) => {
     const b = h('button', { class: 'btn secondary sm' }, t.isActive ? 'Tắt' : 'Bật');
-    b.addEventListener('click', () => busy(b, async () => { try { await api.patch(`/api/notification-templates/${t.notifTemplateId}/active`, { active: !t.isActive }); toast(t.isActive ? 'Đã tắt mẫu' : 'Đã bật mẫu'); reload(); } catch (e) { toast(errText(e), 'err'); } }));
+    b.addEventListener('click', async () => {
+      const label = t.isActive ? 'Tắt mẫu thông báo' : 'Bật mẫu thông báo';
+      if (!await confirmDialog(label, `${label} “${t.templateCode}”. Các thông báo mới ${t.isActive ? 'sẽ ngừng dùng' : 'có thể dùng'} mẫu này.`,
+        label, false, () => api.patch(`/api/notification-templates/${t.notifTemplateId}/active`, { active: !t.isActive }))) return;
+      toast(t.isActive ? 'Đã tắt mẫu' : 'Đã bật mẫu'); reload();
+    });
     return b;
   };
   return h('div', { class: 'stack' },
@@ -224,8 +249,13 @@ export async function jobsTab(reload: () => void): Promise<HTMLElement> {
   const run = (j: Job) => {
     const b = h('button', { class: 'btn secondary sm', disabled: j.running }, icon('refresh', 14), 'Chạy ngay');
     b.addEventListener('click', async () => {
-      if (!(await confirmDialog('Chạy tác vụ ngay', `Chạy "${j.description || j.name}" bây giờ? Tác vụ có thể tạo hóa đơn hoặc gửi nhắc nhở thật.`, 'Chạy'))) return;
-      busy(b, async () => { try { const r = await api.post<Job>(`/api/admin/jobs/${j.name}/run`); toast(r.lastResult === 'FAILED' ? `Tác vụ lỗi: ${r.lastError ?? ''}` : 'Đã chạy xong tác vụ', r.lastResult === 'FAILED' ? 'err' : 'ok'); reload(); } catch (e) { toast(errText(e), 'err'); } });
+      if (!await confirmDialog('Chạy tác vụ ngay',
+        `Chạy “${j.description || j.name}” ngay. Tác vụ có thể tính tiền, cập nhật trạng thái hoặc gửi nhắc nhở theo cấu hình.`,
+        'Chạy tác vụ', false, async () => {
+          const r = await api.post<Job>(`/api/admin/jobs/${j.name}/run`);
+          if (r.lastResult === 'FAILED') throw new Error(r.lastError ?? 'Tác vụ thất bại.');
+        })) return;
+      toast('Đã chạy xong tác vụ'); reload();
     });
     return b;
   };
@@ -248,7 +278,15 @@ interface Backup { name: string; sizeBytes: number; modifiedAt: string }
 export async function backupTab(reload: () => void): Promise<HTMLElement> {
   const list = await api.get<Backup[]>('/api/admin/backups');
   const create = h('button', { class: 'btn' }, icon('plus', 16), 'Sao lưu ngay');
-  create.addEventListener('click', () => busy(create, async () => { try { const b = await api.post<Backup>('/api/admin/backups'); toast(`Đã sao lưu ${b.name}`); reload(); } catch (e) { toast(errText(e), 'err'); } }));
+  create.addEventListener('click', async () => {
+    let name = '';
+    if (!await confirmDialog('Sao lưu cơ sở dữ liệu',
+      'Tạo một bản sao dữ liệu toàn hệ thống trên máy chủ. Bản sao chứa thông tin phòng, người thuê, hợp đồng và thanh toán.',
+      'Tạo bản sao lưu', false, async () => {
+        name = (await api.post<Backup>('/api/admin/backups')).name;
+      })) return;
+    toast(`Đã sao lưu ${name}`); reload();
+  });
   const mb = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
   return h('div', { class: 'stack' },
     bar('Sao lưu dữ liệu', create),
@@ -268,10 +306,12 @@ function restoreDialog(b: Backup): void {
   const confirm = input({ autocomplete: 'off', placeholder: 'Gõ tên cơ sở dữ liệu', 'aria-label': 'Tên cơ sở dữ liệu để xác nhận' });
   d.body.append(err, h('p', null, 'Toàn bộ dữ liệu hiện tại sẽ bị thay bằng bản sao lưu này, mọi người dùng phải đăng nhập lại. Gõ đúng tên cơ sở dữ liệu để xác nhận.'), field('Tên cơ sở dữ liệu', confirm));
   const ok = h('button', { class: 'btn danger' }, 'Phục hồi dữ liệu');
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
+  const back = h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy bỏ');
+  d.foot.append(back, ok);
+  back.focus();
   ok.addEventListener('click', () => busy(ok, async () => {
     if (!confirm.value.trim()) { err.replaceChildren(formError('Gõ tên cơ sở dữ liệu để xác nhận.')); return; }
-    try { await api.post(`/api/admin/backups/${encodeURIComponent(b.name)}/restore`, { confirm: confirm.value.trim() }); d.close(); toast('Đã phục hồi dữ liệu, hãy đăng nhập lại'); } catch (e) { err.replaceChildren(formError(errText(e))); }
+    try { await api.post(`/api/admin/backups/${encodeURIComponent(b.name)}/restore`, { confirm: confirm.value.trim() }); d.close(); toast('Đã phục hồi dữ liệu, hãy đăng nhập lại'); } catch (e) { err.replaceChildren(formError(e instanceof Error ? e.message : errText(e))); }
   }));
 }
 

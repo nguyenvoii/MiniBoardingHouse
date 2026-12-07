@@ -93,7 +93,7 @@ function profileFields(init: FullTenant = {}) {
 }
 
 /** CCCD hai mặt + xác minh hồ sơ (UC32). */
-function idCardBox(tenantId: number): HTMLElement {
+function idCardBox(tenantId: number, tenantName: string): HTMLElement {
   const box = h('div', { class: 'stack', style: 'gap:10px' });
   const front = input({ type: 'file', accept: 'image/*', 'aria-label': 'Ảnh CCCD mặt trước' });
   const back = input({ type: 'file', accept: 'image/*', 'aria-label': 'Ảnh CCCD mặt sau' });
@@ -116,7 +116,10 @@ function idCardBox(tenantId: number): HTMLElement {
       ? h('span', { class: 'st ok' }, icon('check', 14), 'Đã xác minh')
       : h('button', { class: 'btn sm' }, icon('check', 14), 'Xác minh hồ sơ');
     if (!t.isVerified) ver.addEventListener('click', () => busy(ver as HTMLButtonElement, async () => {
-      try { await api.patch(`/api/chi/tenants/${tenantId}/verify`); toast('Đã xác minh hồ sơ'); await paint(); } catch (e) { toast(errText(e), 'err'); }
+      if (!await confirmDialog('Xác minh hồ sơ khách',
+        `Đánh dấu hồ sơ của ${tenantName} đã được đối chiếu thông tin và ảnh CCCD.`,
+        'Xác minh hồ sơ', false, () => api.patch(`/api/chi/tenants/${tenantId}/verify`))) return;
+      toast('Đã xác minh hồ sơ'); await paint();
     }));
     box.replaceChildren(err,
       dl([['Ngày sinh', date(t.dob ?? undefined)], ['Địa chỉ thường trú', t.permanentAddress || '–'], ['Liên hệ khẩn cấp', [t.emergencyContactName, t.emergencyContactPhone].filter(Boolean).join(' · ') || '–'],
@@ -143,7 +146,7 @@ function open(t: LiveTenant, accounts: Accounts, refresh: () => void, updateResi
   d.body.append(
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, t.roomCode ? plate(t.roomCode, 'lg') : null),
     dl([['Điện thoại', t.phone], ['Email', t.email ?? '–'], ['CCCD', t.idNumber], ['Nghề nghiệp', t.job], ['Ở từ', date(t.since)], ['Hợp đồng', t.contract ? t.contract.contractCode : 'Chưa có']]),
-    h('section', null, h('h3', { style: 'margin-bottom:10px' }, 'Hồ sơ và CCCD'), idCardBox(t.tenantId)),
+    h('section', null, h('h3', { style: 'margin-bottom:10px' }, 'Hồ sơ và CCCD'), idCardBox(t.tenantId, t.name)),
     h('section', null, h('h3', null, 'Tạm trú'), primaryResidenceBox(t.tenantId, undefined, (rows) => {
       if (rows) updateResidence(rows);
     })),
@@ -163,37 +166,44 @@ function open(t: LiveTenant, accounts: Accounts, refresh: () => void, updateResi
     }
     if (!a.exists) {
       const go = h('button', { class: 'btn' }, icon('key', 16), 'Cấp tài khoản đăng nhập');
-      go.addEventListener('click', () => busy(go, async () => {
-        try {
-          const r = await api.post<{ userId: number; phoneNumber: string; temporaryPassword: string }>(`/api/tenants/${t.tenantId}/account`);
-          accounts.set(t.tenantId, { exists: true, userId: r.userId, phoneNumber: r.phoneNumber, status: 'ACTIVE' });
-          showPassword(r.phoneNumber, r.temporaryPassword, t.tenantId);
-          paint(accounts.get(t.tenantId));
-          refresh();
-        } catch (e) { toast(errText(e), 'err'); }
-      }));
+      go.addEventListener('click', async () => {
+        let account: { userId: number; phoneNumber: string; temporaryPassword: string } | undefined;
+        if (!await confirmDialog('Cấp tài khoản đăng nhập',
+          `Cấp tài khoản cho ${t.name} dùng số điện thoại ${t.phone}. Khách có thể đăng nhập để xem hóa đơn và ký hợp đồng.`,
+          'Cấp tài khoản', false, async () => {
+            account = await api.post(`/api/tenants/${t.tenantId}/account`);
+          }) || !account) return;
+        accounts.set(t.tenantId, { exists: true, userId: account.userId, phoneNumber: account.phoneNumber, status: 'ACTIVE' });
+        toast('Đã cấp tài khoản');
+        showPassword(account.phoneNumber, account.temporaryPassword, t.tenantId);
+        paint(accounts.get(t.tenantId));
+        refresh();
+      });
       acct.append(h('p', { class: 'muted' }, `Khách chưa có tài khoản. Cấp tài khoản để họ đăng nhập bằng số điện thoại ${t.phone}, xem hóa đơn, trả tiền bằng QR và ký hợp đồng.`), go);
       return;
     }
     const locked = a.status === 'LOCKED';
     const toggle = h('button', { class: `btn ${locked ? 'secondary' : 'danger'}` }, icon('lock', 16), locked ? 'Mở khóa tài khoản' : 'Khóa tài khoản');
     toggle.addEventListener('click', async () => {
-      if (!(await confirmDialog(locked ? 'Mở khóa tài khoản' : 'Khóa tài khoản', locked ? `${t.name} đăng nhập lại được.` : `${t.name} không đăng nhập được ngay lập tức, kể cả khi đang mở ứng dụng.`, locked ? 'Mở khóa' : 'Khóa', !locked))) return;
-      try {
-        await api.patch(`/api/tenants/${t.tenantId}/account/status`, { status: locked ? 'ACTIVE' : 'LOCKED' });
-        accounts.set(t.tenantId, { ...a, status: locked ? 'ACTIVE' : 'LOCKED' });
-        toast(locked ? 'Đã mở khóa' : 'Đã khóa');
-        paint(accounts.get(t.tenantId));
-        refresh();
-      } catch (e) { toast(errText(e), 'err'); }
+      const action = locked ? 'Mở khóa tài khoản' : 'Khóa tài khoản';
+      if (!await confirmDialog(action,
+        `${t.name} (${a.phoneNumber ?? t.phone}) ${locked ? 'sẽ đăng nhập được trở lại.' : 'sẽ mất quyền đăng nhập ngay.'}`,
+        action, !locked, () => api.patch(`/api/tenants/${t.tenantId}/account/status`, { status: locked ? 'ACTIVE' : 'LOCKED' }))) return;
+      accounts.set(t.tenantId, { ...a, status: locked ? 'ACTIVE' : 'LOCKED' });
+      toast(locked ? 'Đã mở khóa' : 'Đã khóa');
+      paint(accounts.get(t.tenantId));
+      refresh();
     });
     const reset = h('button', { class: 'btn secondary' }, icon('key', 16), 'Cấp lại mật khẩu tạm');
     reset.addEventListener('click', async () => {
-      if (!(await confirmDialog('Cấp lại mật khẩu', `Mật khẩu cũ của ${t.name} mất hiệu lực ngay. Bạn sẽ đưa mật khẩu mới cho khách.`, 'Cấp lại'))) return;
-      try {
-        const r = await api.post<{ phoneNumber: string; temporaryPassword: string }>(`/api/tenants/${t.tenantId}/account/reset-password`);
-        showPassword(r.phoneNumber, r.temporaryPassword, t.tenantId);
-      } catch (e) { toast(errText(e), 'err'); }
+      let credentials: { phoneNumber: string; temporaryPassword: string } | undefined;
+      if (!await confirmDialog('Cấp lại mật khẩu',
+        `Mật khẩu cũ của ${t.name} (${a.phoneNumber ?? t.phone}) mất hiệu lực ngay. Hãy đưa mật khẩu tạm mới cho khách.`,
+        'Cấp lại mật khẩu', true, async () => {
+          credentials = await api.post(`/api/tenants/${t.tenantId}/account/reset-password`);
+        }) || !credentials) return;
+      toast('Đã cấp lại mật khẩu');
+      showPassword(credentials.phoneNumber, credentials.temporaryPassword, t.tenantId);
     });
     acct.append(h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, statusBadge(locked ? 'LOCKED' : 'ACTIVE'), h('span', { class: 'muted' }, `Đăng nhập bằng số điện thoại ${a.phoneNumber ?? t.phone}`)),
       h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, reset, toggle));
@@ -253,14 +263,23 @@ function editTenant(t: LiveTenant, done: () => void): void {
 /** Đưa tài khoản cho khách: SĐT + mật khẩu tạm, kèm link đăng nhập nhanh (dùng cho mã QR) có hiệu lực 24 giờ, dùng được tới khi khách đổi mật khẩu. */
 export function showPassword(phone: string, password: string, tenantId: number): void {
   const d = openDialog('Đã cấp tài khoản', { width: 440 });
-  const quick = h('div', { class: 'stack', style: 'gap:6px' }, h('p', { class: 'muted' }, 'Đang tạo link đăng nhập nhanh…'));
+  const quick = h('div', { class: 'stack', style: 'gap:6px' });
   d.body.append(
     h('p', null, 'Gửi thông tin này cho khách. Mật khẩu tạm chỉ hiện một lần, khách nên đổi sau khi đăng nhập.'),
     dl([['Đăng nhập bằng', phone], ['Mật khẩu tạm', h('span', { class: 'plate lg', style: 'font-size:20px;letter-spacing:0.08em' }, password)]]),
     quick,
   );
-  void api.post<{ token: string }>(`/api/tenants/${tenantId}/account/login-link`).then((r) => {
-    const link = `${location.origin}${location.pathname}?qr=${encodeURIComponent(r.token)}`;
+  const create = h('button', { class: 'btn secondary sm' }, 'Tạo mã QR đăng nhập');
+  quick.append(create);
+  create.addEventListener('click', async () => {
+    let token = '';
+    if (!await confirmDialog('Tạo mã QR đăng nhập',
+      `Tạo mã QR cho tài khoản ${phone}. Người giữ mã có thể đăng nhập vào tài khoản này trong 24 giờ hoặc đến khi khách đổi mật khẩu.`,
+      'Tạo mã QR', false, async () => {
+        const r = await api.post<{ token: string }>(`/api/tenants/${tenantId}/account/login-link`);
+        token = r.token;
+      })) return;
+    const link = `${location.origin}${location.pathname}?qr=${encodeURIComponent(token)}`;
     const copyLink = h('button', { class: 'btn secondary sm' }, icon('check', 14), 'Chép link đăng nhập nhanh');
     copyLink.addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(link); toast('Đã chép link'); } catch { toast('Không chép được, hãy chép tay', 'err'); }
@@ -268,7 +287,8 @@ export function showPassword(phone: string, password: string, tenantId: number):
     quick.replaceChildren(h('b', null, 'Đăng nhập nhanh không cần gõ mật khẩu'),
       h('p', { class: 'muted' }, 'Khách quét mã QR bằng điện thoại là vào thẳng web (hiệu lực 24 giờ, mất hiệu lực khi khách đổi mật khẩu).'),
       qrImage(link, 'Mã QR đăng nhập nhanh cho khách'), copyLink);
-  }, (e) => quick.replaceChildren(h('p', { class: 'muted' }, `Chưa tạo được link đăng nhập nhanh: ${errText(e)}`)));
+    toast('Đã tạo mã QR đăng nhập');
+  });
   const copy = h('button', { class: 'btn secondary' }, icon('check', 16), 'Chép mật khẩu');
   copy.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(password); toast('Đã chép mật khẩu'); } catch { toast('Không chép được, hãy chép tay', 'err'); }

@@ -93,13 +93,18 @@ await p1.goto(`${base}/#/profile`); await p1.waitForLoadState('networkidle');
 await p1.getByLabel('Mật khẩu hiện tại').fill('sai-mat-khau');
 await p1.getByLabel('Mật khẩu mới', { exact: false }).first().fill(`Chg#${tag}pw3`);
 await p1.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
-await p1.locator('.form-error, [role=alert]').first().waitFor(); // mật khẩu hiện tại sai
+await p1.getByRole('dialog', { name: 'Đổi mật khẩu của tôi', exact: true }).getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
+await p1.getByRole('dialog', { name: 'Đổi mật khẩu của tôi', exact: true }).getByRole('alert').waitFor();
+await p1.getByRole('dialog', { name: 'Đổi mật khẩu của tôi', exact: true }).getByRole('button', { name: 'Hủy bỏ', exact: true }).click(); // mật khẩu hiện tại sai
 await p1.getByLabel('Mật khẩu hiện tại').fill(resetPass);
 await p1.getByLabel('Mật khẩu mới', { exact: false }).first().fill('123'); // yếu
 await p1.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
-await p1.locator('.form-error, [role=alert]').first().waitFor();
+await p1.getByRole('dialog', { name: 'Đổi mật khẩu của tôi', exact: true }).getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
+await p1.getByRole('dialog', { name: 'Đổi mật khẩu của tôi', exact: true }).getByRole('alert').waitFor();
+await p1.getByRole('dialog', { name: 'Đổi mật khẩu của tôi', exact: true }).getByRole('button', { name: 'Hủy bỏ', exact: true }).click();
 await p1.getByLabel('Mật khẩu mới', { exact: false }).first().fill(`Chg#${tag}pw3`);
 await p1.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
+await p1.getByRole('dialog', { name: 'Đổi mật khẩu của tôi', exact: true }).getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
 await p1.getByText('Đã đổi mật khẩu').first().waitFor();
 assert.ok((await s.page.request.post(`${base}/api/auth/login`, { data: { identifier: email, password: `Chg#${tag}pw3` } })).ok(), 'đăng nhập bằng mật khẩu mới');
 log('UC5 đổi mật khẩu OK');
@@ -168,6 +173,7 @@ await page.getByPlaceholder('Tên, số điện thoại, CCCD hoặc phòng').fi
 await page.getByRole('row').filter({ hasText: `E2E Khách TK ${tag}` }).first().click();
 dlg = page.getByRole('dialog').last();
 await dlg.getByRole('button', { name: 'Cấp tài khoản đăng nhập' }).click();
+await page.getByRole('dialog', { name: 'Cấp tài khoản đăng nhập', exact: true }).getByRole('button', { name: 'Cấp tài khoản', exact: true }).click();
 await page.getByText('Mật khẩu tạm', { exact: true }).first().waitFor();
 await page.getByRole('dialog').last().getByRole('button', { name: 'Xong' }).click();
 const acct = await api('GET', `/api/tenants/${fxTenant.tenantId}/account`);

@@ -2,7 +2,7 @@ import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, can, errText, Page } from '../lib/api';
 import { date, dateTime, money } from '../lib/format';
-import { dl, emptyState, field, formError, input, openDialog, pageHead, panel, plate, select, table, toast } from '../ui/kit';
+import { confirmDialog, dl, emptyState, field, formError, input, openDialog, pageHead, panel, plate, select, table, toast } from '../ui/kit';
 import { invoiceAmount, invoiceBreakdown, invoiceMoney, invoicePeriod, type InvoiceBreakdown } from './invoices';
 
 interface Debt {
@@ -28,9 +28,7 @@ export async function debtsPage(view: HTMLElement): Promise<void> {
   const holder = h('div');
   const search = input({ type: 'search', placeholder: 'Tìm theo phòng hoặc tên người thuê', 'aria-label': 'Tìm công nợ' });
   const status = select([['ACTIVE_ONLY', 'Còn nợ'], ['', 'Tất cả'], ['NORMAL', 'Đang theo dõi'], ['WARNING_OVERDUE', 'Quá hạn cảnh báo'], ['LONG_TERM_DEBT', 'Nợ kéo dài'], ['CLEARED', 'Đã thanh toán hết']], 'ACTIVE_ONLY', { 'aria-label': 'Lọc theo tình trạng công nợ' });
-  // Bảng công nợ là bảng tổng hợp từ hóa đơn: cập nhật lại mỗi lần mở trang để khớp Tổng quan (tính lại an toàn, không ghi trùng).
   const canRefresh = can('LANDLORD', 'MANAGER');
-  if (canRefresh) await api.post('/api/debts/recalculate').catch(() => toast('Không cập nhật được công nợ. Bấm Tính lại công nợ để thử lại.', 'err'));
   const sum = await api.get<DebtSummary>('/api/debts/summary');
   const load = async () => {
     const q = state.status === 'ACTIVE_ONLY' ? '' : `status=${state.status}&`;
@@ -62,15 +60,29 @@ export async function debtsPage(view: HTMLElement): Promise<void> {
   let timer: number | undefined;
   search.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(() => void load(), 250); });
 
-  const recalc = h('button', { class: 'btn secondary', title: 'Công nợ tự cập nhật mỗi lần mở trang; bấm để làm mới ngay' }, icon('refresh', 16), 'Làm mới');
-  recalc.addEventListener('click', () => busy(recalc, async () => {
-    try { const r = await api.post<{ processed: number; cleared: number; penaltiesLogged: number }>('/api/debts/recalculate'); toast(`Đã cập nhật ${r.processed} khoản công nợ`); void debtsPage(view); }
-    catch (e) { toast(errText(e), 'err'); }
-  }));
+  const recalc = h('button', { class: 'btn secondary' }, icon('refresh', 16), 'Tính lại công nợ');
+  recalc.addEventListener('click', async () => {
+    let processed = 0;
+    if (!await confirmDialog('Tính lại công nợ',
+      `Hiện có ${sum.debtorCount} người còn nợ. Hệ thống sẽ cập nhật số dư nợ, tình trạng quá hạn và nhật ký phạt theo hóa đơn hiện tại.`,
+      'Tính lại công nợ', false, async () => {
+        const r = await api.post<{ processed: number }>('/api/debts/recalculate');
+        processed = r.processed;
+      })) return;
+    toast(`Đã cập nhật ${processed} khoản công nợ`);
+    await debtsPage(view).catch((e) => toast(errText(e), 'err'));
+  });
   const remind = h('button', { class: 'btn' }, icon('send', 16), 'Gửi nhắc nợ');
-  remind.addEventListener('click', () => busy(remind, async () => {
-    try { const r = await api.post<{ sent: number }>('/api/debts/reminders/run'); toast(`Đã gửi ${r.sent} lời nhắc`); } catch (e) { toast(errText(e), 'err'); }
-  }));
+  remind.addEventListener('click', async () => {
+    let sent = 0;
+    if (!await confirmDialog('Gửi nhắc nợ hàng loạt',
+      `Có ${sum.debtorCount} người còn nợ. Hệ thống sẽ gửi nhắc nợ cho những người đủ điều kiện theo lịch và ghi vào nhật ký.`,
+      'Gửi nhắc nợ', false, async () => {
+        const r = await api.post<{ sent: number }>('/api/debts/reminders/run');
+        sent = r.sent;
+      })) return;
+    toast(`Đã gửi ${sent} lời nhắc`);
+  });
   const xl = h('button', { class: 'btn secondary' }, icon('download', 16), 'Excel');
   xl.addEventListener('click', () => api.download('/api/debts/export', 'cong-no.xlsx').catch((e) => toast(errText(e), 'err')));
 

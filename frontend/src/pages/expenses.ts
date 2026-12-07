@@ -36,8 +36,10 @@ export async function expensesPage(view: HTMLElement): Promise<void> {
         { key: 'x', label: '', render: (e) => h('div', { class: 'row-actions' },
           h('button', { class: 'btn secondary sm', onclick: () => expenseDialog(e, cats, reload) }, icon('edit', 14), 'Sửa'),
           h('button', { class: 'btn secondary sm', onclick: async () => {
-            if (!(await confirmDialog('Xóa khoản chi', `Xóa «${e.description ?? e.expenseCategory}» ${money(e.amount)} ₫?`, 'Xóa', true))) return;
-            try { await api.del(`/api/expenses/${e.expenseId}`); toast('Đã xóa'); reload(); } catch (x) { toast(errText(x), 'err'); }
+            if (!await confirmDialog('Xóa khoản chi',
+              `Xóa “${e.description ?? e.expenseCategory}” (${money(e.amount)} ₫). Khoản chi sẽ không còn trong báo cáo chi phí.`,
+              'Xóa khoản chi', true, () => api.del(`/api/expenses/${e.expenseId}`))) return;
+            toast('Đã xóa khoản chi'); reload();
           } }, 'Xóa')) },
       ], list.items, { empty: emptyState('Chưa có khoản chi nào trong tháng', 'Ghi các khoản như sửa chữa, vệ sinh, điện nước chung để báo cáo lợi nhuận đúng.') }), { flush: true }),
     ),

@@ -49,8 +49,9 @@ export function vehiclesBox(tenantId: number): HTMLElement {
               canEdit ? h('div', { class: 'row-actions' },
                 h('button', { class: 'btn secondary sm', onclick: () => vehicleDialog(tenantId, v, load) }, icon('edit', 14), 'Sửa'),
                 h('button', { class: 'btn secondary sm', onclick: async () => {
-                  if (!(await confirmDialog('Ngừng dùng xe', `Bỏ xe ${v.licensePlate}? Tiền gửi xe các kỳ sau sẽ không tính xe này.`, 'Bỏ xe', true))) return;
-                  try { await api.del(`/api/vehicles/${v.vehicleId}`); toast('Đã bỏ xe'); void load(); } catch (e) { toast(errText(e), 'err'); }
+                  if (!await confirmDialog('Ngừng dùng xe', `Bỏ xe ${v.licensePlate}. Tiền gửi xe các kỳ sau sẽ không tính xe này.`,
+                    'Bỏ xe', true, () => api.del(`/api/vehicles/${v.vehicleId}`))) return;
+                  toast('Đã bỏ xe'); void load();
                 } }, 'Bỏ')) : null)))
           : h('p', { class: 'muted' }, 'Chưa đăng ký xe nào. Dịch vụ gửi xe chỉ tính cho xe đã đăng ký ở đây.'),
         h('p', { class: 'muted' }, `Số xe đang tính tiền gửi xe: ${list.length}`),
@@ -98,8 +99,9 @@ export function residentsBox(roomId: number, maxOccupants: number, onLoad?: (row
                 h('button', { class: 'btn secondary sm', onclick: () => idCardDialog(r, load) }, icon('shield', 14), r.idFrontImageUrl || r.idBackImageUrl ? 'Ảnh CCCD' : 'Thêm ảnh CCCD'),
                 h('button', { class: 'btn secondary sm', onclick: () => residentDialog(roomId, r, load) }, icon('edit', 14), 'Sửa'),
                 h('button', { class: 'btn secondary sm', onclick: async () => {
-                  if (!(await confirmDialog('Bỏ người ở cùng', `${r.fullName} rời phòng? Tiền dịch vụ theo đầu người các kỳ sau sẽ giảm.`, 'Xác nhận', true))) return;
-                  try { await api.del(`/api/residents/${r.residentId}`); toast('Đã cập nhật'); void load(); } catch (e) { toast(errText(e), 'err'); }
+                  if (!await confirmDialog('Gỡ người ở cùng', `Ghi nhận ${r.fullName} đã rời phòng. Phí dịch vụ theo đầu người ở các kỳ tiếp theo sẽ giảm.`,
+                    'Gỡ người ở cùng', true, () => api.del(`/api/residents/${r.residentId}`))) return;
+                  toast('Đã gỡ người ở cùng'); void load();
                 } }, 'Rời phòng')) : null)))
           : h('p', { class: 'muted' }, 'Chưa khai người ở cùng. Phòng đang được tính 1 người (người đứng tên hợp đồng).'),
         h('p', { class: 'muted' }, `Số người tính tiền dịch vụ theo đầu người: ${1 + list.length} (tối đa ${maxOccupants})`),

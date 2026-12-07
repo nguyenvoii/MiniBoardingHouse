@@ -39,8 +39,10 @@ const t1 = pending0.find((x) => x.transactionId === qa.transactionId);
 const invBefore = await api('GET', `/api/invoices/${t1.invoiceId}`);
 await page.getByRole('row').filter({ hasText: t1.transactionCode }).getByRole('button', { name: 'Xác nhận' }).click();
 const dlg = page.getByRole('dialog').last();
-await dlg.getByRole('button', { name: 'Xác nhận', exact: true }).click();
-await page.waitForResponse((r) => r.url().includes(`/api/payments/${t1.transactionId}/confirm`) && r.ok());
+await Promise.all([
+  page.waitForResponse((r) => r.url().includes(`/api/payments/${t1.transactionId}/confirm`) && r.ok()),
+  dlg.getByRole('button', { name: 'Xác nhận thanh toán', exact: true }).click(),
+]);
 const t1After = await api('GET', `/api/payments/${t1.transactionId}`);
 assert.equal(t1After.status, 'SUCCESS', 'giao dịch đã xác nhận phải là SUCCESS');
 const invAfter = await api('GET', `/api/invoices/${t1.invoiceId}`);

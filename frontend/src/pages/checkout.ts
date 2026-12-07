@@ -114,8 +114,11 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     const settlementItems = st.items.filter((item) => !st.unpaidInvoices.some((invoice) => invoice.invoiceCode === item.label));
     const open = c.status === 'PENDING' || c.status === 'INSPECTING';
     const step = stepOf(c, ins, v);
-    const after = async (fn: () => Promise<unknown>, msg: string) => {
-      try { await fn(); toast(msg); reload(); await paint(); } catch (e) { toast(errText(e), 'err'); }
+    const after = async (msg: string) => { toast(msg); reload(); await paint(); };
+    const subject = `${c.tenantName}, phòng ${c.roomCode}, hợp đồng ${c.contractCode}`;
+    const confirmCheckout = async (title: string, message: string, label: string, danger: boolean,
+      run: () => Promise<unknown>, success: string) => {
+      if (await confirmDialog(title, message, label, danger, run)) await after(success);
     };
 
     const body: Node[] = [
@@ -192,19 +195,19 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     };
     const foot: HTMLElement[] = [act('Đóng', d.close, 'secondary')];
     if (open && !v) {
-      foot.push(act('Hủy yêu cầu', () => void (async () => {
-        if (await confirmDialog('Hủy yêu cầu trả phòng', `Hủy yêu cầu trả phòng của phòng ${c.roomCode}?`, 'Hủy yêu cầu', true)) {
-          await after(() => api.patch(`/api/checkout-requests/${id}/cancel`), 'Đã hủy yêu cầu');
-        }
-      })(), 'secondary'));
+      foot.push(act('Hủy yêu cầu', () => void confirmCheckout('Hủy yêu cầu trả phòng',
+        `Hủy lịch trả phòng ngày ${date(c.expectedCheckoutDate)} của ${subject}. Quy trình trả phòng hiện tại sẽ dừng.`,
+        'Hủy yêu cầu', true, () => api.patch(`/api/checkout-requests/${id}/cancel`), 'Đã hủy yêu cầu'), 'secondary'));
     }
     if (c.status === 'PENDING') {
-      foot.push(act('Xác nhận lịch kiểm tra', () => confirmSchedule(c, () => after(async () => undefined, 'Đã xác nhận lịch kiểm tra phòng'))));
+      foot.push(act('Xác nhận lịch kiểm tra', () => confirmSchedule(c, () => after('Đã xác nhận lịch kiểm tra phòng'))));
     }
     if (c.status === 'INSPECTING' && !v) {
-      foot.push(act(ins ? 'Sửa hiện trạng' : 'Ghi nhận hiện trạng', () => inspectDialog(c, ins, () => after(async () => undefined, 'Đã ghi nhận hiện trạng phòng')), ins ? 'secondary' : ''));
+      foot.push(act(ins ? 'Sửa hiện trạng' : 'Ghi nhận hiện trạng', () => inspectDialog(c, ins, () => after('Đã ghi nhận hiện trạng phòng')), ins ? 'secondary' : ''));
       if (ins && (!advance || (st.finalMonthBilled && !st.settlementIssue))) {
-        foot.push(act('Lập phiếu hoàn cọc', () => void after(() => api.post(`/api/checkout-requests/${id}/refund-voucher`), 'Đã lập phiếu hoàn cọc')));
+        foot.push(act('Lập phiếu hoàn cọc', () => void confirmCheckout('Lập phiếu hoàn cọc',
+          `Lập phiếu hoàn ${money(st.refundable)} ₫ cho ${subject} theo quyết toán hiện tại. Phiếu sẽ chờ ghi nhận đã hoàn tiền.`,
+          'Lập phiếu hoàn cọc', false, () => api.post(`/api/checkout-requests/${id}/refund-voucher`), 'Đã lập phiếu hoàn cọc')));
       }
     }
     if (v && v.status === 'PENDING' && c.status === 'INSPECTING' && !st.settlementIssue && (!advance || st.finalMonthBilled)) {
@@ -212,24 +215,20 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
         const amount = advance ? st.refundable : v.actualRefundAmount;
         const offset = advance ? 'Hệ thống sẽ ghi nhận số tiền cấn trừ vào các hóa đơn còn nợ.'
           : 'Các hóa đơn còn nợ sẽ được gạch bằng tiền cọc.';
-        if (await confirmDialog('Ghi nhận hoàn cọc', `Xác nhận đã hoàn ${money(amount)} ₫ cho ${c.tenantName}? ${offset}`, 'Đã hoàn tiền')) {
-          await after(() => api.post(`/api/refund-vouchers/${v.refundId}/pay`), 'Đã ghi nhận hoàn cọc');
-        }
+        await confirmCheckout('Ghi nhận hoàn cọc',
+          `Ghi nhận đã hoàn ${money(amount)} ₫ cho ${subject}. ${offset}`, 'Đã hoàn tiền', false,
+          () => api.post(`/api/refund-vouchers/${v.refundId}/pay`), 'Đã ghi nhận hoàn cọc');
       })()));
     }
     if (v && v.status === 'PENDING' && c.status === 'INSPECTING') {
-      foot.push(act('Hủy phiếu hoàn cọc', () => void (async () => {
-        if (await confirmDialog('Hủy phiếu hoàn cọc', `Hủy phiếu hoàn ${money(v.actualRefundAmount)} ₫? Sau đó bạn sửa được hiện trạng phòng và lập phiếu mới. Chưa có tiền nào được hoàn.`, 'Hủy phiếu', true)) {
-          await after(() => api.del(`/api/checkout-requests/${id}/refund-voucher`), 'Đã hủy phiếu hoàn cọc');
-        }
-      })(), 'secondary'));
+      foot.push(act('Hủy phiếu hoàn cọc', () => void confirmCheckout('Hủy phiếu hoàn cọc',
+        `Hủy phiếu hoàn ${money(v.actualRefundAmount)} ₫ của ${subject}. Sau đó bạn có thể sửa hiện trạng phòng và lập phiếu mới.`,
+        'Hủy phiếu', true, () => api.del(`/api/checkout-requests/${id}/refund-voucher`), 'Đã hủy phiếu hoàn cọc'), 'secondary'));
     }
     if (v && v.status === 'REFUNDED' && c.status === 'INSPECTING') {
-      foot.push(act('Thanh lý hợp đồng', () => void (async () => {
-        if (await confirmDialog('Thanh lý hợp đồng', `Chấm dứt hợp đồng ${c.contractCode} và chuyển phòng ${c.roomCode} sang «Trống» để cho thuê lại?`, 'Thanh lý', true)) {
-          await after(() => api.post(`/api/checkout-requests/${id}/finalize`), 'Đã thanh lý hợp đồng, phòng đã trống');
-        }
-      })()));
+      foot.push(act('Thanh lý hợp đồng', () => void confirmCheckout('Thanh lý hợp đồng',
+        `Kết thúc hợp đồng của ${subject}. Phòng sẽ chuyển sang Trống và có thể cho thuê lại.`,
+        'Thanh lý hợp đồng', true, () => api.post(`/api/checkout-requests/${id}/finalize`), 'Đã thanh lý hợp đồng, phòng đã trống')));
     }
     if (ins) foot.push(act('In biên bản bàn giao', () => void printHandover(id), 'secondary'));
     d.foot.replaceChildren(...foot);

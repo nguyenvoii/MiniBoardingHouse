@@ -26,6 +26,7 @@ await page.getByPlaceholder('Mã hóa đơn hoặc mã phòng').fill(fx.invoice.
 await page.getByRole('row').filter({ hasText: fx.invoice.invoiceCode }).first().click();
 const dlg = page.getByRole('dialog').last();
 await dlg.getByRole('button', { name: 'Gửi email' }).click();
+await page.getByRole('dialog', { name: 'Gửi email hóa đơn', exact: true }).getByRole('button', { name: 'Gửi email hóa đơn', exact: true }).click();
 await page.getByText('Đã gửi hóa đơn qua email').first().waitFor();
 const m = await waitMail(email, 0);
 const body = decode(m.raw);

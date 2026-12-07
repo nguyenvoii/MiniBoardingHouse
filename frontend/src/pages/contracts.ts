@@ -330,11 +330,9 @@ async function openContract(id: number, reload: () => void): Promise<void> {
   const d = openDialog(`Hợp đồng ${c.contractCode}`, { drawer: true, width: 620 });
   const refresh = () => { d.close(); reload(); void openContract(id, reload); };
   const status = h('div', { class: 'stack', style: 'gap:8px' });
-  const sendError = h('div', { hidden: true });
   if (occupying) void fillStatus(status, c, live, refresh, d.close);
 
   d.body.append(
-    sendError,
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(c.roomCode, 'lg'), h('b', { style: 'font-size:16px' }, c.tenantName), statusBadge(c.status)),
     dl([
       ['Thời hạn', `${date(c.startDate)} – ${date(c.endDate)}`], ['Giá thuê', `${money(c.monthlyRentPrice)} ₫/tháng`], ['Tiền cọc', `${money(c.depositAmount)} ₫`],
@@ -349,7 +347,7 @@ async function openContract(id: number, reload: () => void): Promise<void> {
     ...(requested && c.openChangeRequest ? [h('section', null, h('h3', null, 'Yêu cầu sửa của khách'),
       dl([['Điều khoản muốn sửa', c.openChangeRequest.clauseText], ['Lý do', c.openChangeRequest.reason]]))] : []),
     status,
-    ...(canManage ? [contractCharges(path)] : []),
+    ...(canManage ? [contractCharges(path, c)] : []),
     h('section', null, h('h3', null, 'Phiên bản'), contractVersions(path)),
     h('section', null, h('h3', null, 'Phụ lục'), contractAddenda(path, false, refresh)),
     ...(occupying ? [
@@ -368,34 +366,29 @@ async function openContract(id: number, reload: () => void): Promise<void> {
     h('button', { class: `btn ${cls} sm`, disabled: !enabled, title: enabled ? null : disabledReason, onclick: fn }, icon(ic, 14), label);
   const pdf = h('button', { class: 'btn secondary sm', onclick: () => api.download(`/api/contracts/${id}/pdf`, `hop-dong-${c.contractCode}.pdf`).catch((e) => toast(errText(e), 'err')) }, icon('download', 14), 'Tải PDF');
   const send = h('button', { class: 'btn secondary sm' }, icon('send', 14), 'Gửi khách');
-  send.addEventListener('click', () => busy(send, async () => {
-    sendError.hidden = true;
-    try {
-      if (!draft) {
-        const message = restoreVi(await sendMsg(id));
-        toast(message, /chua co tai khoan|chưa có tài khoản/i.test(message) ? 'err' : 'ok');
-        return;
-      }
-      const { temporaryPassword } = await api.post<ContractSubmit>(`${path}/submit`);
-      toast('Đã gửi hợp đồng cho khách');
-      if (temporaryPassword) {
-        const account = openDialog('Đã cấp tài khoản cho khách', { onClose: refresh });
-        account.body.append(h('p', null, 'Khách đăng nhập bằng số điện thoại đã đăng ký. Mật khẩu tạm chỉ hiện một lần.'),
-          dl([['Mật khẩu tạm', temporaryPassword]]));
-        account.foot.append(h('button', { class: 'btn', onclick: account.close }, 'Xong'));
-      } else {
-        refresh();
-      }
-    } catch (e) {
-      if (draft) {
-        sendError.replaceChildren(formError(contractError(e)));
-        sendError.hidden = false;
-        sendError.scrollIntoView({ block: 'nearest' });
-      } else {
-        toast(contractError(e), 'err');
-      }
-    }
-  }));
+  send.addEventListener('click', async () => {
+    let submitted: ContractSubmit | undefined;
+    let message = '';
+    if (!await confirmDialog('Gửi hợp đồng cho khách',
+      `Gửi hợp đồng ${c.contractCode} cho ${c.tenantName}, phòng ${c.roomCode}. ${draft
+        ? 'Bản nháp sẽ chuyển sang Chờ khách ký.'
+        : 'Khách sẽ nhận thông báo về hợp đồng trong ứng dụng.'}`,
+      'Gửi hợp đồng', false, async () => {
+        if (draft) submitted = await api.post<ContractSubmit>(`${path}/submit`);
+        else {
+          message = restoreVi(await sendMsg(id));
+          if (/chua co tai khoan|chưa có tài khoản/i.test(message)) throw new Error(message);
+        }
+      })) return;
+    if (!draft) { toast(message); return; }
+    toast('Đã gửi hợp đồng cho khách');
+    if (submitted?.temporaryPassword) {
+      const account = openDialog('Đã cấp tài khoản cho khách', { onClose: refresh });
+      account.body.append(h('p', null, 'Khách đăng nhập bằng số điện thoại đã đăng ký. Mật khẩu tạm chỉ hiện một lần.'),
+        dl([['Mật khẩu tạm', submitted.temporaryPassword]]));
+      account.foot.append(h('button', { class: 'btn', onclick: account.close }, 'Xong'));
+    } else refresh();
+  });
   d.foot.append(h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-right:auto' },
     pdf, (draft && can('LANDLORD', 'MANAGER', 'CASHIER')) || (live && canManage) ? send : null,
     draft && canManage ? act('Sửa điều khoản', 'edit', () => editTerms(c, refresh), 'secondary', true) : null,
@@ -407,7 +400,8 @@ async function openContract(id: number, reload: () => void): Promise<void> {
       ? act('Chủ trọ ký', 'sign', () => signPad(`${path}/landlord-sign`, 'Chủ trọ ký', refresh,
         { paperContractId: id, versionNo: c.version ?? undefined }), 'secondary', true) : null,
     canManage && ['DRAFT', 'PENDING_TENANT_SIGN'].includes(c.status)
-      ? act('Hủy', 'x', () => cancelContractItem(path, 'hợp đồng', refresh), 'danger', true) : null,
+      ? act('Hủy', 'x', () => cancelContractItem(path, 'hợp đồng', `hợp đồng ${c.contractCode} của ${c.tenantName}, phòng ${c.roomCode}`, refresh,
+        c.depositAmount > 0 ? { code: c.contractCode, amount: c.depositAmount } : undefined), 'danger', true) : null,
     occupying && canManage ? act('Gia hạn', 'calendar', () => createAddendum(c, 'EXTENSION', refresh), 'secondary', true) : null,
     occupying && canManage ? act('Đổi giá', 'edit', () => createAddendum(c, 'PRICE', refresh), 'secondary', true) : null,
     live && canManage && !c.digitalSignatureUrl
@@ -505,7 +499,7 @@ function createAddendum(c: Contract, type: 'EXTENSION' | 'PRICE', done: () => vo
   const end = input({ type: 'date', min: c.endDate, required: true });
   const rent = input({ type: 'number', min: '0.01', step: '0.01', required: true, value: String(c.monthlyRentPrice) });
   const effective = input({ type: 'date', required: true });
-  d.body.append(err, ...(extension
+  d.body.append(h('p', null, `Hợp đồng ${c.contractCode} của ${c.tenantName}, phòng ${c.roomCode}. Khách cần ký phụ lục trước khi thay đổi có hiệu lực.`), err, ...(extension
     ? [h('p', null, `Hiện hết hạn ngày ${date(c.endDate)}.`), field('Ngày hết hạn mới', end)]
     : [field('Giá thuê mới (₫/tháng)', rent), field('Ngày hiệu lực', effective, 'Chọn ngày 1 của một tháng')]));
   const ok = h('button', { class: 'btn' }, 'Tạo phụ lục');
@@ -525,20 +519,34 @@ function createAddendum(c: Contract, type: 'EXTENSION' | 'PRICE', done: () => vo
   }));
 }
 
-function cancelContractItem(path: string, label: string, done: () => void): void {
-  const d = openDialog(`Hủy ${label}`);
+function cancelContractItem(path: string, label: 'hợp đồng' | 'phụ lục', subject: string, done: () => void,
+  deposit?: { code: string; amount: number }): void {
+  const action = `Hủy ${label}`;
+  const d = openDialog(action);
   const err = h('div');
   const reason = h('textarea', { class: 'textarea' }) as HTMLTextAreaElement;
-  d.body.append(err, field('Lý do hủy', reason, 'Ít nhất 10 ký tự'));
-  const ok = h('button', { class: 'btn danger' }, `Xác nhận hủy ${label}`);
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Quay lại'), ok);
+  const code = deposit ? input({ autocomplete: 'off' }) : null;
+  d.body.append(h('p', null, `Hủy ${subject}. ${label === 'hợp đồng' ? 'Hợp đồng' : 'Phụ lục'} sẽ không còn dùng để ký. ${deposit
+    ? `Tiền cọc theo hợp đồng là ${invoiceMoney(deposit.amount)}. Tiền cọc đã thu (nếu có) không tự động hoàn.` : ''}`),
+    err, field('Lý do hủy', reason, 'Ít nhất 10 ký tự'));
+  if (code) d.body.append(field('Gõ lại mã hợp đồng để xác nhận', code));
+  const ok = h('button', { class: 'btn danger', disabled: !!code }, action);
+  const back = h('button', { class: 'btn secondary', onclick: d.close }, 'Quay lại');
+  code?.addEventListener('input', () => { ok.disabled = code.value.trim() !== deposit?.code; });
+  d.foot.append(back, ok);
+  back.focus();
   ok.addEventListener('click', () => busy(ok, async () => {
     const text = reason.value.trim();
     if (text.length < 10) { err.replaceChildren(formError('Nhập lý do hủy ít nhất 10 ký tự.')); return; }
+    if (code && code.value.trim() !== deposit?.code) {
+      err.replaceChildren(formError('Gõ đúng mã hợp đồng để xác nhận.'));
+      code.focus();
+      return;
+    }
     try {
       await api.post(`${path}/cancel`, { reason: text });
       d.close(); toast(`Đã hủy ${label}`); done();
-    } catch (e) { err.replaceChildren(formError(contractError(e))); }
+    } catch (e) { err.replaceChildren(formError(e instanceof Error ? e.message : contractError(e))); }
   }));
 }
 
@@ -607,7 +615,7 @@ export function contractAddenda(path: string, mine: boolean, done: () => void): 
         waitingTenant && mine ? h('button', { class: 'btn sm', onclick: () => signPad(`${item}/sign`, 'Ký phụ lục', done, { field: 'file', confirm: true }) }, 'Ký phụ lục') : null,
         waitingTenant && !mine && can('LANDLORD', 'MANAGER', 'CASHIER') ? h('button', { class: 'btn secondary sm', onclick: () => signPad(`${item}/sign-in-person`, 'Ký phụ lục tại quầy', done) }, 'Ký tại quầy') : null,
         waitingLandlord && manage ? h('button', { class: 'btn secondary sm', onclick: () => signPad(`${item}/landlord-sign`, 'Chủ trọ ký phụ lục', done) }, 'Chủ trọ ký') : null,
-        (waitingTenant || waitingLandlord) && manage ? h('button', { class: 'btn secondary sm', onclick: () => cancelContractItem(item, 'phụ lục', done) }, 'Hủy') : null));
+        (waitingTenant || waitingLandlord) && manage ? h('button', { class: 'btn secondary sm', onclick: () => cancelContractItem(item, 'phụ lục', `phụ lục số ${a.addendumNo} của hợp đồng #${path.split('/').pop()}`, done) }, 'Hủy') : null));
   });
 }
 
@@ -623,7 +631,7 @@ async function transfer(c: Contract, done: () => void): Promise<void> {
   const e = input({ type: 'number', min: '0', step: '1', placeholder: 'Số điện chốt phòng cũ', class: 'input num-in' });
   const w = input({ type: 'number', min: '0', step: '1', placeholder: 'Số nước chốt phòng cũ', class: 'input num-in' });
   const meters = closingMeters(c.roomId, e, w);
-  d.body.append(err, field('Phòng mới', room.root), meters.status,
+  d.body.append(h('p', null, `Chuyển ${c.tenantName} theo hợp đồng ${c.contractCode} từ phòng ${c.roomCode} sang phòng đã chọn. Phòng cũ sẽ được chuyển về trống.`), err, field('Phòng mới', room.root), meters.status,
     h('p', { class: 'muted' }, 'Nhập mã kỳ và cả hai chỉ số để chốt phòng cũ. Bỏ trống mã kỳ nếu chưa chốt.'),
     h('div', { class: 'form-grid' }, field('Kỳ ghi chỉ số', period), meters.electric, meters.water));
   const ok = h('button', { class: 'btn' }, 'Đổi phòng');
@@ -657,7 +665,9 @@ async function terminate(c: Contract, done: () => void): Promise<void> {
     h('label', { style: 'display:flex;gap:8px;align-items:center' }, forfeit, 'Tịch thu tiền cọc đã thu (bắt buộc tích nếu hợp đồng đã thu cọc)'),
     field(`Gõ lại mã phòng ${c.roomCode} để xác nhận`, code));
   const ok = h('button', { class: 'btn danger', disabled: true }, 'Chấm dứt hợp đồng');
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Giữ hợp đồng'), ok);
+  const back = h('button', { class: 'btn secondary', onclick: d.close }, 'Giữ hợp đồng');
+  d.foot.append(back, ok);
+  back.focus();
   const check = () => { (ok as HTMLButtonElement).disabled = reason.value.trim().length < 10 || code.value.trim().toLowerCase() !== c.roomCode.toLowerCase(); };
   reason.addEventListener('input', check); code.addEventListener('input', check);
   ok.addEventListener('click', () => busy(ok, async () => {

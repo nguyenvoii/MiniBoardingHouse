@@ -6,7 +6,7 @@ import { dateTime, money } from '../lib/format';
 import type { Invoice, MaintenanceCharge, Staff } from '../data/types';
 import { invoiceMoney } from './invoices';
 import { openRepairForm, repairEstimate, type PricedItem } from './repairForm';
-import { emptyState, field, formError, input, maintenanceStatusBadge, openDialog, pageHead, plate, remotePicker, select, statusLabel, table, toast } from '../ui/kit';
+import { emptyState, field, formError, input, maintenanceStatusBadge, openDialog, pageHead, plate, remotePicker, select, statusLabel, table, toast, confirmDialog } from '../ui/kit';
 
 interface Ticket extends MaintenanceCharge {
   issuePhotoUrl?: string | null; requestId: number; roomId: number; roomCode: string; tenantId: number | null; tenantName: string | null; category: string; description: string;
@@ -87,8 +87,10 @@ async function openTicket(t: Ticket, catLabel: string, reload: () => void): Prom
     b.addEventListener('click', () => { b.setAttribute('disabled', ''); setTimeout(() => b.removeAttribute('disabled'), 1500); fn(); });
     return b;
   };
-  const call = async (path: string, body?: unknown, msg = 'Đã cập nhật') => {
-    try { await api.patch(path, body); d.close(); toast(msg); reload(); } catch (e) { toast(errText(e), 'err'); }
+  const subject = `yêu cầu #${t.requestId} “${t.description}” của phòng ${t.roomCode}`;
+  const call = async (action: string, message: string, path: string, success: string, danger = false) => {
+    if (!await confirmDialog(action, message, action, danger, () => api.patch(path))) return;
+    d.close(); toast(success); reload();
   };
   const foot: HTMLElement[] = [h('button', { class: 'btn secondary', onclick: d.close }, 'Thoát')];
   if (t.status === 'OPEN' || t.status === 'ASSIGNED') {
@@ -100,13 +102,16 @@ async function openTicket(t: Ticket, catLabel: string, reload: () => void): Prom
     foot.push(act('Tôi xử lý xong ngay', async () => {
       const me = loadSession();
       if (!me) return;
-      try { await api.patch(`/api/maintenance-requests/${t.requestId}/assign`, { staffId: me.userId }); d.close(); resolve(t, reload); } catch (e) { toast(errText(e), 'err'); }
+      if (!await confirmDialog('Nhận xử lý yêu cầu',
+        `Phân công ${subject} cho bạn. Sau đó bạn có thể ghi kết quả sửa chữa.`, 'Nhận xử lý', false,
+        () => api.patch(`/api/maintenance-requests/${t.requestId}/assign`, { staffId: me.userId }))) return;
+      d.close(); toast('Đã nhận xử lý'); resolve(t, reload);
     }));
   }
-  if (t.status === 'ASSIGNED') foot.push(act('Bắt đầu xử lý', () => void call(`/api/maintenance-requests/${t.requestId}/start`, undefined, 'Đã bắt đầu xử lý'), 'secondary'));
+  if (t.status === 'ASSIGNED') foot.push(act('Bắt đầu xử lý', () => void call('Bắt đầu xử lý', `Chuyển ${subject} sang Đang xử lý.`, `/api/maintenance-requests/${t.requestId}/start`, 'Đã bắt đầu xử lý'), 'secondary'));
   if (t.status === 'ASSIGNED' || t.status === 'IN_PROGRESS') foot.push(act('Ghi kết quả, hoàn tất', () => { d.close(); resolve(t, reload); }));
   if ((t.status === 'RESOLVED' || t.status === 'CLOSED') && can('LANDLORD', 'MANAGER')) foot.push(act('Điều chỉnh hóa đơn', () => { d.close(); void adjustInvoice(t, reload); }, 'secondary'));
-  if (t.status === 'RESOLVED') foot.push(act('Xác nhận hoàn tất', () => void call(`/api/maintenance-requests/${t.requestId}/close`, undefined, 'Đã hoàn tất yêu cầu')));
+  if (t.status === 'RESOLVED') foot.push(act('Xác nhận hoàn tất', () => void call('Đóng yêu cầu sửa chữa', `Đóng ${subject}. Yêu cầu sẽ được ghi nhận đã hoàn tất.`, `/api/maintenance-requests/${t.requestId}/close`, 'Đã hoàn tất yêu cầu', true)));
   d.foot.style.flexWrap = 'wrap';
   d.foot.append(...foot);
 }
@@ -132,11 +137,14 @@ function showTicketCharge(root: HTMLElement, t: Ticket, updated: (ticket: Ticket
   if (canManage && t.chargeTo === 'TENANT' && ['RESOLVED', 'CLOSED'].includes(t.status) && (t.repairCost ?? 0) > 0 && !t.chargeConfirmed) {
     const confirm = h('button', { class: 'btn sm' }, 'Xác nhận tính vào khách');
     confirm.addEventListener('click', () => void busy(confirm, async () => {
-      err.replaceChildren();
-      edit.disabled = true;
-      try { updated(await api.post<Ticket>(`/api/maintenance/${t.requestId}/confirm-charge`)); }
-      catch (e) { err.replaceChildren(formError(errText(e))); await resyncOnConflict(e, t, updated); }
-      finally { edit.disabled = false; }
+      let saved: Ticket | undefined;
+      if (!await confirmDialog('Xác nhận phí sửa chữa',
+        `Tính ${invoiceMoney(t.repairCost ?? 0)} cho ${t.tenantName ?? 'khách thuê'}, phòng ${t.roomCode}, yêu cầu #${t.requestId}. Khoản phí sẽ lên hóa đơn kỳ phù hợp.`,
+        'Xác nhận tính vào khách', false, async () => {
+          saved = await api.post<Ticket>(`/api/maintenance/${t.requestId}/confirm-charge`);
+        }) || !saved) return;
+      updated(saved);
+      toast('Đã xác nhận phí sửa chữa');
     }));
     root.append(h('div', { style: 'margin-top:8px' }, confirm));
   }
@@ -175,7 +183,7 @@ function editTicketCharge(t: Ticket, updated: (ticket: Ticket) => void): void {
       d.close(); updated(saved); toast('Đã cập nhật bên chịu phí');
     } catch (e) {
       err.replaceChildren(formError(errText(e)));
-      if (e instanceof ApiError && e.status === 409) { d.close(); await resyncOnConflict(e, t, updated); }
+      if (e instanceof ApiError && e.status === 409) await resyncOnConflict(e, t, updated);
     } finally { payer.disabled = false; reason.disabled = false; }
   }));
 }
@@ -184,9 +192,12 @@ function rejectTicket(t: Ticket, done: () => void): void {
   const d = openDialog('Từ chối yêu cầu sửa chữa');
   const err = h('div');
   const reason = h('textarea', { class: 'textarea', rows: 3, maxlength: 255, required: true });
-  d.body.append(err, field('Lý do từ chối', reason, 'Nhập ít nhất 10 ký tự. Khách sẽ thấy lý do này.'));
-  const ok = h('button', { class: 'btn' }, 'Từ chối');
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
+  d.body.append(h('p', null, `Từ chối yêu cầu #${t.requestId} “${t.description}” của ${t.tenantName ?? 'khách thuê'}, phòng ${t.roomCode}. Khách sẽ thấy lý do; yêu cầu này sẽ ngừng xử lý và không phát sinh phí.`),
+    err, field('Lý do từ chối', reason, 'Nhập ít nhất 10 ký tự.'));
+  const ok = h('button', { class: 'btn danger' }, 'Từ chối yêu cầu');
+  const back = h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy bỏ');
+  d.foot.append(back, ok);
+  back.focus();
   ok.addEventListener('click', () => void busy(ok, async () => {
     err.replaceChildren();
     const note = reason.value.trim();
@@ -199,7 +210,7 @@ function rejectTicket(t: Ticket, done: () => void): void {
       await api.post(`/api/maintenance/${t.requestId}/reject`, { reason: note });
       d.foot.inert = true;
       d.close(); done(); toast('Đã từ chối yêu cầu');
-    } catch (e) { err.replaceChildren(formError(errText(e))); }
+    } catch (e) { err.replaceChildren(formError(e instanceof Error ? e.message : errText(e))); }
   }));
 }
 

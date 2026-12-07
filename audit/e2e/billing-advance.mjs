@@ -207,6 +207,7 @@ try {
   await edit.getByRole('button', { name: 'Lưu thông tin' }).click();
   const confirmation = page.getByRole('dialog', { name: 'Xác nhận thay đổi cách thu và hoàn tiền' });
   await confirmation.getByText(/Kỳ nháp hiện có cần bấm Tính lại/).waitFor();
+  await confirmation.getByText(advance.propertyName, { exact: false }).waitFor();
   await page.screenshot({ path: fileURLToPath(new URL('01-xac-nhan-cach-thu.png', artifacts)) });
   await Promise.all([page.waitForResponse((r) => r.url().endsWith(`/api/chi/properties/${advance.propertyId}`)
     && r.request().method() === 'PUT' && r.ok()), confirmation.getByRole('button', { name: 'Xác nhận thay đổi' }).click()]);

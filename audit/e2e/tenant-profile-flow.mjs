@@ -95,6 +95,7 @@ assert.notEqual(t4.frontImageUrl, t3.frontImageUrl, 'ảnh mới thay ảnh cũ'
 assert.equal((await raw('GET', t3.frontImageUrl)).status(), 404, 'ảnh cũ đã bị xóa khỏi đĩa');
 assert.equal((await raw('GET', t4.frontImageUrl)).status(), 200, 'ảnh mới xem được');
 await dlg.getByRole('button', { name: 'Xác minh hồ sơ' }).click();
+await page.getByRole('dialog', { name: 'Xác minh hồ sơ khách', exact: true }).getByRole('button', { name: 'Xác minh hồ sơ', exact: true }).click();
 await page.getByText('Đã xác minh hồ sơ').waitFor();
 assert.equal((await api('GET', `/api/chi/tenants/${t.tenantId}`)).isVerified, true);
 await page.screenshot({ path: 'screens/tenant-profile.png', fullPage: true });

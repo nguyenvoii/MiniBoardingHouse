@@ -135,7 +135,13 @@ async function receiptsDrawer(): Promise<void> {
         { key: 'd', label: 'Lập lúc', render: (r) => dateTime(r.createdAt) },
         { key: 'p', label: '', render: (r) => h('div', { class: 'row-actions' },
           h('button', { class: 'btn secondary sm', onclick: (e: Event) => { e.stopPropagation(); void printReceipt(r.voucherId); } }, icon('print', 14), 'In'),
-          h('button', { class: 'btn secondary sm', onclick: async (e: Event) => { e.stopPropagation(); try { await api.post(`/api/receipts/${r.voucherId}/send-confirmation`); toast('Đã gửi xác nhận thanh toán cho khách'); } catch (x) { toast(errText(x), 'err'); } } }, icon('send', 14), 'Gửi xác nhận')) },
+          h('button', { class: 'btn secondary sm', onclick: async (e: Event) => {
+            e.stopPropagation();
+            if (!await confirmDialog('Gửi xác nhận thanh toán',
+              `Gửi xác nhận phiếu thu ${r.voucherCode} với số tiền ${money(r.amount)} ₫ cho khách đã thanh toán.`,
+              'Gửi xác nhận thanh toán', false, () => api.post(`/api/receipts/${r.voucherId}/send-confirmation`))) return;
+            toast('Đã gửi xác nhận thanh toán cho khách');
+          } }, icon('send', 14), 'Gửi xác nhận')) },
       ], list) : emptyState('Chưa có phiếu thu', 'Lập phiếu cho một giao dịch đã thu thành công.'));
   };
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'), h('button', { class: 'btn', onclick: () => newReceipt(() => void paint()) }, icon('plus', 16), 'Lập phiếu thu'));
@@ -183,8 +189,10 @@ function confirmPayment(p: Payment, done: () => void): void {
   d.body.append(err,
     h('p', null, `Hóa đơn ${p.invoiceCode}, số tiền giao dịch ${money(p.amountPaid)} ₫. Nhập số tiền thực nhận trên sao kê ngân hàng.`),
     field('Số tiền thực nhận (₫)', amt, 'Khớp đúng thì tiền được cộng vào hóa đơn; lệch thì giao dịch giữ nguyên chờ xử lý.'));
-  const ok = h('button', { class: 'btn' }, 'Xác nhận');
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
+  const ok = h('button', { class: 'btn' }, 'Xác nhận thanh toán');
+  const back = h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy bỏ');
+  d.foot.append(back, ok);
+  back.focus();
   ok.addEventListener('click', () => busy(ok, async () => {
     if (!amt.checkValidity()) { err.replaceChildren(formError('Nhập số tiền thực nhận lớn hơn 0.')); return; }
     try {
@@ -193,7 +201,7 @@ function confirmPayment(p: Payment, done: () => void): void {
       d.close();
       toast(r.message);
       done();
-    } catch (e) { err.replaceChildren(formError(errText(e))); }
+    } catch (e) { err.replaceChildren(formError(e instanceof Error ? e.message : errText(e))); }
   }));
 }
 
@@ -236,16 +244,20 @@ function openPayment(p: Payment, reload: () => void): void {
   if (p.status === 'PENDING') {
     const close = h('button', { class: 'btn danger' }, 'Đóng giao dịch chờ');
     close.addEventListener('click', async () => {
-      if (!(await confirmDialog('Đóng giao dịch chờ', `Giao dịch chờ ${money(p.amountPaid)} ₫ của hóa đơn ${p.invoiceCode} sẽ bị đóng, không cộng vào hóa đơn. Dùng khi khách chuyển sai số tiền hoặc bỏ giữa chừng. Tiếp tục?`, 'Đóng giao dịch', true))) return;
-      try { await api.post(`/api/payments/${p.transactionId}/cancel`); d.close(); toast('Đã đóng giao dịch chờ'); reload(); } catch (x) { toast(errText(x), 'err'); }
+      if (!await confirmDialog('Đóng giao dịch chờ',
+        `Đóng giao dịch ${p.transactionCode ?? p.transactionId} (${money(p.amountPaid)} ₫) của hóa đơn ${p.invoiceCode}. Khoản này sẽ không được cộng vào hóa đơn.`,
+        'Đóng giao dịch', true, () => api.post(`/api/payments/${p.transactionId}/cancel`))) return;
+      d.close(); toast('Đã đóng giao dịch chờ'); reload();
     });
     d.body.append(h('div', { class: 'danger-zone' }, h('p', null, 'Khách chuyển sai số tiền hoặc không trả nữa? Đóng giao dịch chờ này rồi tạo giao dịch mới.'), close));
   }
   if (p.status === 'SUCCESS' && can('LANDLORD', 'MANAGER')) {
     const btn = h('button', { class: 'btn danger' }, 'Hủy giao dịch');
     btn.addEventListener('click', async () => {
-      if (!(await confirmDialog('Hủy giao dịch thanh toán', `Hủy giao dịch ${money(p.amountPaid)} ₫ của hóa đơn ${p.invoiceCode}? Số tiền sẽ bị trừ khỏi hóa đơn. Chỉ dùng khi ghi nhầm.`, 'Hủy giao dịch', true))) return;
-      try { await api.post(`/api/payment-transactions/${p.transactionId}/reverse`); d.close(); toast('Đã hủy giao dịch'); reload(); } catch (x) { toast(errText(x), 'err'); }
+      if (!await confirmDialog('Hủy giao dịch thanh toán',
+        `Hủy giao dịch ${p.transactionCode ?? p.transactionId} (${money(p.amountPaid)} ₫) của hóa đơn ${p.invoiceCode}. Số tiền đã trả của hóa đơn sẽ giảm tương ứng.`,
+        'Hủy giao dịch', true, () => api.post(`/api/payment-transactions/${p.transactionId}/reverse`))) return;
+      d.close(); toast('Đã hủy giao dịch'); reload();
     });
     d.body.append(h('div', { class: 'danger-zone' }, h('p', null, 'Ghi nhầm số tiền hoặc hóa đơn? Hủy giao dịch để trừ lại khỏi hóa đơn.'), btn));
   } else if (p.status === 'SUCCESS') {
@@ -277,18 +289,31 @@ async function prepaymentDrawer(): Promise<void> {
       const amount = input({ type: 'number', min: '0', step: '1000', class: 'input num-in', 'aria-label': 'Số tiền' });
       const target = select(invs.map((i) => [String(i.invoiceId), `${i.invoiceCode} · còn ${money(i.remainingAmount)} ₫`] as [string, string]), '', { 'aria-label': 'Hóa đơn cần cấn trừ' });
       const err = h('div');
-      const act = (label: string, cls: string, fn: () => Promise<unknown>, okMsg: string) => {
-        const b = h('button', { class: `btn ${cls}` }, label);
+      const tenant = who.input.value ?? `khách #${tid}`;
+      const act = (label: string, refund: boolean, fn: () => Promise<unknown>, okMsg: string) => {
+        const b = h('button', { class: `btn ${refund ? 'danger' : ''}` }, label);
         b.addEventListener('click', () => busy(b, async () => {
           err.replaceChildren();
           if (!(Number(amount.value) > 0)) { err.replaceChildren(formError('Nhập số tiền lớn hơn 0.')); return; }
-          try { await fn(); toast(okMsg); await paint(); } catch (e) { err.replaceChildren(formError(errText(e))); }
+          const invoice = invs.find((i) => i.invoiceId === Number(target.value));
+          if (!refund && !invoice) { err.replaceChildren(formError('Chọn hóa đơn cần cấn trừ.')); return; }
+          const value = `${money(Number(amount.value))} ₫`;
+          const summary = refund
+            ? `Ghi nhận đã hoàn ${value} cho ${tenant}. Số dư trả trước của khách sẽ giảm tương ứng.`
+            : `Dùng ${value} từ số dư của ${tenant} để thanh toán hóa đơn ${invoice?.invoiceCode}. Số dư và số còn phải trả sẽ giảm tương ứng.`;
+          if (!await confirmDialog(label, summary, label, refund, fn)) return;
+          toast(okMsg); await paint();
         }));
         return b;
       };
       const undo = (x: Deduction) => {
         const b = h('button', { class: 'btn secondary sm' }, 'Hủy cấn trừ');
-        b.addEventListener('click', () => busy(b, async () => { try { await api.del(`/api/prepayments/deductions/${x.deductionId}`); toast('Đã hủy cấn trừ, số dư được cộng lại'); await paint(); } catch (e) { toast(errText(e), 'err'); } }));
+        b.addEventListener('click', async () => {
+          if (!await confirmDialog('Hủy cấn trừ',
+            `Hủy cấn trừ ${money(x.deductedAmount)} ₫ của ${tenant} vào hóa đơn #${x.targetInvoiceId}. Khoản này được trả về số dư và hóa đơn được cập nhật số còn phải trả.`,
+            'Hủy cấn trừ', true, () => api.del(`/api/prepayments/deductions/${x.deductionId}`))) return;
+          toast('Đã hủy cấn trừ, số dư được cộng lại'); await paint();
+        });
         return b;
       };
       body.replaceChildren(
@@ -296,8 +321,8 @@ async function prepaymentDrawer(): Promise<void> {
         err,
         h('div', { class: 'form-grid' }, field('Số tiền (₫)', amount), field('Hóa đơn cần cấn trừ', target)),
         h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
-          act('Cấn trừ vào hóa đơn', '', () => { if (!target.value) throw new Error('Khách không có hóa đơn nào còn nợ để cấn trừ.'); return api.post('/api/prepayments/deduct', { tenantId: tid, targetInvoiceId: Number(target.value), amount: Number(amount.value) }); }, 'Đã cấn trừ vào hóa đơn'),
-          can('LANDLORD', 'MANAGER') ? act('Hoàn tiền cho khách', 'secondary', () => api.post('/api/prepayments/refund', { tenantId: tid, amount: Number(amount.value) }), 'Đã hoàn tiền, số dư đã trừ') : null as unknown as HTMLElement),
+          act('Cấn trừ vào hóa đơn', false, () => api.post('/api/prepayments/deduct', { tenantId: tid, targetInvoiceId: Number(target.value), amount: Number(amount.value) }), 'Đã cấn trừ vào hóa đơn'),
+          can('LANDLORD', 'MANAGER') ? act('Hoàn tiền cho khách', true, () => api.post('/api/prepayments/refund', { tenantId: tid, amount: Number(amount.value) }), 'Đã hoàn tiền, số dư đã trừ') : null as unknown as HTMLElement),
         h('h3', { style: 'margin:8px 0 0' }, 'Lịch sử cấn trừ'),
         ded.length ? table<Deduction>([
           { key: 'i', label: 'Hóa đơn', render: (x) => `#${x.targetInvoiceId}` },

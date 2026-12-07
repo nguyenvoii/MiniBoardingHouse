@@ -1,4 +1,4 @@
-import { h, busy } from '../lib/dom';
+import { h } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, errText } from '../lib/api';
 import { card, confirmDialog, dl, emptyState, pageHead, table, toast } from '../ui/kit';
@@ -50,10 +50,10 @@ export async function statusPage(view: HTMLElement): Promise<void> {
   const refreshBtn = h('button', { class: 'btn secondary', onclick: () => void load() }, icon('refresh', 16), 'Làm mới');
   const clearBtn = h('button', { class: 'btn secondary' }, icon('x', 16), 'Xóa bộ nhớ đệm');
   clearBtn.addEventListener('click', async () => {
-    if (!(await confirmDialog('Xóa bộ nhớ đệm', 'Các màn Tổng quan, Báo cáo và Bảng giá sẽ đọc lại dữ liệu mới nhất từ SQL Server ở lần mở kế tiếp. Dùng khi vừa sửa dữ liệu trực tiếp trong SQL.', 'Xóa'))) return;
-    await busy(clearBtn, async () => {
-      try { await api.post('/api/admin/system/cache/clear'); toast('Đã xóa bộ nhớ đệm'); await load(); } catch (e) { toast(errText(e), 'err'); }
-    });
+    if (!await confirmDialog('Xóa bộ nhớ đệm',
+      'Các màn Tổng quan, Báo cáo và Bảng giá sẽ tải lại dữ liệu từ SQL Server ở lần mở kế tiếp.',
+      'Xóa bộ nhớ đệm', false, () => api.post('/api/admin/system/cache/clear'))) return;
+    toast('Đã xóa bộ nhớ đệm'); await load();
   });
 
   const paint = (s: Status) => {

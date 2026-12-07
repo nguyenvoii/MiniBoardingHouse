@@ -38,7 +38,7 @@ assert.equal(list.find((r) => r.fullName === `Người ở cùng ${tag}`).relati
 const over = await s.raw('POST', `/api/rooms/${fx.room.roomId}/residents`, { fullName: `Vượt ${tag}`, relationship: 'Khác' });
 assert.ok([400, 409].includes(over.status()), `vượt sức chứa phòng bị từ chối (${over.status()})`);
 await dlg.locator('.list-row').filter({ hasText: `Người ở cùng ${tag}` }).getByRole('button', { name: 'Rời phòng' }).click();
-await page.getByRole('dialog').last().getByRole('button', { name: 'Xác nhận', exact: true }).click();
+await page.getByRole('dialog', { name: 'Gỡ người ở cùng' }).getByRole('button', { name: 'Gỡ người ở cùng', exact: true }).click();
 await page.waitForTimeout(1200);
 list = await api('GET', `/api/rooms/${fx.room.roomId}/residents`);
 assert.ok(!list.some((r) => r.fullName === `Người ở cùng ${tag}`) || list.find((r) => r.fullName === `Người ở cùng ${tag}`).isActive === false, 'xóa người ở cùng');

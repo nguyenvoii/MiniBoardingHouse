@@ -112,9 +112,10 @@ function bookingActions(booking: Booking, reload: () => Promise<void>): HTMLElem
   const approve = h('button', { class: 'btn secondary sm', onclick: () => approveBooking(booking, reload) }, 'Duyệt');
   const cancel = h('button', { class: 'btn secondary sm' }, 'Hủy giữ chỗ');
   cancel.addEventListener('click', () => busy(cancel, async () => {
-    if (!(await confirmDialog('Hủy giữ chỗ', 'Hủy giữ chỗ phòng ' + booking.roomCode + '?', 'Hủy giữ chỗ'))) return;
-    try { await api.patch(path + '/cancel'); await reload(); }
-    catch (e) { toast(errText(e), 'err'); }
+    if (!await confirmDialog('Hủy giữ chỗ',
+      `Hủy giữ chỗ phòng ${booking.roomCode} cho ${booking.tenantName}. Phòng có thể được giữ cho người khác; tiền đã nhận không tự hoàn.`,
+      'Hủy giữ chỗ', true, () => api.patch(path + '/cancel'))) return;
+    toast('Đã hủy giữ chỗ'); await reload();
   }));
   return h('div', { class: 'row-actions' },
     booking.status === 'PENDING' ? approve : null,
@@ -129,7 +130,7 @@ function approveBooking(booking: Booking, reload: () => Promise<void>): void {
   const until = input({ type: 'datetime-local', required: true });
   const save = h('button', { class: 'btn' }, 'Giữ phòng');
   dialog.body.append(error,
-    h('p', null, 'Xác nhận số điện thoại ' + booking.tenantPhone + ' của ' + booking.tenantName + ' trước khi duyệt.'),
+    h('p', null, `Duyệt giữ phòng ${booking.roomCode} cho ${booking.tenantName} (${booking.tenantPhone}). Phòng sẽ được giữ đến thời điểm bạn chọn.`),
     field('Giữ phòng đến', until, 'Theo giờ địa phương của khu trọ'));
   dialog.foot.append(h('button', { class: 'btn secondary', onclick: dialog.close }, 'Hủy'), save);
   save.addEventListener('click', () => busy(save, async () => {
@@ -148,9 +149,12 @@ function editBooking(booking: Booking, action: 'reject' | 'deposit', reload: () 
   const error = h('div', { role: 'alert' });
   const value = rejecting ? input({ maxlength: '255', required: true })
     : input({ type: 'number', min: '0', step: '1', required: true, value: String(booking.depositPaid) });
-  const save = h('button', { class: 'btn' }, 'Lưu');
-  dialog.body.append(error, field(rejecting ? 'Lý do từ chối' : 'Tổng tiền cọc đã nhận (₫)', value));
-  dialog.foot.append(h('button', { class: 'btn secondary', onclick: dialog.close }, 'Hủy'), save);
+  const save = h('button', { class: rejecting ? 'btn danger' : 'btn' }, rejecting ? 'Từ chối yêu cầu' : 'Ghi nhận cọc');
+  dialog.body.append(h('p', null, `${booking.tenantName}, phòng ${booking.roomCode}. ${rejecting
+    ? 'Yêu cầu thuê sẽ dừng xử lý và khách có thể xem lý do.' : 'Số tiền này sẽ được ghi vào hồ sơ giữ chỗ.'}`), error, field(rejecting ? 'Lý do từ chối' : 'Tổng tiền cọc đã nhận (₫)', value));
+  const back = h('button', { class: 'btn secondary', onclick: dialog.close }, 'Hủy bỏ');
+  dialog.foot.append(back, save);
+  if (rejecting) back.focus();
   save.addEventListener('click', () => busy(save, async () => {
     if (!value.value.trim() || !value.checkValidity()) {
       error.replaceChildren(formError('Nhập giá trị hợp lệ.'));

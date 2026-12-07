@@ -27,7 +27,8 @@ const STATUS = {
 
 const chargeError = (e: unknown) => formError(e instanceof ApiError ? e.message : errText(e));
 
-export function contractCharges(contractPath: string): HTMLElement {
+export function contractCharges(contractPath: string, contract: { contractCode: string; roomCode: string; tenantName: string }): HTMLElement {
+  const subject = `${contract.contractCode} của ${contract.tenantName}, phòng ${contract.roomCode}`;
   const path = `${contractPath}/charges`;
   const body = h('div');
   const actions = h('div');
@@ -39,7 +40,7 @@ export function contractCharges(contractPath: string): HTMLElement {
     try {
       const { canCreate, charges, cancellableBilledIds } = await api.get<ChargeOverview>(`${path}/overview`);
       if (sequence !== loadSequence) return;
-      if (canCreate) actions.append(h('button', { class: 'btn', onclick: () => createCharge(path, load) },
+      if (canCreate) actions.append(h('button', { class: 'btn', onclick: () => createCharge(path, subject, load) },
         icon('plus', 16), 'Ghi khoản phát sinh'));
       const cancellable = new Set(cancellableBilledIds);
       body.replaceChildren(table<Charge>([
@@ -54,7 +55,7 @@ export function contractCharges(contractPath: string): HTMLElement {
         { key: 'action', label: '',
           render: (c) => !c.settled && (c.status === 'PENDING' || (c.status === 'BILLED' && cancellable.has(c.chargeId))) ? h('button', {
             class: 'btn secondary sm', 'aria-label': `Hủy khoản ${c.description}`,
-            onclick: () => cancelCharge(path, c, load),
+            onclick: () => cancelCharge(path, subject, c, load),
           }, 'Hủy khoản') : '' },
       ], charges, { empty: h('p', { class: 'muted' }, 'Chưa có khoản phát sinh.') }));
     } catch (e) {
@@ -67,7 +68,7 @@ export function contractCharges(contractPath: string): HTMLElement {
     h('div', { class: 'toolbar' }, h('h3', null, 'Khoản phát sinh'), h('span', { class: 'grow' }), actions), body);
 }
 
-function createCharge(path: string, reload: () => Promise<void>): void {
+function createCharge(path: string, subject: string, reload: () => Promise<void>): void {
   const d = openDialog('Ghi khoản phát sinh');
   const error = h('div');
   const type = select(Object.entries(CHARGE_TYPES), 'DAMAGE');
@@ -89,7 +90,7 @@ function createCharge(path: string, reload: () => Promise<void>): void {
       ? 'Khoản này sẽ được giảm trừ trên hóa đơn kỳ tính tiền gần nhất từ tháng này trở đi.'
       : 'Khoản này sẽ cộng vào hóa đơn kỳ tính tiền gần nhất từ tháng này trở đi.';
     if (!await confirmDialog('Xác nhận ghi khoản phát sinh',
-      `${payload.description} · ${invoiceMoney(payload.amount)}. ${effect}`, 'Xác nhận ghi khoản')) return;
+      `${payload.description} · ${invoiceMoney(payload.amount)} · Hợp đồng ${subject}. ${effect}`, 'Xác nhận ghi khoản')) return;
     try {
       await api.post<Charge>(path, payload);
       d.close();
@@ -97,8 +98,8 @@ function createCharge(path: string, reload: () => Promise<void>): void {
       void reload();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.message.startsWith('Giảm trừ vượt tổng tiền của phòng trong kỳ ')) {
-        d.close();
-        toast(e.message, 'err');
+        error.replaceChildren(chargeError(e));
+        save.remove(); // Máy chủ đã lưu khoản ở trạng thái Chờ tính tiền.
         void reload();
         return;
       }
@@ -107,13 +108,18 @@ function createCharge(path: string, reload: () => Promise<void>): void {
   }));
 }
 
-function cancelCharge(path: string, charge: Charge, reload: () => Promise<void>): void {
+function cancelCharge(path: string, subject: string, charge: Charge, reload: () => Promise<void>): void {
   const d = openDialog('Hủy khoản phát sinh');
   const error = h('div');
   const reason = h('textarea', { class: 'textarea', required: true, minlength: '10', maxlength: '255' }) as HTMLTextAreaElement;
-  d.body.append(h('p', null, charge.description), error, field('Lý do hủy', reason, 'Ít nhất 10 ký tự.'));
+  const effect = charge.status === 'BILLED' ? 'Dòng tương ứng sẽ bị xóa khỏi bảng tính nháp và tổng tiền được tính lại.'
+    : 'Khoản chờ này sẽ không được đưa vào kỳ tính tiền.';
+  d.body.append(h('p', null, `Hủy “${charge.description}” (${invoiceMoney(charge.type === 'DISCOUNT' ? -charge.amount : charge.amount)}) của hợp đồng ${subject}. ${effect}`),
+    error, field('Lý do hủy', reason, 'Ít nhất 10 ký tự.'));
   const save = h('button', { class: 'btn danger' }, 'Xác nhận hủy khoản');
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Quay lại'), save);
+  const back = h('button', { class: 'btn secondary', onclick: d.close }, 'Quay lại');
+  d.foot.append(back, save);
+  back.focus();
   save.addEventListener('click', () => void busy(save, async () => {
     error.replaceChildren();
     if (reason.value.trim().length < 10) {

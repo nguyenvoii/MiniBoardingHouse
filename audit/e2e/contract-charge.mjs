@@ -77,6 +77,8 @@ try {
   const openCancel = async (detail, description) => {
     await button(row(detail, description), `Hủy khoản ${description}`).click();
     const form = dialog(page, 'Hủy khoản phát sinh');
+    await form.getByText(new RegExp(fx.room.roomCode)).waitFor();
+    await form.getByText(description, { exact: false }).waitFor();
     await form.getByLabel('Lý do hủy', { exact: true }).fill(cancelReason);
     return form;
   };

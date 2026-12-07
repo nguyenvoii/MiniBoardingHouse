@@ -37,11 +37,13 @@ await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) 
 await goto('/billing'); await goto('/debts'); await page.waitForTimeout(1500);
 const run1 = page.waitForResponse((r) => r.url().includes('/api/debts/reminders/run') && r.request().method() === 'POST');
 await page.getByRole('button', { name: 'Gửi nhắc nợ' }).click();
+await page.getByRole('dialog', { name: 'Gửi nhắc nợ hàng loạt', exact: true }).getByRole('button', { name: 'Gửi nhắc nợ', exact: true }).click();
 const r1 = (await (await run1).json()).data;
 const n1 = await countNotifs();
 assert.ok(n1 > n0, `khách nhận được nhắc nợ (trước ${n0}, sau ${n1}, đã gửi ${JSON.stringify(r1)})`);
 const run2 = page.waitForResponse((r) => r.url().includes('/api/debts/reminders/run') && r.request().method() === 'POST');
 await page.getByRole('button', { name: 'Gửi nhắc nợ' }).click();
+await page.getByRole('dialog', { name: 'Gửi nhắc nợ hàng loạt', exact: true }).getByRole('button', { name: 'Gửi nhắc nợ', exact: true }).click();
 await run2;
 if ((await countNotifs()) !== n1) console.log('NOTIFS', JSON.stringify((await s.raw('GET', '/api/me/notifications?size=50', undefined, tTok).then((r) => r.json())).data.items.map((n) => [n.title, n.createdAt])));
 assert.equal(await countNotifs(), n1, 'chạy lại không gửi trùng');

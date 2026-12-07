@@ -7,7 +7,7 @@ import { api, can, errText, loadSession, PROPERTY_ID } from '../lib/api';
 import { getMonth } from '../lib/ctx';
 import { date, monthLabel } from '../lib/format';
 import { showPhotos } from '../ui/photo';
-import { emptyState, field, formError, input, openDialog, pageHead, panel, plate, select, statusBadge, table, toast } from '../ui/kit';
+import { emptyState, field, formError, input, openDialog, pageHead, panel, plate, select, statusBadge, table, toast, confirmDialog } from '../ui/kit';
 
 interface MeterPeriod { periodId: number; propertyId: number; periodName: string; startDate: string; endDate: string; closed: boolean }
 interface MissingRoom { roomId: number; roomCode: string; floorNumber: number | null; contractId: number; tenantName: string; contractStatus: string }
@@ -57,10 +57,15 @@ export async function metersPage(view: HTMLElement): Promise<void> {
   const reload = () => { void grid.refresh(); void loadLegacy(); };
 
   const closeBtn = h('button', { class: 'btn secondary' }, icon('lock', 16), sel.closed ? 'Mở lại kỳ' : 'Đóng kỳ');
-  closeBtn.addEventListener('click', () => busy(closeBtn, async () => {
-    try { await api.patch(`/api/meter-periods/${sel.periodId}/closed?value=${!sel.closed}`); toast(sel.closed ? 'Đã mở lại kỳ' : 'Đã đóng kỳ'); if (view.isConnected) void metersPage(view); }
-    catch (e) { toast(errText(e), 'err'); }
-  }));
+  closeBtn.addEventListener('click', async () => {
+    const action = sel.closed ? 'Mở lại kỳ chỉ số' : 'Đóng kỳ chỉ số';
+    if (!await confirmDialog(action, `${action} ${sel.periodName} (${date(sel.startDate)} – ${date(sel.endDate)}). ${sel.closed
+      ? 'Nhân viên có thể ghi và điều chỉnh chỉ số trong kỳ trở lại.'
+      : 'Nhân viên sẽ không thể ghi hoặc điều chỉnh chỉ số trong kỳ cho đến khi mở lại.'}`,
+    action, !sel.closed, () => api.patch(`/api/meter-periods/${sel.periodId}/closed?value=${!sel.closed}`))) return;
+    toast(sel.closed ? 'Đã mở lại kỳ' : 'Đã đóng kỳ');
+    if (view.isConnected) void metersPage(view);
+  });
   const recordBtn = h('button', { class: 'btn secondary', disabled: true, title: sel.closed ? 'Kỳ đã đóng' : 'Đang tải danh sách phòng',
     onclick: () => record(sel, missing, null, reload, olds) }, icon('plus', 16), 'Ghi chỉ số');
 
@@ -118,10 +123,12 @@ function rowActions(r: Reading, closed: boolean, reload: () => void, manager: bo
   if (!manager) return box;
   if (!r.verified && !closed) {
     const ok = h('button', { class: 'btn sm' }, icon('check', 14), 'Xác nhận');
-    ok.addEventListener('click', () => busy(ok, async () => {
-      try { await api.post(`/api/meter-readings/${r.readingId}/confirm`); toast(`Đã xác nhận chỉ số ${r.roomCode}`); reload(); }
-      catch (e) { toast(errText(e), 'err'); }
-    }));
+    ok.addEventListener('click', async () => {
+      if (!await confirmDialog('Xác nhận chỉ số phòng',
+        `Xác nhận phòng ${r.roomCode}: điện ${r.oldElectric} → ${r.newElectric}, nước ${r.oldWater} → ${r.newWater}. Các chỉ số này được đánh dấu đã kiểm tra để tính tiền.`,
+        'Xác nhận chỉ số', false, () => api.post(`/api/meter-readings/${r.readingId}/confirm`))) return;
+      toast(`Đã xác nhận chỉ số ${r.roomCode}`); reload();
+    });
     box.append(ok);
   }
   if (!closed) box.append(h('button', { class: 'btn secondary sm', disabled: used, title: used ? 'Đã làm mốc cho chỉ số của khách mới, không điều chỉnh được' : null, onclick: () => adjust(r, reload) }, icon('edit', 14), 'Điều chỉnh'));
@@ -200,7 +207,10 @@ function alertPanel(alerts: Alert[], reload: () => void, manager: boolean): HTML
     { key: 'p', label: 'Tăng', num: true, render: (a) => `+${Math.round(Number(a.increasePercentage))}%` },
     { key: 'm', label: 'Chi tiết', render: (a) => a.alertMessage },
     { key: 'x', label: '', render: (a) => !manager ? '' : h('button', { class: 'btn secondary sm', onclick: async () => {
-      try { await api.post(`/api/meter-alerts/${a.alertId}/resolve`); toast('Đã đánh dấu đã xử lý'); reload(); } catch (e) { toast(errText(e), 'err'); }
+      if (!await confirmDialog('Đóng cảnh báo chỉ số',
+        `Đánh dấu đã xử lý cảnh báo ${a.utilityType === 'ELECTRIC' ? 'điện' : 'nước'} của phòng ${a.roomCode}. Cảnh báo sẽ rời danh sách chờ xử lý.`,
+        'Đóng cảnh báo', false, () => api.post(`/api/meter-alerts/${a.alertId}/resolve`))) return;
+      toast('Đã đánh dấu đã xử lý'); reload();
     } }, 'Đã xử lý') },
   ], alerts), { sub: manager ? 'So với kỳ trước. Kiểm tra lại công tơ rồi đánh dấu đã xử lý.' : 'So với kỳ trước. Kiểm tra lại công tơ; quản lý sẽ đánh dấu đã xử lý.', flush: true });
 }
