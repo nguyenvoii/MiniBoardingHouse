@@ -37,6 +37,7 @@ GO
 :r patch_27_signed_scans.sql
 :r patch_28_contract_charges.sql
 :r patch_29_rent_billing_mode.sql
+:r patch_30_short_stay.sql
 GO
 USE [MiniBoardingHouseDB];
 GO

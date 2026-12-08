@@ -1,6 +1,6 @@
 ﻿-- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql, patch 01 đến 29 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, patch 01 đến 30 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). 36 phòng, 46 khách, 36 hợp đồng
@@ -3208,6 +3208,12 @@ BEGIN
         + N'Chi phí sửa chữa: hư hỏng do hao mòn tự nhiên hoặc thiết bị cũ thì bên cho thuê chịu; hư hỏng do bên thuê gây ra thì bên thuê chịu. Khoản bên thuê chịu được bên cho thuê xác nhận rồi cộng vào hóa đơn tháng.'
     WHERE is_default = 1
         AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%chi phí sửa chữa%';
+    -- điều khoản đăng ký tạm trú và lưu trú ngắn hạn, dùng chung khối cập nhật với patch 30
+    UPDATE dbo.contract_templates
+    SET terms_content = terms_content + NCHAR(13) + NCHAR(10)
+        + N'Đăng ký tạm trú: bên thuê tự đăng ký tạm trú với cơ quan công an nơi ở theo Luật Cư trú trong thời hạn 30 ngày kể từ ngày đến ở và báo lại cho bên cho thuê khi đã đăng ký. Bạn bè, người thân ở ngắn hạn dưới 30 ngày phải được báo cho bên cho thuê để thông báo lưu trú.'
+    WHERE is_default = 1
+        AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%đăng ký tạm trú%';
     COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, 36 phòng, 46 khách, 36 hợp đồng, 150 hóa đơn.';
 END

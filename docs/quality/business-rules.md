@@ -143,6 +143,12 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 - Bấm Hủy, Esc hoặc nền trước khi gửi phải giữ nguyên dữ liệu và không phát sinh request ghi. Khóa nút thực hiện trong khi gửi. Nếu máy chủ báo lỗi, giữ hộp thoại và hiển thị thông điệp gốc để người dùng xử lý. Sau thành công, báo ngắn và tải lại trạng thái liên quan.
 - Đọc, lọc, sắp xếp, xem trước và lưu form thông thường không cần thêm xác nhận. Mở màn Công nợ đọc tổng hợp hiện có. Muốn chạy tính lại ngay, chủ trọ hoặc quản lý dùng nút Tính lại công nợ.
 
+## CCCD, tạm trú và khách lưu trú ngắn hạn
+
+- CCCD là bắt buộc với mọi khách thuê: chỉ gồm chữ số, từ 9 đến 12 số (12 số là căn cước hiện hành, 9 số là CMND cũ, nhận cả hai để không khóa khách cũ). Kiểm khi tạo và sửa khách và khi gửi hợp đồng cho khách; mã tạm "GUEST-..." của yêu cầu thuê công khai không hợp lệ. Chỉ cần số, không bắt buộc ảnh. Nguồn: `TenantService.isValidIdentity`, `ContractCompleteness`.
+- Tạm trú là việc của NGƯỜI THUÊ (Luật Cư trú 2020, Điều 27: ở từ 30 ngày trở lên phải đăng ký tạm trú; nguồn pháp lý chưa đối chiếu văn bản gốc). Chủ trọ chỉ nhắc và theo dõi đã đăng ký hay chưa. Mẫu hợp đồng mặc định có điều khoản người thuê tự đăng ký tạm trú trong 30 ngày; khi người thuê ký hợp đồng, hệ thống tự ghi "đã nhắc đăng ký tạm trú" (cột `rental_contracts.residence_reminded_on`). Hợp đồng cũ chưa có điều khoản hiện "Chưa nhắc" và có nút "Nhắc người thuê" (gửi thông báo trong ứng dụng, không nhắc lại trong 3 ngày). Trạng thái đăng ký tạm trú chưa thấy chỉ là thông tin theo dõi, không báo đỏ như lỗi của chủ trọ.
+- Khách lưu trú ngắn hạn (bạn bè, người thân qua ở dưới 30 ngày) là việc chủ trọ phải thông báo lưu trú (Luật Cư trú Điều 30, thời hạn cụ thể chưa xác minh nên ứng dụng không hứa hạn). Mỗi lượt ghi họ tên, số CCCD (bắt buộc), số điện thoại (tùy chọn), ngày đến và đi; tối đa 29 đêm, từ 30 ngày trở lên phải thêm làm người ở cùng. Không tính vào số người ở và không tính tiền dịch vụ theo đầu người. Nhân viên (LANDLORD, MANAGER, CASHIER) ghi và đánh dấu "đã thông báo lưu trú" kèm ngày và ghi chú, hoàn tác được; người thuê tự báo bạn qua ở trong ứng dụng (chỉ ngày hôm nay trở đi), hủy được khi chủ trọ chưa thông báo. Nguồn: `ShortStayService`, bảng `short_stay_guests` (patch 30).
+
 ## Cần xác nhận trước khi thay đổi
 
 - Quy tắc chính thức về số người ở cùng, phí dịch vụ và thời điểm bắt đầu tính trong mọi loại hợp đồng.

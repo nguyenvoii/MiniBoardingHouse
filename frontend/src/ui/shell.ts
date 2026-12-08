@@ -35,6 +35,7 @@ const GROUPS: Array<{ title: string; open: boolean; items: NavItem[] }> = [
       { href: '#/checkin', label: 'Nhận khách', icon: 'key', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/contracts', label: 'Hợp đồng', icon: 'file', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/checkout', label: 'Trả phòng', icon: 'logout', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/short-stays', label: 'Khách lưu trú', icon: 'users', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
       { href: '#/rooms', label: 'Phòng', icon: 'bed', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/tenants', label: 'Khách hàng', icon: 'users', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/maintenance', label: 'Sửa chữa', icon: 'wrench', roles: ['LANDLORD', 'MANAGER'] },

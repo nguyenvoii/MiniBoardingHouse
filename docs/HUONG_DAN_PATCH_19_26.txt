@@ -15,6 +15,7 @@ patch_26  tien sua chua: bai chiu phi (LANDLORD/TENANT/UNDECIDED), trang thai RE
 patch_27  luu anh ban ky tay cua phieu thu trong invoice_scans va them phuong thuc PAPER cho chu ky hop dong
 patch_28  them contract_charges, lien ket duy nhat source_charge_id va mo rong ten dong de giu du mo ta khoan phat sinh mot lan
 patch_29  them cach thu tien phong, co hoan tien ngay chua o, cach thu tren ky tinh tien va so lieu tat toan da chot. khu tro va ky cu mac dinh tra sau
+patch_30  khach luu tru ngan han (bang short_stay_guests) va ngay nhac dang ky tam tru cua hop dong; them dieu khoan tam tru vao mau hop dong mac dinh
 
 TRUOC KHI DEPLOY (THEO THU TU)
 1. Sao luu DB that (BACKUP DATABASE ... TO DISK). Giu file .bak.

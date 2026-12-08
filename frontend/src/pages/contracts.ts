@@ -15,6 +15,7 @@ import type { Adjustment, Contract, ContractAddendum, ContractDetail, ContractSi
 import { tenantPicker } from '../ui/tenantPicker';
 import { primaryResidenceBox, primaryResidences, residentsBox, tempBadge } from '../ui/occupancy';
 import { addendumStatusBadge, confirmDialog, dl, emptyState, errorState, field, formError, input, openDialog, pageHead, plate, select, skeletonRows, statusBadge, statusLabel, table, toast } from '../ui/kit';
+import { residenceReminderLine } from './shortStays';
 import { PAGE_SIZES, pager } from '../ui/pager';
 
 export const ADJ: Record<string, string> = {
@@ -351,7 +352,7 @@ async function openContract(id: number, reload: () => void): Promise<void> {
     h('section', null, h('h3', null, 'Phiên bản'), contractVersions(path)),
     h('section', null, h('h3', null, 'Phụ lục'), contractAddenda(path, false, refresh)),
     ...(occupying ? [
-      h('section', null, h('h3', null, 'Tạm trú người đứng tên'), primaryResidenceBox(c.tenantId, c.contractId, undefined, reload)),
+      h('section', null, h('h3', null, 'Tạm trú người đứng tên'), residenceReminderLine(c.contractId), primaryResidenceBox(c.tenantId, c.contractId, undefined, reload)),
       residentsSection(c),
     ] : []),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Lịch sử thay đổi'),

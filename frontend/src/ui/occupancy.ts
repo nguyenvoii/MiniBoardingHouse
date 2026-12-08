@@ -117,12 +117,13 @@ export function residentsBox(roomId: number, maxOccupants: number, onLoad?: (row
 }
 
 export function tempBadge(r: TempResidence): HTMLElement {
-  if (r.status === 'REGISTERED') return h('span', { class: 'st ok', title: r.note }, 'Đã khai · ' + date(r.registeredOn));
-  if (r.status === 'EXEMPT') return h('span', { class: 'st wait', title: r.note }, 'Không cần khai');
+  if (r.status === 'REGISTERED') return h('span', { class: 'st ok', title: r.note }, 'Đã đăng ký · ' + date(r.registeredOn));
+  if (r.status === 'EXEMPT') return h('span', { class: 'st wait', title: r.note }, 'Không cần đăng ký');
   const left = r.daysLeft;
-  if (r.overdue && left !== null) return h('span', { class: 'st danger' }, `Quá hạn tạm trú ${-left} ngày`);
-  if (r.dueSoon) return h('span', { class: 'st warn' }, `Hạn tạm trú ${date(r.dueDate)}`);
-  return h('span', { class: 'st wait' }, r.dueDate ? `Chưa khai · hạn ${date(r.dueDate)}` : 'Chưa khai');
+  // Đăng ký tạm trú là việc của người thuê (điều khoản hợp đồng), chủ trọ chỉ theo dõi: không báo đỏ như lỗi của chủ trọ.
+  if (r.overdue && left !== null) return h('span', { class: 'st wait', title: 'Người thuê tự đăng ký tạm trú với công an nơi ở' }, `Chưa thấy đăng ký · quá mốc 30 ngày ${-left} ngày`);
+  if (r.dueSoon) return h('span', { class: 'st wait' }, `Mốc 30 ngày: ${date(r.dueDate)}`);
+  return h('span', { class: 'st wait' }, r.dueDate ? `Chưa thấy đăng ký · mốc ${date(r.dueDate)}` : 'Chưa thấy đăng ký');
 }
 
 function tempResidenceActions(r: TempResidence, path: string, done: () => void): HTMLElement {

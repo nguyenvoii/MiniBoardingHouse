@@ -1,5 +1,6 @@
 import type { TempResidencePerson } from '../ui/occupancy';
 import { requestBooking } from './bookings';
+import { tenantGuestsSection } from './shortStays';
 import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { ApiError, api, errText, loadSession, Page } from '../lib/api';
@@ -114,7 +115,7 @@ export async function meHomePage(view: HTMLElement): Promise<void> {
     ...(residences ?? []).filter((row) => row.residence.status === 'PENDING' && row.residence.dueDate)
       .map((row) => h('section', { class: 'panel', style: 'padding:14px 18px' },
         h('span', { class: `st ${row.residence.overdue ? 'danger' : row.residence.dueSoon ? 'warn' : 'wait'}` }, row.roomCode),
-        h('p', null, `Bạn cần đăng ký tạm trú trước ngày ${date(row.residence.dueDate)}.`))),
+        h('p', null, `Theo hợp đồng, bạn tự đăng ký tạm trú với công an nơi ở trước ngày ${date(row.residence.dueDate)}, rồi báo cho chủ trọ.`))),
     residences === null ? h('p', { class: 'muted' }, 'Chưa tải được nhắc tạm trú.') : null,
     h('div', { class: 'me-grid' },
       h('div', { class: 'stack' }, bill, journey, history),
@@ -341,11 +342,13 @@ export async function meSupportPage(view: HTMLElement): Promise<void> {
   const refresh = () => void meSupportPage(view).catch((e) => toast(errText(e), 'err'));
   const booking = h('button', { class: 'btn secondary block', onclick: () => requestBooking() }, 'Gửi yêu cầu thuê phòng');
   const send = h('button', { class: 'btn lg block', onclick: () => openRepairForm(true, refresh) }, icon('plus', 20), 'Báo sự cố');
+  const guests = await tenantGuestsSection(refresh);
   mount(view,
     h('h2', null, 'Hỗ trợ'),
     send,
     h('button', { class: 'btn secondary block', onclick: () => newEquipment(refresh) }, icon('plus', 20), 'Xin lắp hoặc dùng thêm thiết bị'),
     booking,
+    guests,
     !equip ? h('p', { role: 'alert' }, 'Không tải được yêu cầu thiết bị, thử lại.') : equip.length ? h('section', { class: 'panel panel-flush' }, h('h3', { style: 'padding:12px 16px 0' }, 'Yêu cầu thiết bị của bạn'), ...equip.map((q) => h('div', { class: 'inv-row' },
       h('div', { class: 'inv-top' }, h('b', null, q.equipmentName), (() => { const [l, tone] = EQ_LABEL[q.status] ?? [q.status, 'off']; return h('span', { class: `st ${tone}` }, l); })()),
       h('span', { class: 'muted' }, `Phòng ${q.roomCode} · ${q.requestType === 'INSTALL' ? 'Lắp mới' : 'Dùng thêm'}${q.estimatedMonthlyFee ? ` · phí dự kiến ${money(q.estimatedMonthlyFee)} ₫/tháng` : ''}`),

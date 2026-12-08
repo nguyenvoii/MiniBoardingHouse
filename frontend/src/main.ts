@@ -19,6 +19,7 @@ import { billingPage, billingDetailPage } from './pages/billing';
 import { invoicesPage } from './pages/invoices';
 import { paymentsPage } from './pages/payments';
 import { contractsPage } from './pages/contracts';
+import { shortStaysPage } from './pages/shortStays';
 import { checkoutPage } from './pages/checkout';
 import { checkinPage } from './pages/checkin';
 import { roomsPage } from './pages/rooms';
@@ -38,7 +39,7 @@ import { maintenancePage } from './pages/maintenance';
 
 const TITLES: Record<string, string> = {
   '/': 'Tổng quan', '/meters': 'Chỉ số điện nước', '/billing': 'Tính tiền tháng', '/invoices': 'Hóa đơn', '/payments': 'Thanh toán', '/debts': 'Công nợ',
-  '/maintenance': 'Sửa chữa', '/contracts': 'Hợp đồng', '/checkin': 'Nhận khách thuê phòng', '/checkout': 'Trả phòng', '/rooms': 'Phòng', '/tenants': 'Khách hàng', '/reports': 'Doanh thu và chi phí', '/expenses': 'Chi phí vận hành',
+  '/maintenance': 'Sửa chữa', '/contracts': 'Hợp đồng', '/short-stays': 'Khách lưu trú', '/checkin': 'Nhận khách thuê phòng', '/checkout': 'Trả phòng', '/rooms': 'Phòng', '/tenants': 'Khách hàng', '/reports': 'Doanh thu và chi phí', '/expenses': 'Chi phí vận hành',
   '/staff': 'Nhân viên', '/settings': 'Cài đặt', '/activity': 'Nhật ký thao tác', '/status': 'Trạng thái server', '/profile': 'Tài khoản của tôi', '/login': 'Đăng nhập',
   '/me': 'Trang chủ', '/me/invoices': 'Hóa đơn của tôi', '/me/contracts': 'Hợp đồng của tôi', '/me/support': 'Hỗ trợ', '/me/notifications': 'Thông báo',
 };
@@ -48,7 +49,7 @@ const STAFF_ROLES = ['LANDLORD', 'MANAGER', 'CASHIER', 'METER_READER'] as const;
 const PATH_ROLES: Record<string, Array<(typeof STAFF_ROLES)[number]>> = {
   '/': ['LANDLORD', 'MANAGER', 'CASHIER'], '/meters': ['LANDLORD', 'MANAGER', 'METER_READER'], '/billing': ['LANDLORD', 'MANAGER'],
   '/invoices': ['LANDLORD', 'MANAGER', 'CASHIER'], '/payments': ['LANDLORD', 'MANAGER', 'CASHIER'], '/debts': ['LANDLORD', 'MANAGER', 'CASHIER'],
-  '/checkin': ['LANDLORD', 'MANAGER'], '/contracts': ['LANDLORD', 'MANAGER'], '/checkout': ['LANDLORD', 'MANAGER'], '/rooms': ['LANDLORD', 'MANAGER'],
+  '/checkin': ['LANDLORD', 'MANAGER'], '/contracts': ['LANDLORD', 'MANAGER'], '/short-stays': ['LANDLORD', 'MANAGER', 'CASHIER'], '/checkout': ['LANDLORD', 'MANAGER'], '/rooms': ['LANDLORD', 'MANAGER'],
   '/tenants': ['LANDLORD', 'MANAGER'], '/maintenance': ['LANDLORD', 'MANAGER'], '/reports': ['LANDLORD', 'MANAGER'], '/expenses': ['LANDLORD', 'MANAGER'],
   '/staff': ['LANDLORD', 'MANAGER'], '/settings': ['LANDLORD', 'MANAGER'], '/activity': ['LANDLORD'], '/status': ['LANDLORD'],
 };
@@ -59,6 +60,7 @@ route('/billing/:id', 'staff', billingDetailPage);
 route('/invoices', 'staff', invoicesPage);
 route('/payments', 'staff', paymentsPage);
 route('/contracts', 'staff', contractsPage);
+route('/short-stays', 'staff', shortStaysPage);
 route('/checkin', 'staff', checkinPage);
 route('/checkout', 'staff', checkoutPage);
 route('/rooms', 'staff', roomsPage);

@@ -1001,6 +1001,9 @@ legacy_backfill, _ = legacy_backfill.split("    -- END LEGACY BACKFILL\n")
 _, repair_terms_backfill = rd("patch_26_repair_charge.sql").split("    -- BEGIN REPAIR TERMS BACKFILL\n")
 repair_terms_backfill, _ = repair_terms_backfill.split("    -- END REPAIR TERMS BACKFILL\n")
 
+_, residence_terms_backfill = rd("patch_30_short_stay.sql").split("    -- BEGIN RESIDENCE TERMS BACKFILL\n")
+residence_terms_backfill, _ = residence_terms_backfill.split("    -- END RESIDENCE TERMS BACKFILL\n")
+
 ORDER = [users, properties, floors, room_types, rooms, furn, templates, tenants, bookings, contracts, adjustments, c_notifs, residents, stays, vehicles,
          checkins, plans, svc_rates, rate_hist, custom_rates, rperiods, readings, meter_adj, anomalies, bperiods, fees, items, invoices, inv_notifs, txns,
          vouchers, partials, prepay, prepay_ded, debts, penalties, reminders, proc_logs, checkouts, co_insp, refunds, tickets, m_logs, eq_req, addons,
@@ -1072,7 +1075,8 @@ footer = f"""
     UPDATE [rooms] SET [status] = 'RENTED' WHERE [room_id] IN (SELECT [room_id] FROM [rental_contracts] WHERE [status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED'));
     -- phiên bản và chữ ký LEGACY, dùng chung khối backfill với patch 24
 {legacy_backfill}    -- điều khoản chi phí sửa chữa, dùng chung khối cập nhật với patch 26
-{repair_terms_backfill}    COMMIT;
+{repair_terms_backfill}    -- điều khoản đăng ký tạm trú và lưu trú ngắn hạn, dùng chung khối cập nhật với patch 30
+{residence_terms_backfill}    COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, {len(ROOM)} phòng, {len(tenants.rows)} khách, {len(contracts.rows)} hợp đồng, {len(invoices.rows)} hóa đơn.';
 END
 GO

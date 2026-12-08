@@ -20,7 +20,9 @@ public final class ContractCompleteness {
         if (property == null || blank(property.getLandlordAddress())) missing.add("Địa chỉ bên cho thuê");
         if (property == null || blank(property.getLandlordIdentityNumber())) missing.add("CCCD bên cho thuê");
         if (tenant == null || blank(tenant.getFullName())) missing.add("Họ tên bên thuê");
-        if (tenant == null || blank(tenant.getIdentityNumber())) missing.add("CCCD bên thuê");
+        if (tenant == null || !com.group7.minihouse.chi.service.TenantService.isValidIdentity(tenant.getIdentityNumber())) {
+            missing.add("CCCD bên thuê"); // khách tạo từ yêu cầu thuê công khai có thể mới chỉ có mã tạm GUEST-...
+        }
         if (property == null || blank(property.getAddress())) missing.add("Địa chỉ nhà");
         if (room == null || blank(room.getRoomCode())) missing.add("Số phòng");
         if (room == null || room.getAreaSqm() == null || room.getAreaSqm().signum() <= 0) {

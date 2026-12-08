@@ -256,6 +256,7 @@ CREATE TABLE [rental_contracts] (
     [temp_residence_move_in_on] DATE NULL,
     [temp_residence_exempt] BIT NULL,
     [temp_residence_note] NVARCHAR(255) NULL,
+    [residence_reminded_on] DATE NULL, -- ngày đã nhắc người thuê tự đăng ký tạm trú
     [contract_id] INT IDENTITY(1,1) PRIMARY KEY,
     [contract_code] VARCHAR(50) NOT NULL UNIQUE,
     [room_id] INT NOT NULL FOREIGN KEY REFERENCES [rooms]([room_id]),
@@ -347,6 +348,32 @@ CREATE TABLE [contract_change_requests] (
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
     [resolved_at] DATETIME2 NULL
 );
+
+-- Khách lưu trú ngắn hạn (dưới 30 ngày): không tính vào số người ở
+CREATE TABLE [short_stay_guests] (
+    [guest_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [room_id] INT NOT NULL CONSTRAINT FK_short_stay_guests_room REFERENCES [rooms]([room_id]),
+    [contract_id] INT NOT NULL CONSTRAINT FK_short_stay_guests_contract REFERENCES [rental_contracts]([contract_id]),
+    [full_name] NVARCHAR(100) NOT NULL,
+    [identity_number] VARCHAR(12) NOT NULL CONSTRAINT CK_short_stay_guests_identity
+        CHECK ([identity_number] NOT LIKE '%[^0-9]%' AND LEN([identity_number]) BETWEEN 9 AND 12),
+    [phone_number] VARCHAR(20) NULL,
+    [arrival_date] DATE NOT NULL,
+    [departure_date] DATE NOT NULL,
+    [source] VARCHAR(10) NOT NULL CONSTRAINT CK_short_stay_guests_source CHECK ([source] IN ('STAFF', 'TENANT')),
+    [created_by_user] INT NULL CONSTRAINT FK_short_stay_guests_user REFERENCES [users]([user_id]),
+    [created_by_tenant] INT NULL CONSTRAINT FK_short_stay_guests_tenant REFERENCES [tenants]([tenant_id]),
+    [created_at] DATETIME2 NOT NULL CONSTRAINT DF_short_stay_guests_created_at DEFAULT SYSDATETIME(),
+    [notified_on] DATE NULL,
+    [notified_note] NVARCHAR(255) NULL,
+    [notified_by] INT NULL CONSTRAINT FK_short_stay_guests_notified_by REFERENCES [users]([user_id]),
+    [cancelled_at] DATETIME2 NULL,
+    [cancel_reason] NVARCHAR(255) NULL,
+    CONSTRAINT CK_short_stay_guests_dates CHECK ([departure_date] >= [arrival_date]
+        AND DATEDIFF(DAY, [arrival_date], [departure_date]) <= 29)
+);
+CREATE INDEX IX_short_stay_guests_room ON [short_stay_guests] ([room_id], [departure_date]);
+CREATE INDEX IX_short_stay_guests_notice ON [short_stay_guests] ([notified_on], [departure_date]) WHERE [cancelled_at] IS NULL;
 
 -- Khoản phát sinh một lần theo hợp đồng
 CREATE TABLE [contract_charges] (

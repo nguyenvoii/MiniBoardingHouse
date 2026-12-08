@@ -53,6 +53,12 @@ public class RentalContract {
     @Column(name = "temp_residence_note", length = 255)
     private String tempResidenceNote;
 
+    /** Ngày đã nhắc người thuê tự đăng ký tạm trú: tự ghi khi người thuê ký hợp đồng (hợp đồng có điều khoản này). */
+    @Column(name = "residence_reminded_on")
+    private java.time.LocalDate residenceRemindedOn;
+
+    public java.time.LocalDate getResidenceRemindedOn() { return residenceRemindedOn; }
+    public void setResidenceRemindedOn(java.time.LocalDate value) { this.residenceRemindedOn = value; }
     public Boolean getTempResidenceExempt() { return tempResidenceExempt; }
     public void setTempResidenceExempt(Boolean value) { this.tempResidenceExempt = value; }
     public String getTempResidenceNote() { return tempResidenceNote; }

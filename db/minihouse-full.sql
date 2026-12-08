@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 29 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 30 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -269,6 +269,7 @@ CREATE TABLE [rental_contracts] (
     [temp_residence_move_in_on] DATE NULL,
     [temp_residence_exempt] BIT NULL,
     [temp_residence_note] NVARCHAR(255) NULL,
+    [residence_reminded_on] DATE NULL, -- ngày đã nhắc người thuê tự đăng ký tạm trú
     [contract_id] INT IDENTITY(1,1) PRIMARY KEY,
     [contract_code] VARCHAR(50) NOT NULL UNIQUE,
     [room_id] INT NOT NULL FOREIGN KEY REFERENCES [rooms]([room_id]),
@@ -360,6 +361,32 @@ CREATE TABLE [contract_change_requests] (
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
     [resolved_at] DATETIME2 NULL
 );
+
+-- Khách lưu trú ngắn hạn (dưới 30 ngày): không tính vào số người ở
+CREATE TABLE [short_stay_guests] (
+    [guest_id] INT IDENTITY(1,1) PRIMARY KEY,
+    [room_id] INT NOT NULL CONSTRAINT FK_short_stay_guests_room REFERENCES [rooms]([room_id]),
+    [contract_id] INT NOT NULL CONSTRAINT FK_short_stay_guests_contract REFERENCES [rental_contracts]([contract_id]),
+    [full_name] NVARCHAR(100) NOT NULL,
+    [identity_number] VARCHAR(12) NOT NULL CONSTRAINT CK_short_stay_guests_identity
+        CHECK ([identity_number] NOT LIKE '%[^0-9]%' AND LEN([identity_number]) BETWEEN 9 AND 12),
+    [phone_number] VARCHAR(20) NULL,
+    [arrival_date] DATE NOT NULL,
+    [departure_date] DATE NOT NULL,
+    [source] VARCHAR(10) NOT NULL CONSTRAINT CK_short_stay_guests_source CHECK ([source] IN ('STAFF', 'TENANT')),
+    [created_by_user] INT NULL CONSTRAINT FK_short_stay_guests_user REFERENCES [users]([user_id]),
+    [created_by_tenant] INT NULL CONSTRAINT FK_short_stay_guests_tenant REFERENCES [tenants]([tenant_id]),
+    [created_at] DATETIME2 NOT NULL CONSTRAINT DF_short_stay_guests_created_at DEFAULT SYSDATETIME(),
+    [notified_on] DATE NULL,
+    [notified_note] NVARCHAR(255) NULL,
+    [notified_by] INT NULL CONSTRAINT FK_short_stay_guests_notified_by REFERENCES [users]([user_id]),
+    [cancelled_at] DATETIME2 NULL,
+    [cancel_reason] NVARCHAR(255) NULL,
+    CONSTRAINT CK_short_stay_guests_dates CHECK ([departure_date] >= [arrival_date]
+        AND DATEDIFF(DAY, [arrival_date], [departure_date]) <= 29)
+);
+CREATE INDEX IX_short_stay_guests_room ON [short_stay_guests] ([room_id], [departure_date]);
+CREATE INDEX IX_short_stay_guests_notice ON [short_stay_guests] ([notified_on], [departure_date]) WHERE [cancelled_at] IS NULL;
 
 -- Khoản phát sinh một lần theo hợp đồng
 CREATE TABLE [contract_charges] (
@@ -1039,7 +1066,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 29), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 30), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -2044,6 +2071,79 @@ END CATCH;
 GO
 GO
 
+-- ---- patch_30_short_stay.sql
+-- Khách lưu trú ngắn hạn (dưới 30 ngày) và ngày nhắc đăng ký tạm trú của hợp đồng.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    -- Khách ghé ngắn ngày (bạn bè qua ở): không tính vào số người ở và không tính tiền dịch vụ theo đầu người.
+    IF OBJECT_ID(N'dbo.short_stay_guests', N'U') IS NULL
+    BEGIN
+        CREATE TABLE dbo.short_stay_guests (
+            guest_id INT IDENTITY(1,1) PRIMARY KEY,
+            room_id INT NOT NULL CONSTRAINT FK_short_stay_guests_room REFERENCES dbo.rooms(room_id),
+            contract_id INT NOT NULL CONSTRAINT FK_short_stay_guests_contract REFERENCES dbo.rental_contracts(contract_id),
+            full_name NVARCHAR(100) NOT NULL,
+            identity_number VARCHAR(12) NOT NULL CONSTRAINT CK_short_stay_guests_identity
+                CHECK (identity_number NOT LIKE '%[^0-9]%' AND LEN(identity_number) BETWEEN 9 AND 12),
+            phone_number VARCHAR(20) NULL,
+            arrival_date DATE NOT NULL,
+            departure_date DATE NOT NULL,
+            source VARCHAR(10) NOT NULL CONSTRAINT CK_short_stay_guests_source CHECK (source IN ('STAFF', 'TENANT')),
+            created_by_user INT NULL CONSTRAINT FK_short_stay_guests_user REFERENCES dbo.users(user_id),
+            created_by_tenant INT NULL CONSTRAINT FK_short_stay_guests_tenant REFERENCES dbo.tenants(tenant_id),
+            created_at DATETIME2 NOT NULL CONSTRAINT DF_short_stay_guests_created_at DEFAULT SYSDATETIME(),
+            notified_on DATE NULL,
+            notified_note NVARCHAR(255) NULL,
+            notified_by INT NULL CONSTRAINT FK_short_stay_guests_notified_by REFERENCES dbo.users(user_id),
+            cancelled_at DATETIME2 NULL,
+            cancel_reason NVARCHAR(255) NULL,
+            CONSTRAINT CK_short_stay_guests_dates CHECK (departure_date >= arrival_date
+                AND DATEDIFF(DAY, arrival_date, departure_date) <= 29)
+        );
+    END;
+
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.short_stay_guests')
+                   AND name = N'IX_short_stay_guests_room')
+        CREATE INDEX IX_short_stay_guests_room ON dbo.short_stay_guests (room_id, departure_date);
+
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.short_stay_guests')
+                   AND name = N'IX_short_stay_guests_notice')
+        EXEC sys.sp_executesql N'CREATE INDEX IX_short_stay_guests_notice
+            ON dbo.short_stay_guests (notified_on, departure_date) WHERE cancelled_at IS NULL;';
+
+    -- Ngày chủ trọ đã nhắc người thuê tự đăng ký tạm trú (tự ghi khi người thuê ký hợp đồng, hoặc khi bấm Nhắc).
+    IF COL_LENGTH(N'dbo.rental_contracts', N'residence_reminded_on') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD residence_reminded_on DATE NULL;
+
+    -- BEGIN RESIDENCE TERMS BACKFILL
+    UPDATE dbo.contract_templates
+    SET terms_content = terms_content + NCHAR(13) + NCHAR(10)
+        + N'Đăng ký tạm trú: bên thuê tự đăng ký tạm trú với cơ quan công an nơi ở theo Luật Cư trú trong thời hạn 30 ngày kể từ ngày đến ở và báo lại cho bên cho thuê khi đã đăng ký. Bạn bè, người thân ở ngắn hạn dưới 30 ngày phải được báo cho bên cho thuê để thông báo lưu trú.'
+    WHERE is_default = 1
+        AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%đăng ký tạm trú%';
+    -- END RESIDENCE TERMS BACKFILL
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -2141,7 +2241,7 @@ GO
 
 -- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql, patch 01 đến 29 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, patch 01 đến 30 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). 36 phòng, 46 khách, 36 hợp đồng
@@ -5349,6 +5449,12 @@ BEGIN
         + N'Chi phí sửa chữa: hư hỏng do hao mòn tự nhiên hoặc thiết bị cũ thì bên cho thuê chịu; hư hỏng do bên thuê gây ra thì bên thuê chịu. Khoản bên thuê chịu được bên cho thuê xác nhận rồi cộng vào hóa đơn tháng.'
     WHERE is_default = 1
         AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%chi phí sửa chữa%';
+    -- điều khoản đăng ký tạm trú và lưu trú ngắn hạn, dùng chung khối cập nhật với patch 30
+    UPDATE dbo.contract_templates
+    SET terms_content = terms_content + NCHAR(13) + NCHAR(10)
+        + N'Đăng ký tạm trú: bên thuê tự đăng ký tạm trú với cơ quan công an nơi ở theo Luật Cư trú trong thời hạn 30 ngày kể từ ngày đến ở và báo lại cho bên cho thuê khi đã đăng ký. Bạn bè, người thân ở ngắn hạn dưới 30 ngày phải được báo cho bên cho thuê để thông báo lưu trú.'
+    WHERE is_default = 1
+        AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%đăng ký tạm trú%';
     COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, 36 phòng, 46 khách, 36 hợp đồng, 150 hóa đơn.';
 END

@@ -272,6 +272,9 @@ public class ContractWorkflowService {
                 "PAPER".equals(method) ? ContractService.paperSignatureUrl(c.getContractId(), version, TENANT) : url,
                 witnessId == null ? signerId : witnessId, ip);
         ContractLifecycle.move(c, "PENDING_LANDLORD_SIGN");
+        if (c.getResidenceRemindedOn() == null) {
+            c.setResidenceRemindedOn(java.time.LocalDate.now()); // điều khoản tự đăng ký tạm trú nằm trong bản hợp đồng khách vừa ký
+        }
         return contracts.toResponse(c);
     }
 

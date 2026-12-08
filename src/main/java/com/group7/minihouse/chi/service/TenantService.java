@@ -99,6 +99,26 @@ public class TenantService {
         return toDTO(tenant);
     }
 
+    /**
+     * CCCD là bắt buộc với mọi khách thuê: chỉ gồm chữ số, từ 9 đến 12 số (12 số là căn cước/CCCD hiện hành, 9 số là
+     * CMND cũ; nhận cả hai để không khóa khách cũ, giao diện nhắc cập nhật khi chưa đủ 12 số). Mã tạm "GUEST-..."
+     * của yêu cầu thuê công khai không hợp lệ.
+     */
+    public static boolean isValidIdentity(String value) {
+        if (value == null) {
+            return false;
+        }
+        String v = value.trim();
+        return v.matches("[0-9]{9,12}");
+    }
+
+    private static String requireIdentity(String value) {
+        if (!isValidIdentity(value)) {
+            throw new BusinessException("Số CCCD phải gồm 12 chữ số (CMND cũ 9 chữ số), không có chữ hay dấu cách");
+        }
+        return value.trim();
+    }
+
     public TenantDTO createTenant(TenantDTO.CreateRequest req) {
         if (req == null) {
             throw new BusinessException("Thiếu thông tin khách thuê");
@@ -116,6 +136,7 @@ public class TenantService {
         if (req.getFullName().trim().length() > 100) {
             throw new BusinessException("Họ tên tối đa 100 ký tự");
         }
+        requireIdentity(req.getIdentityNumber());
         if (req.getPhoneNumber().trim().length() > 20 || req.getIdentityNumber().trim().length() > 20) {
             throw new BusinessException("Số điện thoại và số CCCD tối đa 20 ký tự");
         }
@@ -165,6 +186,7 @@ public class TenantService {
             syncAccountPhone(oldPhone, newPhone);
         }
         if (req.getIdentityNumber() != null && !req.getIdentityNumber().trim().equalsIgnoreCase(t.getIdentityNumber())) {
+            requireIdentity(req.getIdentityNumber());
             tenantRepository.findByIdentityNumber(req.getIdentityNumber().trim()).ifPresent(existing -> {
                 if (!existing.getTenantId().equals(id)) {
                     throw new BusinessException("Số CCCD này đã được sử dụng bởi khách thuê khác");
