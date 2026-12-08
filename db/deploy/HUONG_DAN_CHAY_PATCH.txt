@@ -1,0 +1,27 @@
+HUONG DAN CHAY PATCH TONG HOP TREN MAY CHU (CAPROVER)
+
+File can chay: patch_tong_hop_01_30.sql (cung thu muc nay). Gom patch 01 den 30, chay lai nhieu lan an toan.
+Lan tien hanh cuoi cung da kiem: khoi phuc ban sao CSDL that, chay file 2 lan, 0 loi, so lieu khong doi (21 hop dong, 30 giao dich, 34 hoa don, 114 khach), ung dung khoi dong duoc voi kiem tra cau truc va dang nhap duoc.
+
+BUOC 1: SAO LUU
+Sao luu CSDL cua ung dung truoc khi chay, giu file .bak.
+Vi du: BACKUP DATABASE [ten-CSDL] TO DISK = N'duong-dan\ten-CSDL_truoc_patch.bak' WITH INIT;
+
+BUOC 2: CHAY FILE
+Cach 1, SSMS hoac Azure Data Studio: mo file patch_tong_hop_01_30.sql, chon DUNG CSDL cua ung dung o o "Available Databases", bam Execute.
+Cach 2, dong lenh:
+sqlcmd -S <may-chu> -d <ten-CSDL> -U <tai-khoan> -P <mat-khau> -C -f 65001 -b -I -i patch_tong_hop_01_30.sql
+Luu y: phai chon dung CSDL (file khong co dong USE). Tham so -I bat buoc. -b se dung ngay khi gap loi.
+
+BUOC 3: DOC KET QUA
+Cuoi file in ra "DU: DB da co day du doi tuong cua cac patch." la xong.
+Neu in "THIEU" thi cac dong phia tren liet ke muc con thieu: gui lai cho nguoi bao tri, khong tu sua.
+Neu gap loi o patch 23 (moi phong chi co mot hop dong dang chiem phong): nghia la co phong dang co 2 hop dong cung luc. Xu ly tay (huy hoac ket thuc mot hop dong) roi chay lai file.
+
+BUOC 4: DUA UNG DUNG LEN
+Sau khi bao "DU" moi gop nhanh feat/gop-y-2 vao main de tu dong trien khai (hoac bam Run workflow trong tab Actions).
+Cau hinh nen kiem tra: APP_JWT_SECRET (bat buoc khi bat bao mat); APP_PUBLIC_OWNER_NAME, APP_PUBLIC_OWNER_EMAIL, APP_PUBLIC_OWNER_PHONE, APP_PUBLIC_OWNER_ADDRESS de trang chu hien thong tin khu tro.
+payOS, SePay, thu dien tu (mail) chua co cau hinh tren may chu thi cac tinh nang do chua dung duoc, khong gay loi.
+
+NEU CAN QUAY LAI
+Khoi phuc tu file .bak o buoc 1 va deploy lai ban cu. Cac patch chi them cot, bang va chi muc, tru patch 21 doi trang thai giao dich QR dang cho tu FAILED sang PENDING, va patch 24 cap nhat trang thai hop dong. Khi quay lai nen khoi phuc tu .bak.

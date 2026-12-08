@@ -116,7 +116,9 @@ FROM (VALUES
     ('29', 'deposit_refund_vouchers', 'final_electric_amount'),
     ('29', 'deposit_refund_vouchers', 'final_water_amount'),
     ('29', 'deposit_refund_vouchers', 'utility_from_date'),
-    ('29', 'deposit_refund_vouchers', 'utility_to_date')
+    ('29', 'deposit_refund_vouchers', 'utility_to_date'),
+    ('30', 'short_stay_guests', NULL),
+    ('30', 'rental_contracts', 'residence_reminded_on')
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)
@@ -226,7 +228,7 @@ WHERE NOT EXISTS (
     JOIN sys.index_columns AS c ON c.object_id = i.object_id AND c.index_id = i.index_id
     WHERE i.object_id = OBJECT_ID(N'dbo.fee_item_details') AND i.name = N'UX_fee_item_source_request'
         AND i.is_unique = 1 AND i.has_filter = 1 AND i.is_disabled = 0
-        AND i.filter_definition LIKE N'%[[]source_request_id[]] IS NOT NULL%'
+        AND CHARINDEX(N'[source_request_id] IS NOT NULL', i.filter_definition) > 0
         AND c.key_ordinal > 0
     GROUP BY i.object_id, i.index_id
     HAVING COUNT(*) = 1 AND MAX(COL_NAME(i.object_id, c.column_id)) = N'source_request_id'
