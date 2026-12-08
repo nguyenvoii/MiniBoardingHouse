@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 30 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 31 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -111,6 +111,8 @@ CREATE TABLE [properties] (
     [landlord_identity_number] VARCHAR(20) NULL,
     [landlord_phone] VARCHAR(20) NULL,
     [house_rules] NVARCHAR(MAX) NULL,
+    [default_electric_terms] NVARCHAR(255) NULL,
+    [default_water_terms] NVARCHAR(255) NULL,
     [rent_billing_mode] VARCHAR(10) NOT NULL CONSTRAINT DF_properties_rent_billing_mode DEFAULT 'ARREARS'
         CONSTRAINT CK_properties_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
     [refund_unused_rent] BIT NOT NULL CONSTRAINT DF_properties_refund_unused_rent DEFAULT 1,
@@ -1066,7 +1068,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 30), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 31), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -2144,6 +2146,36 @@ END CATCH;
 GO
 GO
 
+-- ---- patch_31_default_utility_terms.sql
+-- Điều khoản điện nước mặc định của khu trọ: hợp đồng mới tự điền, vẫn sửa được từng hợp đồng.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    IF COL_LENGTH(N'dbo.properties', N'default_electric_terms') IS NULL
+        ALTER TABLE dbo.properties ADD default_electric_terms NVARCHAR(255) NULL;
+    IF COL_LENGTH(N'dbo.properties', N'default_water_terms') IS NULL
+        ALTER TABLE dbo.properties ADD default_water_terms NVARCHAR(255) NULL;
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -2241,7 +2273,7 @@ GO
 
 -- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql, patch 01 đến 30 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, patch 01 đến 31 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). 36 phòng, 46 khách, 36 hợp đồng

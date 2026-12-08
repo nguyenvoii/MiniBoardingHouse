@@ -56,6 +56,8 @@ export interface PropertyInfo {
   landlordIdentityNumber: string | null;
   landlordPhone: string | null;
   houseRules: string | null;
+  defaultElectricTerms: string | null;
+  defaultWaterTerms: string | null;
   rentBillingMode: 'ARREARS' | 'ADVANCE';
   refundUnusedRent: boolean;
   totalFloors: number | null;

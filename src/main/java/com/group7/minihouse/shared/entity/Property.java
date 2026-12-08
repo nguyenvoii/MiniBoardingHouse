@@ -50,6 +50,19 @@ public class Property {
     @Column(name = "house_rules", columnDefinition = "NVARCHAR(MAX)")
     private String houseRules;
 
+    @Nationalized
+    @Column(name = "default_electric_terms", length = 255)
+    private String defaultElectricTerms;
+
+    @Nationalized
+    @Column(name = "default_water_terms", length = 255)
+    private String defaultWaterTerms;
+
+    public String getDefaultElectricTerms() { return defaultElectricTerms; }
+    public void setDefaultElectricTerms(String v) { this.defaultElectricTerms = v; }
+    public String getDefaultWaterTerms() { return defaultWaterTerms; }
+    public void setDefaultWaterTerms(String v) { this.defaultWaterTerms = v; }
+
     @Enumerated(EnumType.STRING)
     @Column(name = "rent_billing_mode", nullable = false, length = 10)
     private RentBillingMode rentBillingMode = RentBillingMode.ARREARS;

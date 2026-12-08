@@ -11,6 +11,12 @@ public class PropertyDTO {
     private String landlordIdentityNumber;
     private String landlordPhone;
     private String houseRules;
+    private String defaultElectricTerms;
+    private String defaultWaterTerms;
+    public String getDefaultElectricTerms() { return defaultElectricTerms; }
+    public void setDefaultElectricTerms(String v) { this.defaultElectricTerms = v; }
+    public String getDefaultWaterTerms() { return defaultWaterTerms; }
+    public void setDefaultWaterTerms(String v) { this.defaultWaterTerms = v; }
     private String rentBillingMode;
     private Boolean refundUnusedRent;
     private long roomCount;

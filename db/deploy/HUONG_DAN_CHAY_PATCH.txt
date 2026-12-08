@@ -25,3 +25,6 @@ payOS, SePay, thu dien tu (mail) chua co cau hinh tren may chu thi cac tinh nang
 
 NEU CAN QUAY LAI
 Khoi phuc tu file .bak o buoc 1 va deploy lai ban cu. Cac patch chi them cot, bang va chi muc, tru patch 21 doi trang thai giao dich QR dang cho tu FAILED sang PENDING, va patch 24 cap nhat trang thai hop dong. Khi quay lai nen khoi phuc tu .bak.
+
+BO SUNG PATCH 31 (dieu khoan dien nuoc mac dinh cua khu tro: them 2 cot vao properties, chay lai an toan).
+Neu DB da chay patch_tong_hop_01_30 thi chi can chay db/patch_31_default_utility_terms.sql. Chua kiem tren DB tam (DB tam khong mo duoc trong luc viet).

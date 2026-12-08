@@ -13,7 +13,7 @@ import { date, dateTime, money, isoDay } from '../lib/format';
 import { loadLive } from '../data/live';
 import type { Adjustment, Contract, ContractAddendum, ContractDetail, ContractSignature, ContractSubmit, ContractVersion } from '../data/types';
 import { tenantPicker } from '../ui/tenantPicker';
-import { primaryResidenceBox, primaryResidences, residentsBox, tempBadge } from '../ui/occupancy';
+import { residentsBox } from '../ui/occupancy';
 import { addendumStatusBadge, confirmDialog, dl, emptyState, errorState, field, formError, input, openDialog, pageHead, plate, select, skeletonRows, statusBadge, statusLabel, table, toast } from '../ui/kit';
 import { residenceReminderLine } from './shortStays';
 import { PAGE_SIZES, pager } from '../ui/pager';
@@ -95,7 +95,6 @@ export async function contractsPage(view: HTMLElement, _p: Record<string, string
   const holder = h('div', { class: 'contract-list-results' });
   let requestNo = 0;
   let timer: number | undefined;
-  let residenceLoad: Promise<Awaited<ReturnType<typeof primaryResidences>> | null> | undefined;
 
   function params() {
     const out = new URLSearchParams();
@@ -151,12 +150,8 @@ export async function contractsPage(view: HTMLElement, _p: Record<string, string
     searchParams.set('size', String(size));
     searchParams.set('propertyId', String(PROPERTY_ID));
     try {
-      const residence = residenceLoad ??= primaryResidences().catch(() => null);
-      const [result, residenceRows] = await Promise.all([
-        api.get<Page<Contract>>(`/api/contracts?${searchParams}`), residence,
-      ]);
+      const result = await api.get<Page<Contract>>(`/api/contracts?${searchParams}`);
       if (request !== requestNo || !view.isConnected) return;
-      if (residenceRows === null) residenceLoad = undefined;
 
       const lastPage = Math.max(0, result.totalPages - 1);
       if (page > lastPage) {
@@ -167,7 +162,6 @@ export async function contractsPage(view: HTMLElement, _p: Record<string, string
           return;
         }
       }
-      const residences = new Map(residenceRows?.map((row) => [row.contractId, row.residence]));
       const navigation = pager({ page, size, totalElements: result.totalElements, onChange: (nextPage, nextSize) => {
         const target = nextSize === size ? 'page' : 'size';
         page = nextPage;
@@ -182,10 +176,6 @@ export async function contractsPage(view: HTMLElement, _p: Record<string, string
         { key: 'p', label: 'Thời hạn', render: (c) => `${date(c.startDate)} – ${date(c.endDate)}` },
         { key: 'm', label: 'Giá thuê (₫)', num: true, render: (c) => money(c.monthlyRentPrice) },
         { key: 's', label: 'Trạng thái', render: (c) => statusBadge(c.status) },
-        { key: 'tr', label: 'Tạm trú', render: (c) => {
-          const residence = residences.get(c.contractId);
-          return residence ? tempBadge(residence) : residenceRows ? '–' : 'Chưa tải được';
-        } },
       ], result.items, { onRow: (c) => openContract(c.contractId, refresh),
         empty: labels.length
           ? emptyState('Không có hợp đồng khớp bộ lọc', `Đang lọc theo ${labels.join(' · ')}.`, resetButton())
@@ -201,7 +191,6 @@ export async function contractsPage(view: HTMLElement, _p: Record<string, string
   }
 
   function refresh() {
-    residenceLoad = undefined;
     void load();
   }
 
@@ -260,7 +249,7 @@ async function createContract(roomId: number | null, done: () => void): Promise<
   const dep = input({ type: 'number', min: '0', step: '0.01', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
   const cycle = select([['1', 'Mỗi tháng']]); // hóa đơn luôn lập theo tháng
   const due = input({ type: 'number', min: '1', max: '28', step: '1', required: true, value: '5', class: 'input num-in' });
-  const method = select(PAYMENT_METHODS);
+  const method = select(PAYMENT_METHODS.filter(([v]) => v), 'CASH');
   const late = input({ type: 'number', min: '0', step: '0.01', value: '10000', class: 'input num-in' });
   // giữ chỗ đã duyệt: chọn đúng phòng và khách thì tiền giữ chỗ thành tiền cọc
   const bookings = await api.get<Array<{ bookingId: number; roomId: number; roomCode: string; tenantId: number; tenantName: string; depositPaid: number | null }>>('/api/chi/bookings?status=APPROVED').catch(() => null);
@@ -283,7 +272,7 @@ async function createContract(roomId: number | null, done: () => void): Promise<
       field('Ngày bắt đầu', start), field('Ngày kết thúc', end),
       field('Giá thuê (₫/tháng)', rent), field('Tiền cọc (₫)', dep),
       field('Chu kỳ thanh toán', cycle), field('Hạn trả mỗi kỳ (ngày trong tháng)', due, 'Từ 1 đến 28'),
-      field('Phương thức thanh toán', method), field('Phạt trễ hạn (₫/ngày)', late),
+      field('Phương thức thanh toán *', method), field('Phạt trễ hạn (₫/ngày)', late),
       template.root, field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc')));
   const ok = h('button', { class: 'btn' }, 'Lập hợp đồng');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
@@ -291,6 +280,7 @@ async function createContract(roomId: number | null, done: () => void): Promise<
     err.replaceChildren();
     if (!room.value() || !start.value || !end.value) { err.replaceChildren(formError('Chọn phòng và nhập thời hạn hợp đồng.')); return; }
     if (!tenant.value()) { err.replaceChildren(formError('Chọn người thuê (gõ tên hoặc số điện thoại để tìm). Khách mới thì thêm ở màn Khách hàng trước.')); return; }
+    if (!template.value()) { err.replaceChildren(formError('Chọn mẫu hợp đồng (quyền, nghĩa vụ và cam kết của các bên).')); return; }
     try {
       const c = await api.post<Contract>('/api/contracts', {
         roomId: Number(room.value()), tenantId: Number(tenant.value()), startDate: start.value, endDate: end.value,
@@ -352,7 +342,7 @@ async function openContract(id: number, reload: () => void): Promise<void> {
     h('section', null, h('h3', null, 'Phiên bản'), contractVersions(path)),
     h('section', null, h('h3', null, 'Phụ lục'), contractAddenda(path, false, refresh)),
     ...(occupying ? [
-      h('section', null, h('h3', null, 'Tạm trú người đứng tên'), residenceReminderLine(c.contractId), primaryResidenceBox(c.tenantId, c.contractId, undefined, reload)),
+      h('section', null, h('h3', null, 'Nhắc đăng ký tạm trú'), residenceReminderLine(c.contractId)),
       residentsSection(c),
     ] : []),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Lịch sử thay đổi'),

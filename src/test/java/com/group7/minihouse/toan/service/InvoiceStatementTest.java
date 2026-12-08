@@ -12,7 +12,6 @@ import com.group7.minihouse.toan.controller.TenantInvoiceStatementController;
 import com.group7.minihouse.toan.dto.InvoiceStatement;
 import com.group7.minihouse.toan.dto.InvoiceStatement.Line;
 import com.group7.minihouse.toan.repository.InvoiceRepository;
-import com.group7.minihouse.toan.repository.InvoiceScanRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import java.math.BigDecimal;
@@ -27,10 +26,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 class InvoiceStatementTest {
     private final EntityManager em = mock(EntityManager.class);
     private final InvoiceRepository invoices = mock(InvoiceRepository.class);
-    private final InvoiceScanRepository scans = mock(InvoiceScanRepository.class);
     private final BankAccountRepository bankAccounts = mock(BankAccountRepository.class);
     private final InvoiceService service = new InvoiceService(invoices, null, new InvoiceBalanceCalculator(),
-            null, null, null, null, null, null, null, null, bankAccounts, scans);
+            null, null, null, null, null, null, null, null, bankAccounts);
     private final Invoice invoice = new Invoice();
     private final Property property = new Property();
     private final RentalContract contract = new RentalContract();
@@ -193,23 +191,11 @@ class InvoiceStatementTest {
         assertTrue(html.contains("PHIẾU THU TIỀN PHÒNG"));
         assertTrue(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assertTrue(html.contains("Wi-Fi &amp; thẻ &lt;thử&gt;"));
-        assertTrue(html.contains("ký, ghi rõ họ tên"));
         assertFalse(html.contains("<script>"));
         assertFalse(html.contains("aria-label=\"Bên cho thuê\""));
         assertFalse(html.contains("Tài khoản nhận tiền"));
     }
 
-    @Test
-    void staffGetsScanCountAndTenantGetsOnlyFlag() {
-        query(FeeItemDetail.class, "from FeeItemDetail", List.of());
-        when(scans.countByInvoiceInvoiceId(51)).thenReturn(2);
-
-        assertEquals(2, service.statement(51).signedScanCount());
-        var tenantStatement = service.statementForTenant(51, 41);
-        assertTrue(tenantStatement.hasSignedScan());
-        assertNull(tenantStatement.signedScanCount());
-        assertTrue(service.printableHtmlForTenant(51, 41).contains("Đã có bản ký tay"));
-    }
 
     @Test
     void deniesStatementAndPrintForAnotherTenantBeforeLoadingFeeData() {

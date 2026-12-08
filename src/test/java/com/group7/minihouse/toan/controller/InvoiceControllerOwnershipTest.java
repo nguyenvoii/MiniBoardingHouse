@@ -19,7 +19,7 @@ import org.springframework.http.HttpStatus;
 class InvoiceControllerOwnershipTest {
 
     InvoiceService service = mock(InvoiceService.class);
-    InvoiceController controller = new InvoiceController(service, null);
+    InvoiceController controller = new InvoiceController(service);
     AuthUser tenant3 = new AuthUser(30, "t@x", "A", List.of("TENANT"), 3);
     AuthUser staff = new AuthUser(1, "a@x", "Admin", List.of("MANAGER"), null);
 

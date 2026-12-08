@@ -11,8 +11,7 @@ public record InvoiceStatement(
         String invoiceCode, LocalDate issueDate, LocalDate dueDate, String rentPeriod, String utilityPeriod,
         List<Line> lines, BigDecimal subtotal, BigDecimal discountAmount, BigDecimal totalAmount,
         String totalInWords, BigDecimal paidAmount, BigDecimal remainingAmount, String paymentStatus,
-        ReceivingAccount receivingAccount, boolean hasSignedScan,
-        @JsonInclude(JsonInclude.Include.NON_NULL) Integer signedScanCount) {
+        ReceivingAccount receivingAccount) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Landlord(String name, String address, String phone) {}

@@ -1,5 +1,5 @@
 ﻿-- ============================================================================
--- PATCH TONG HOP 01 -> 30: nang cap CSDL Stayly/MiniBoardingHouse len ban moi nhat.
+-- PATCH TONG HOP 01 -> 31: nang cap CSDL Stayly/MiniBoardingHouse len ban moi nhat.
 -- File nay SINH TU DONG bang db/tools/build_deploy_patch.py (khong sua tay).
 --
 -- TRUOC KHI CHAY (BAT BUOC):
@@ -9,7 +9,7 @@
 --   3. Dung ung dung (hoac chay luc it nguoi dung) trong luc chay patch.
 -- CACH CHAY:
 --   SSMS/Azure Data Studio: mo file, chon dung CSDL, bam Execute (khong can che do SQLCMD).
---   Dong lenh: sqlcmd -S <may-chu> -d <ten-CSDL> -U <user> -P <mat-khau> -C -f 65001 -b -I -i patch_tong_hop_01_30.sql
+--   Dong lenh: sqlcmd -S <may-chu> -d <ten-CSDL> -U <user> -P <mat-khau> -C -f 65001 -b -I -i patch_tong_hop_01_31.sql
 --   (-I bat buoc: mot so chi muc co dieu kien can QUOTED_IDENTIFIER ON; -b dung ngay khi co loi)
 -- AN TOAN: moi patch chay lai nhieu lan duoc; patch 23 se bao loi va dung neu mot phong dang co 2 hop dong
 --   chiem phong cung luc (xu ly tay roi chay lai). Cuoi file in "DU" neu CSDL da day du, hoac liet ke muc con THIEU.
@@ -1055,6 +1055,35 @@ BEGIN CATCH
 END CATCH;
 GO
 GO
+-- ===== patch_31_default_utility_terms.sql =====
+-- Điều khoản điện nước mặc định của khu trọ: hợp đồng mới tự điền, vẫn sửa được từng hợp đồng.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    IF COL_LENGTH(N'dbo.properties', N'default_electric_terms') IS NULL
+        ALTER TABLE dbo.properties ADD default_electric_terms NVARCHAR(255) NULL;
+    IF COL_LENGTH(N'dbo.properties', N'default_water_terms') IS NULL
+        ALTER TABLE dbo.properties ADD default_water_terms NVARCHAR(255) NULL;
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+GO
 
 -- KIEM TRA: moi dong ket qua = 1 muc con thieu (lien quan patch nao).
 SET NOCOUNT ON;
@@ -1132,7 +1161,9 @@ FROM (VALUES
     ('29', 'deposit_refund_vouchers', 'utility_from_date'),
     ('29', 'deposit_refund_vouchers', 'utility_to_date'),
     ('30', 'short_stay_guests', NULL),
-    ('30', 'rental_contracts', 'residence_reminded_on')
+    ('30', 'rental_contracts', 'residence_reminded_on'),
+    ('31', 'properties', 'default_electric_terms'),
+    ('31', 'properties', 'default_water_terms')
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)

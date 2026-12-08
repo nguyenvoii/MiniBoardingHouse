@@ -9,11 +9,22 @@ public final class ContractCompleteness {
 
     private ContractCompleteness() {}
 
+    /** Đủ để gửi hợp đồng cho khách. */
     public static List<String> missing(RentalContract c) {
-        var room = c.getRoom();
+        return check(c.getRoom(), c.getTenant(), c.getTemplate(), c);
+    }
+
+    /** Những thứ có sẵn từ trước (khu trọ, phòng, khách, mẫu) mà việc lập hợp đồng cần: kiểm ngay ở bước chọn khách và phòng. */
+    public static List<String> missingBeforeDrafting(com.group7.minihouse.shared.entity.Room room,
+            com.group7.minihouse.shared.entity.Tenant tenant, com.group7.minihouse.shared.entity.ContractTemplate template) {
+        return check(room, tenant, template, null);
+    }
+
+    /** c == null: chỉ kiểm phần có sẵn, bỏ phần nhập trên form hợp đồng. */
+    private static List<String> check(com.group7.minihouse.shared.entity.Room room,
+            com.group7.minihouse.shared.entity.Tenant tenant, com.group7.minihouse.shared.entity.ContractTemplate template,
+            RentalContract c) {
         var property = room == null ? null : room.getProperty();
-        var tenant = c.getTenant();
-        var template = c.getTemplate();
         var missing = new ArrayList<String>();
 
         if (property == null || blank(property.getLandlordName())) missing.add("Họ tên bên cho thuê");
@@ -29,6 +40,18 @@ public final class ContractCompleteness {
             missing.add("Diện tích phòng");
         }
         if (room == null || room.getFurnishings().isEmpty()) missing.add("Thiết bị đi kèm (cần ít nhất một)");
+        if (c != null) contractTerms(c, missing);
+        if (room == null || room.getMaxOccupants() == null || room.getMaxOccupants() < 1) {
+            missing.add("Số người ở tối đa");
+        }
+        if (property == null || blank(property.getHouseRules())) missing.add("Nội quy");
+        if (template == null || blank(template.getTermsContent())) {
+            missing.add("Quyền, nghĩa vụ và cam kết của các bên (mẫu hợp đồng)");
+        }
+        return missing;
+    }
+
+    private static void contractTerms(RentalContract c, List<String> missing) {
         if (c.getMonthlyRentPrice() == null || c.getMonthlyRentPrice().signum() <= 0) missing.add("Giá thuê");
         Integer dueDay = c.getPaymentDueDay();
         if (dueDay == null || dueDay < 1 || dueDay > 28) missing.add("Ngày đóng tiền hằng tháng");
@@ -39,14 +62,6 @@ public final class ContractCompleteness {
         if (c.getDepositAmount() == null || c.getDepositAmount().signum() < 0) missing.add("Tiền cọc");
         if (blank(c.getElectricTerms())) missing.add("Điều khoản điện");
         if (blank(c.getWaterTerms())) missing.add("Điều khoản nước");
-        if (room == null || room.getMaxOccupants() == null || room.getMaxOccupants() < 1) {
-            missing.add("Số người ở tối đa");
-        }
-        if (property == null || blank(property.getHouseRules())) missing.add("Nội quy");
-        if (template == null || blank(template.getTermsContent())) {
-            missing.add("Quyền, nghĩa vụ và cam kết của các bên (mẫu hợp đồng)");
-        }
-        return missing;
     }
 
     private static boolean blank(String value) {

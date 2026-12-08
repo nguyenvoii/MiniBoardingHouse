@@ -5,7 +5,8 @@ import { h, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { date, dateTime, money } from '../lib/format';
 import { loadLive, LiveRoom } from '../data/live';
-import { primaryResidenceBox, residentsBox } from '../ui/occupancy';
+import { residentsBox } from '../ui/occupancy';
+import { residenceReminderLine } from './shortStays';
 import { busy } from '../lib/dom';
 import { api, errText, PROPERTY_ID } from '../lib/api';
 import { loadProperties, loadRoomTypes, type RoomType } from '../data/live';
@@ -90,7 +91,7 @@ function openRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
     ...(r.roomTypeId == null && types.length ? [quickAssignRoomType(r, types, () => { d.close(); done(); })] : []),
     roomPhotos(r),
     roomFurnishings(r.roomId),
-    ...(c ? [h('section', null, h('h3', null, 'Tạm trú người đứng tên'), primaryResidenceBox(c.tenantId, c.contractId, undefined, done))] : []),
+    ...(c ? [h('section', null, h('h3', null, 'Nhắc đăng ký tạm trú'), residenceReminderLine(c.contractId))] : []),
     h('button', { class: 'btn secondary', onclick: () => meterChanges(r.roomId) }, 'Lịch sử công tơ'),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Người ở cùng (tính tiền dịch vụ theo đầu người)'), residentsBox(r.roomId, r.maxPeople)),
   );

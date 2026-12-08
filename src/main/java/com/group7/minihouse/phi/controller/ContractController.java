@@ -80,6 +80,12 @@ public class ContractController {
         return ApiResponse.ok(service.create(req, actor(user), http.getRemoteAddr()));
     }
 
+    @GetMapping("/api/contracts/preflight")
+    @PreAuthorize(STAFF)
+    public ApiResponse<java.util.List<String>> preflight(@RequestParam Integer roomId, @RequestParam Integer tenantId) {
+        return ApiResponse.ok(service.preflight(roomId, tenantId));
+    }
+
     @GetMapping("/api/contracts")
     @PreAuthorize(STAFF)
     public ApiResponse<PageResponse<ContractResponse>> search(

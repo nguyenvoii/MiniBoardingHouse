@@ -151,6 +151,8 @@ public class ContractService {
             throw conflict("Phòng đã có hợp đồng đang giữ chỗ hoặc còn ghi nhận khách ở");
         }
         ContractTemplate template = req.templateId() == null ? defaultTemplate() : requireTemplate(req.templateId());
+        var missing = ContractCompleteness.missingBeforeDrafting(room, tenant, template);
+        if (!missing.isEmpty()) throw bad("Chưa đủ thông tin để lập hợp đồng: " + String.join(", ", missing));
         BigDecimal rent = req.monthlyRentPrice() != null ? req.monthlyRentPrice() : room.getBaseRentPrice();
         BigDecimal deposit = req.depositAmount() != null ? req.depositAmount() : room.getDepositAmount();
         int cycle = req.paymentCycleMonths() != null ? req.paymentCycleMonths() : 1;
@@ -173,6 +175,8 @@ public class ContractService {
         c.setPaymentCycleMonths(cycle);
         c.setPaymentDueDay(dueDay);
         c.setPaymentMethod(checkedPaymentMethod(req.paymentMethod()));
+        c.setElectricTerms(room.getProperty().getDefaultElectricTerms()); // mặc định của khu trọ, sửa được ở bản nháp
+        c.setWaterTerms(room.getProperty().getDefaultWaterTerms());
         c.setLateFeePerDay(req.lateFeePerDay() != null ? req.lateFeePerDay() : BigDecimal.ZERO);
         c.setStatus("DRAFT");
         c.setCreatedAt(LocalDateTime.now());
@@ -183,6 +187,14 @@ public class ContractService {
         }
         saved.setPdfContractUrl("/api/contracts/" + saved.getContractId() + "/pdf");
         return toResponse(saved);
+    }
+
+    /** Danh sách thông tin còn thiếu để lập hợp đồng cho khách và phòng này (rỗng là đủ). */
+    @Transactional(readOnly = true)
+    public List<String> preflight(Integer roomId, Integer tenantId) {
+        ContractTemplate template = em.createQuery("select t from ContractTemplate t where t.isDefault = true order by t.templateId asc",
+                ContractTemplate.class).setMaxResults(1).getResultList().stream().findFirst().orElse(null);
+        return ContractCompleteness.missingBeforeDrafting(room(roomId), tenant(tenantId), template);
     }
 
     private ContractTemplate defaultTemplate() {

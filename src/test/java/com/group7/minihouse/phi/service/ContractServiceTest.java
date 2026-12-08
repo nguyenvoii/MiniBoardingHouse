@@ -121,7 +121,7 @@ class ContractServiceTest {
         when(em.createQuery(any(String.class), eq(ContractTemplate.class))).thenReturn(defaultTemplates);
         when(defaultTemplates.setMaxResults(1)).thenReturn(defaultTemplates);
         when(defaultTemplates.setLockMode(LockModeType.PESSIMISTIC_WRITE)).thenReturn(defaultTemplates);
-        when(defaultTemplates.getResultList()).thenReturn(List.of());
+        when(defaultTemplates.getResultList()).thenReturn(List.of(ContractFixtures.completeContract().getTemplate()));
     }
 
     @Test
@@ -235,6 +235,11 @@ class ContractServiceTest {
         r.setStatus(status);
         r.setBaseRentPrice(new BigDecimal("3000000"));
         r.setDepositAmount(new BigDecimal("3000000"));
+        var complete = ContractFixtures.completeContract().getRoom(); // khu trọ, diện tích, thiết bị, số người ở đã đủ để lập hợp đồng
+        r.setProperty(complete.getProperty());
+        r.setAreaSqm(complete.getAreaSqm());
+        r.setMaxOccupants(complete.getMaxOccupants());
+        r.getFurnishings().addAll(complete.getFurnishings());
         return r;
     }
 

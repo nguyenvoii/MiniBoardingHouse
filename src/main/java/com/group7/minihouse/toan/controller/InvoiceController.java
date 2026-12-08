@@ -21,8 +21,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import com.group7.minihouse.toan.dto.InvoiceDtos.*;
 import com.group7.minihouse.toan.dto.InvoiceStatement;
-import com.group7.minihouse.toan.service.InvoiceScanService;
-import com.group7.minihouse.toan.service.InvoiceScanService.ScanResponse;
 import com.group7.minihouse.toan.service.InvoiceService;
 
 /** API hoa don (UC 76, 78-84). */
@@ -31,11 +29,9 @@ import com.group7.minihouse.toan.service.InvoiceService;
 public class InvoiceController {
 
     private final InvoiceService service;
-    private final InvoiceScanService scans;
 
-    public InvoiceController(InvoiceService service, InvoiceScanService scans) {
+    public InvoiceController(InvoiceService service) {
         this.service = service;
-        this.scans = scans;
     }
 
     /** UC126: hủy hóa đơn phát hành nhầm khi chưa phát sinh khoản thu. */
@@ -127,42 +123,6 @@ public class InvoiceController {
     @PreAuthorize(STAFF_ROLES)
     public InvoiceStatement statement(@PathVariable("id") Integer id) {
         return service.statement(id);
-    }
-
-    @PostMapping(value = "/{id}/scans", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize(STAFF_ROLES)
-    @ResponseStatus(HttpStatus.CREATED)
-    public ScanResponse uploadScan(@PathVariable("id") Integer id, @RequestParam("file") MultipartFile file,
-                                   @AuthenticationPrincipal AuthUser actor, HttpServletRequest http) throws IOException {
-        Integer userId = CurrentUser.requireUserId(actor);
-        return scans.upload(id, file.getBytes(), file.getOriginalFilename(), userId, http.getRemoteAddr());
-    }
-
-    @GetMapping("/{id}/scans")
-    @PreAuthorize(STAFF_ROLES)
-    public List<ScanResponse> listScans(@PathVariable("id") Integer id, @AuthenticationPrincipal AuthUser actor) {
-        CurrentUser.requireUserId(actor);
-        return scans.list(id);
-    }
-
-    @GetMapping("/{id}/scans/{scanId}/file")
-    @PreAuthorize(STAFF_ROLES)
-    public ResponseEntity<PathResource> scanFile(@PathVariable("id") Integer id, @PathVariable("scanId") Integer scanId,
-                                                  @AuthenticationPrincipal AuthUser actor) {
-        CurrentUser.requireUserId(actor);
-        var path = scans.file(id, scanId);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .header("X-Content-Type-Options", "nosniff")
-                .contentType(MediaType.parseMediaType(FileStorage.contentTypeOf(path.getFileName().toString())))
-                .body(new PathResource(path));
-    }
-
-    @DeleteMapping("/{id}/scans/{scanId}")
-    @PreAuthorize("hasAnyRole('LANDLORD','MANAGER')")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deleteScan(@PathVariable("id") Integer id, @PathVariable("scanId") Integer scanId,
-                           @AuthenticationPrincipal AuthUser actor, HttpServletRequest http) {
-        scans.delete(id, scanId, CurrentUser.requireUserId(actor), http.getRemoteAddr());
     }
 
     @GetMapping(value = "/{id}/print", produces = MediaType.TEXT_HTML_VALUE + ";charset=UTF-8")

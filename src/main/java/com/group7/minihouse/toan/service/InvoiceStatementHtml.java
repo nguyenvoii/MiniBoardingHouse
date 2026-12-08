@@ -48,10 +48,9 @@ final class InvoiceStatementHtml {
                 .total { font-weight: bold; border-top: 1px solid #777; margin-top: 1mm; padding-top: 1mm; }
                 .words, .bank, .note { margin-top: 2mm; }
                 .note { font-size: 9pt; }
-                .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; text-align: center; margin-top: 3mm; min-height: 30mm; }
                 @media print {
                   body { margin: 0; padding: 0; }
-                  tr, header, .totals, .signatures { break-inside: avoid; }
+                  tr, header, .totals { break-inside: avoid; }
                 }
                 </style>
                 </head>
@@ -78,9 +77,6 @@ final class InvoiceStatementHtml {
         info(html, "Kỳ điện nước", statement.utilityPeriod());
         info(html, "Hạn thanh toán", formatDate(statement.dueDate()));
         info(html, "Trạng thái", status(statement.paymentStatus()));
-        if (statement.hasSignedScan()) {
-            html.append("<p>Đã có bản ký tay</p>");
-        }
         html.append("""
                 </div></header>
                 <table aria-label="Bảng kê tiền phòng">
@@ -126,10 +122,6 @@ final class InvoiceStatementHtml {
         }
         html.append("""
                 <p class="note">Phiếu thu/bảng kê, không phải hóa đơn điện tử</p>
-                <div class="signatures">
-                  <p><strong>Người thuê</strong><br>(ký, ghi rõ họ tên)</p>
-                  <p><strong>Bên cho thuê</strong><br>(ký, ghi rõ họ tên)</p>
-                </div>
                 </body></html>
                 """);
         return html.toString();

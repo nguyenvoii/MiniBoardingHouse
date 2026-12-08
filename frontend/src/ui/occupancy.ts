@@ -19,18 +19,6 @@ export interface TempResidence {
   note: string | null;
 }
 
-export interface TempResidencePerson {
-  fullName: string;
-  tenantId: number | null;
-  contractId: number | null;
-  roomCode: string;
-  residence: TempResidence;
-}
-
-export const primaryResidences = (tenantId?: number) => api.get<TempResidencePerson[]>(
-  '/api/tenants/temp-residence' + (tenantId === undefined ? '' : '?tenantId=' + tenantId),
-);
-
 const VEHICLE_TYPES: Array<[string, string]> = [['MOTORBIKE', 'Xe máy'], ['ELECTRIC_BIKE', 'Xe đạp điện'], ['BICYCLE', 'Xe đạp'], ['CAR', 'Ô tô'], ['OTHER', 'Khác']];
 const typeLabel = (t: string) => VEHICLE_TYPES.find((x) => x[0] === t)?.[1] ?? t;
 
@@ -93,9 +81,8 @@ export function residentsBox(roomId: number, maxOccupants: number, onLoad?: (row
       mount(box,
         list.length
           ? h('ul', null, ...list.map((r) => h('li', { class: 'list-row' },
-              h('div', { class: 'grow' }, h('b', null, r.fullName), h('span', null, [r.relationship, r.phoneNumber, `ở từ ${date(r.startDate)}`].filter(Boolean).join(' · '), tempBadge(r.tempResidence))),
+              h('div', { class: 'grow' }, h('b', null, r.fullName), h('span', null, [r.relationship, r.phoneNumber, `ở từ ${date(r.startDate)}`].filter(Boolean).join(' · '))),
               canEdit ? h('div', { class: 'row-actions' },
-                tempResidenceActions(r.tempResidence, '/api/residents/' + r.residentId + '/temp-residence', load),
                 h('button', { class: 'btn secondary sm', onclick: () => idCardDialog(r, load) }, icon('shield', 14), r.idFrontImageUrl || r.idBackImageUrl ? 'Ảnh CCCD' : 'Thêm ảnh CCCD'),
                 h('button', { class: 'btn secondary sm', onclick: () => residentDialog(roomId, r, load) }, icon('edit', 14), 'Sửa'),
                 h('button', { class: 'btn secondary sm', onclick: async () => {
@@ -110,73 +97,6 @@ export function residentsBox(roomId: number, maxOccupants: number, onLoad?: (row
     } catch {
       onLoad?.(null);
       box.replaceChildren(h('p', { class: 'muted' }, 'Chưa tải được danh sách người ở (phòng chưa có trong cơ sở dữ liệu).'));
-    }
-  };
-  void load();
-  return box;
-}
-
-export function tempBadge(r: TempResidence): HTMLElement {
-  if (r.status === 'REGISTERED') return h('span', { class: 'st ok', title: r.note }, 'Đã đăng ký · ' + date(r.registeredOn));
-  if (r.status === 'EXEMPT') return h('span', { class: 'st wait', title: r.note }, 'Không cần đăng ký');
-  const left = r.daysLeft;
-  // Đăng ký tạm trú là việc của người thuê (điều khoản hợp đồng), chủ trọ chỉ theo dõi: không báo đỏ như lỗi của chủ trọ.
-  if (r.overdue && left !== null) return h('span', { class: 'st wait', title: 'Người thuê tự đăng ký tạm trú với công an nơi ở' }, `Chưa thấy đăng ký · quá mốc 30 ngày ${-left} ngày`);
-  if (r.dueSoon) return h('span', { class: 'st wait' }, `Mốc 30 ngày: ${date(r.dueDate)}`);
-  return h('span', { class: 'st wait' }, r.dueDate ? `Chưa thấy đăng ký · mốc ${date(r.dueDate)}` : 'Chưa thấy đăng ký');
-}
-
-function tempResidenceActions(r: TempResidence, path: string, done: () => void): HTMLElement {
-  if (r.status !== 'PENDING') {
-    return h('button', { class: 'btn secondary sm', onclick: () => tempResidenceDialog(r, path, r.status, done) }, 'Sửa tạm trú');
-  }
-  return h('div', { class: 'row-actions' },
-    h('button', { class: 'btn secondary sm', onclick: () => tempResidenceDialog(r, path, 'REGISTERED', done) }, 'Đã khai tạm trú'),
-    h('button', { class: 'btn secondary sm', onclick: () => tempResidenceDialog(r, path, 'EXEMPT', done) }, 'Không cần'));
-}
-
-function tempResidenceDialog(r: TempResidence, path: string, initial: TempResidence['status'], done: () => void): void {
-  const d = openDialog('Khai báo tạm trú');
-  const err = h('div');
-  const status = select([['PENDING', 'Chưa khai'], ['REGISTERED', 'Đã khai'], ['EXEMPT', 'Không cần khai']], initial);
-  const when = input({ type: 'date', value: r.registeredOn ?? isoDay(), max: isoDay() });
-  const note = input({ value: r.note ?? '', maxlength: '255' });
-  const whenField = field('Ngày đăng ký', when);
-  const noteField = field('Ghi chú', note, 'Cơ quan tiếp nhận, mã hồ sơ hoặc lý do không cần (đã thường trú tại đây, ở dưới 30 ngày).');
-  const paint = () => {
-    whenField.style.display = status.value === 'REGISTERED' ? '' : 'none';
-    noteField.style.display = status.value === 'PENDING' ? 'none' : '';
-  };
-  status.addEventListener('change', paint);
-  paint();
-  d.body.append(err, field('Tình trạng', status), whenField, noteField);
-  const ok = h('button', { class: 'btn' }, 'Lưu');
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
-  ok.addEventListener('click', () => busy(ok, async () => {
-    try {
-      await api.put(path, { status: status.value, registeredOn: status.value === 'REGISTERED' ? when.value || null : null, note: note.value });
-      d.close(); toast('Đã lưu tình trạng tạm trú'); done();
-    } catch (e) { err.replaceChildren(formError(errText(e))); }
-  }));
-}
-
-export function primaryResidenceBox(tenantId: number, contractId?: number,
-  onLoad?: (rows: TempResidencePerson[] | null) => void, onUpdate?: () => void): HTMLElement {
-  const box = h('div', { class: 'stack', style: 'gap:8px' }, h('p', { class: 'muted' }, 'Đang tải tình trạng tạm trú…'));
-  const load = async () => {
-    try {
-      const rows = (await primaryResidences(tenantId)).filter((row) => contractId === undefined || row.contractId === contractId);
-      onLoad?.(rows);
-      box.replaceChildren(...(rows.length ? rows.map((row) => h('div', { class: 'list-row' },
-        h('div', { class: 'grow' }, h('b', null, row.fullName), h('span', null, `Người đứng tên · ${row.roomCode}`),
-          tempBadge(row.residence), row.residence.note ? h('span', null, row.residence.note) : null),
-        can('LANDLORD', 'MANAGER') ? tempResidenceActions(row.residence, `/api/contracts/${row.contractId}/temp-residence`,
-          () => { void load().then(onUpdate); }) : null))
-        : [h('p', { class: 'muted' }, 'Chưa có hợp đồng đang thuê.')]));
-    } catch (e) {
-      onLoad?.(null);
-      box.replaceChildren(formError(errText(e)),
-        h('button', { class: 'btn secondary sm', onclick: () => void load() }, 'Tải lại tạm trú'));
     }
   };
   void load();

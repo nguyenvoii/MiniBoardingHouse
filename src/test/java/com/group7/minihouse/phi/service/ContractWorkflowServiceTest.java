@@ -364,9 +364,16 @@ class ContractWorkflowServiceTest {
     }
 
     @Test
-    void khongCoMauMacDinh_chenMauQuaDieuKhoanRoiGuiDuoc() {
-        var draft = contracts.create(createRequest(null, null), STAFF_USER, IP);
-        assertNull(draft.templateId());
+    void khongCoMauMacDinh_khongLapDuocHopDong() {
+        var e = fails(HttpStatus.BAD_REQUEST, () -> contracts.create(createRequest(null, null), STAFF_USER, IP));
+        assertTrue(e.getMessage().contains("mẫu hợp đồng"));
+    }
+
+    @Test
+    void hopDongNhapCuChuaCoMau_chenMauQuaDieuKhoanRoiGuiDuoc() {
+        when(defaultTemplates.getResultList()).thenReturn(List.of(complete.getTemplate()));
+        contracts.create(createRequest(null, null), STAFF_USER, IP);
+        contract.setTemplate(null); // bản nháp lập trước khi bắt buộc chọn mẫu
         assertNull(contract.getTemplate());
         contract.setElectricTerms(complete.getElectricTerms());
         contract.setWaterTerms(complete.getWaterTerms());

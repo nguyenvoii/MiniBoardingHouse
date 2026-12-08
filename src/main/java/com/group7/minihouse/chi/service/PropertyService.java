@@ -136,6 +136,12 @@ public class PropertyService {
         if (dto.getHouseRules() != null) {
             property.setHouseRules(optionalText(dto.getHouseRules(), "Nội quy", 4000));
         }
+        if (dto.getDefaultElectricTerms() != null) {
+            property.setDefaultElectricTerms(optionalText(dto.getDefaultElectricTerms(), "Điều khoản điện mặc định", 255));
+        }
+        if (dto.getDefaultWaterTerms() != null) {
+            property.setDefaultWaterTerms(optionalText(dto.getDefaultWaterTerms(), "Điều khoản nước mặc định", 255));
+        }
     }
 
     private static String optionalText(String value, String label, int maxLength) {
@@ -164,6 +170,8 @@ public class PropertyService {
         dto.setLandlordIdentityNumber(p.getLandlordIdentityNumber());
         dto.setLandlordPhone(p.getLandlordPhone());
         dto.setHouseRules(p.getHouseRules());
+        dto.setDefaultElectricTerms(p.getDefaultElectricTerms());
+        dto.setDefaultWaterTerms(p.getDefaultWaterTerms());
         dto.setRentBillingMode(p.getRentBillingMode().name());
         dto.setRefundUnusedRent(p.isRefundUnusedRent());
         dto.setRoomCount(roomRepository.countByProperty_PropertyId(p.getPropertyId()));

@@ -98,6 +98,8 @@ CREATE TABLE [properties] (
     [landlord_identity_number] VARCHAR(20) NULL,
     [landlord_phone] VARCHAR(20) NULL,
     [house_rules] NVARCHAR(MAX) NULL,
+    [default_electric_terms] NVARCHAR(255) NULL,
+    [default_water_terms] NVARCHAR(255) NULL,
     [rent_billing_mode] VARCHAR(10) NOT NULL CONSTRAINT DF_properties_rent_billing_mode DEFAULT 'ARREARS'
         CONSTRAINT CK_properties_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
     [refund_unused_rent] BIT NOT NULL CONSTRAINT DF_properties_refund_unused_rent DEFAULT 1,

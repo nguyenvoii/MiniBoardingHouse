@@ -5,10 +5,9 @@ import { getMonth } from '../lib/ctx';
 import { date, dateTime, money, monthLabel } from '../lib/format';
 import type { Fee, Invoice, Payment } from '../data/types';
 import { confirmDialog, emptyState, field, formError, input, openDialog, pageHead, plate, select, statusBadge, table, toast } from '../ui/kit';
-import { signedImageError, signedImagePicker, viewSignedImage } from '../ui/signedImage';
 import { openPaymentDialog } from './payments';
 import { PROPERTY_ID } from '../lib/api';
-import { invoiceAmount, invoiceMoney, invoiceStatementView, printInvoiceButton, signedScanStatus, type InvoiceStatement } from './invoiceStatementView';
+import { invoiceAmount, invoiceMoney, invoiceStatementView, printInvoiceButton, type InvoiceStatement } from './invoiceStatementView';
 
 export { invoiceAmount, invoiceMoney } from './invoiceStatementView';
 
@@ -99,9 +98,7 @@ async function openInvoice(row: Invoice, reload: () => void): Promise<void> {
   const inv = { ...row, totalAmount: statement.totalAmount, paidAmount: statement.paidAmount,
     remainingAmount: statement.remainingAmount, paymentStatus: statement.paymentStatus };
   const d = openDialog(`Hóa đơn ${inv.invoiceCode}`, { drawer: true });
-  const scanStatus = h('p', { class: 'muted', role: 'status' }, signedScanStatus(statement.signedScanCount ?? 0));
-  d.body.append(invoiceStatementView(statement, false, scanStatus),
-    invoiceScans(inv, inv.paymentStatus === 'CANCELLED', scanStatus));
+  d.body.append(invoiceStatementView(statement, false));
   const subject = `hóa đơn ${inv.invoiceCode}, phòng ${inv.roomCode}, khách ${inv.tenantName}, ${monthLabel(inv.monthYear)}`;
   const pay = h('button', { class: 'btn', disabled: inv.paymentStatus === 'PAID' || inv.paymentStatus === 'CANCELLED' }, icon('wallet', 16), 'Thu tiền');
   pay.addEventListener('click', () => { d.close(); openPaymentDialog(inv, reload); });
@@ -203,88 +200,6 @@ async function openInvoice(row: Invoice, reload: () => void): Promise<void> {
     d.body.append(h('details', { class: 'danger-zone' }, h('summary', { style: 'cursor:pointer;font-weight:600' }, 'Hủy hóa đơn (phát hành nhầm)'),
       h('p', null, 'Chỉ dùng khi phát hành nhầm hoặc sai số liệu và chưa thu tiền.'), err, field('Lý do hủy', reason), cancel));
   }
-}
-
-interface InvoiceScan {
-  scanId: number;
-  originalName: string | null;
-  uploadedAt: string;
-  uploadedByName: string;
-  fileUrl: string;
-}
-
-function invoiceScans(inv: Invoice, cancelled: boolean, status: HTMLElement): HTMLElement {
-  const path = `/api/invoices/${inv.invoiceId}/scans`;
-  const loading = h('p', { class: 'muted' }, 'Đang tải ảnh bản ký…');
-  const list = h('div', { class: 'stack' }, loading);
-  const error = h('div');
-  let latestLoad = 0;
-  const upload = h('button', { class: 'btn secondary sm', type: 'button',
-    onclick: () => uploadInvoiceScan(path, () => void refresh()) }, 'Tải ảnh bản ký');
-  const refresh = async () => {
-    const load = ++latestLoad;
-    error.replaceChildren();
-    try {
-      const scans = await api.get<InvoiceScan[]>(path);
-      if (load !== latestLoad) return;
-      status.textContent = signedScanStatus(scans.length);
-      list.replaceChildren(...scans.map((scan) => {
-        const name = scan.originalName ?? `Ảnh bản ký #${scan.scanId}`;
-        const view = h('button', { class: 'btn secondary sm', type: 'button', 'aria-label': `Xem ảnh ${name}`,
-          onclick: () => viewSignedImage(scan.fileUrl, name, scan.originalName ?? undefined) }, 'Xem ảnh');
-        const remove = can('LANDLORD', 'MANAGER') ? h('button', { class: 'btn ghost sm', type: 'button',
-          'aria-label': `Xóa ảnh ${name}` }, 'Xóa ảnh') : null;
-        remove?.addEventListener('click', () => busy(remove, async () => {
-          if (!await confirmDialog('Xóa ảnh bản ký',
-            `Xóa ảnh “${name}” khỏi phiếu thu ${inv.invoiceCode} của phòng ${inv.roomCode}. Ảnh bị xóa vĩnh viễn và cần tải lại nếu muốn sử dụng.`,
-            'Xóa ảnh', true, () => api.del(`${path}/${scan.scanId}`), inv.invoiceCode)) return;
-          toast('Đã xóa ảnh bản ký');
-          await refresh();
-        }));
-        return h('div', { class: 'stack', style: 'gap:6px' },
-          h('strong', { style: 'overflow-wrap:anywhere' }, name),
-          h('span', { class: 'muted' }, `${dateTime(scan.uploadedAt)} · ${scan.uploadedByName}`),
-          h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, view, remove));
-      }));
-    } catch (e) {
-      if (load !== latestLoad) return;
-      loading.remove();
-      error.replaceChildren(signedImageError(e), h('button', { class: 'btn secondary sm', onclick: refresh }, 'Thử lại'));
-    }
-  };
-  void refresh();
-  return h('section', { class: 'stack', 'aria-label': 'Ảnh bản ký tay' },
-    h('h3', null, 'Ảnh bản ký tay'), error, list, cancelled ? null : h('div', null, upload));
-}
-
-function uploadInvoiceScan(path: string, done: () => void): void {
-  const picker = signedImagePicker();
-  const d = openDialog('Tải ảnh bản ký', { onClose: picker.release });
-  const error = h('div');
-  const save = h('button', { class: 'btn', type: 'button', disabled: true }, 'Tải lên');
-  picker.input.addEventListener('change', () => {
-    error.replaceChildren();
-    save.disabled = !picker.input.files?.length;
-  });
-  d.body.append(picker.view, error);
-  d.foot.append(h('button', { class: 'btn secondary', type: 'button', onclick: d.close }, 'Hủy'), save);
-  save.addEventListener('click', () => busy(save, async () => {
-    const file = picker.input.files?.[0];
-    if (!file) return;
-    picker.input.disabled = true;
-    error.replaceChildren();
-    try {
-      await api.upload(path, file);
-    } catch (e) {
-      // Hộp thoại có thể đã bị đóng trong lúc gửi: lỗi phải hiện bằng toast chứ không vẽ vào DOM đã gỡ
-      if (d.body.isConnected) error.replaceChildren(signedImageError(e)); else toast(errText(e), 'err');
-      picker.input.disabled = false;
-      return;
-    }
-    d.close();
-    toast('Đã tải ảnh bản ký');
-    done();
-  }));
 }
 
 function shareDialog(inv: Invoice): void {

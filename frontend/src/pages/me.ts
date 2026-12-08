@@ -1,4 +1,3 @@
-import type { TempResidencePerson } from '../ui/occupancy';
 import { requestBooking } from './bookings';
 import { tenantGuestsSection } from './shortStays';
 import { h, busy, mount } from '../lib/dom';
@@ -41,11 +40,10 @@ function daysTo(iso: string): number {
 
 export async function meHomePage(view: HTMLElement): Promise<void> {
   const s = loadSession()!;
-  const [invoices, contracts, checkouts, residences] = await Promise.all([
+  const [invoices, contracts, checkouts] = await Promise.all([
     api.get<MyInvoice[]>('/api/me/debts/invoices'),
     api.get<Contract[]>('/api/me/contracts'),
     api.get<MyCheckout[]>('/api/me/checkout-requests').catch(() => null),
-    api.get<TempResidencePerson[]>('/api/me/temp-residence').catch(() => null),
   ]);
   const due = invoices.filter(owed).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const next = due[0];
@@ -112,11 +110,6 @@ export async function meHomePage(view: HTMLElement): Promise<void> {
 
   mount(view,
     h('div', { class: 'me-hello' }, h('h2', null, greeting(s.name)), h('p', { class: 'muted' }, headline)),
-    ...(residences ?? []).filter((row) => row.residence.status === 'PENDING' && row.residence.dueDate)
-      .map((row) => h('section', { class: 'panel', style: 'padding:14px 18px' },
-        h('span', { class: `st ${row.residence.overdue ? 'danger' : row.residence.dueSoon ? 'warn' : 'wait'}` }, row.roomCode),
-        h('p', null, `Theo hợp đồng, bạn tự đăng ký tạm trú với công an nơi ở trước ngày ${date(row.residence.dueDate)}, rồi báo cho chủ trọ.`))),
-    residences === null ? h('p', { class: 'muted' }, 'Chưa tải được nhắc tạm trú.') : null,
     h('div', { class: 'me-grid' },
       h('div', { class: 'stack' }, bill, journey, history),
       h('div', { class: 'stack' }, room, shortcuts),

@@ -35,7 +35,6 @@ export interface InvoiceStatement {
   remainingAmount: number;
   paymentStatus: string;
   hasSignedScan: boolean;
-  signedScanCount?: number;
   receivingAccount: { bankName: string; accountNumber: string; accountHolder: string; qrImageUrl: string | null } | null;
 }
 
@@ -43,12 +42,7 @@ const number = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
 export const invoiceAmount = (amount: number): string => number.format(amount);
 export const invoiceMoney = (amount: number): string => `${invoiceAmount(amount)} ₫`;
 
-export function signedScanStatus(count: number): string {
-  return count ? `Đã có bản ký tay (${count} ảnh)` : 'Chưa có bản ký tay';
-}
-
-export function invoiceStatementView(statement: InvoiceStatement, includeCurrency = true,
-  scanStatus?: HTMLElement): HTMLElement {
+export function invoiceStatementView(statement: InvoiceStatement, includeCurrency = true): HTMLElement {
   const landlord = statement.landlord;
   const account = statement.receivingAccount;
   const fields: Array<[string, string | null | undefined]> = [
@@ -65,7 +59,6 @@ export function invoiceStatementView(statement: InvoiceStatement, includeCurrenc
     h('tr', { class: strong ? 'total-row' : undefined }, h('td', null, label), amountCell(amount));
   return h('section', { class: 'stack', 'aria-label': 'Phiếu thu tiền phòng' },
     h('div', null, statusBadge(statement.paymentStatus)),
-    scanStatus ?? (statement.hasSignedScan ? h('p', { class: 'muted' }, 'Đã có bản ký tay') : null),
     dl(fields.filter(([, value]) => value)),
     h('div', { class: 'tbl-wrap' },
       h('table', { class: 'tbl', 'aria-label': `Bảng kê hóa đơn ${statement.invoiceCode}` },

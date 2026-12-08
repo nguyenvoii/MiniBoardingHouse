@@ -40,7 +40,6 @@ import com.group7.minihouse.toan.repository.ToanUserActivityLogRepository;
 import com.group7.minihouse.toan.repository.ToanUserRepository;
 import com.group7.minihouse.toan.repository.InvoiceNotificationRepository;
 import com.group7.minihouse.toan.repository.InvoiceRepository;
-import com.group7.minihouse.toan.repository.InvoiceScanRepository;
 import com.group7.minihouse.viet.repository.NotificationTemplateRepository;
 import com.group7.minihouse.viet.service.NotificationSender;
 import jakarta.persistence.EntityManager;
@@ -62,7 +61,6 @@ public class InvoiceService {
     private static final DateTimeFormatter STATEMENT_MONTH = DateTimeFormatter.ofPattern("MM/yyyy");
 
     private final InvoiceRepository invoiceRepo;
-    private final InvoiceScanRepository scanRepo;
     private final InvoiceNotificationRepository notificationRepo;
     private final InvoiceBalanceCalculator calculator;
     private final PrepaymentService prepaymentService;
@@ -88,9 +86,8 @@ public class InvoiceService {
                           PartialPaymentLogRepository partialPaymentLogRepo,
                           ToanUserActivityLogRepository activityLogRepo, ToanUserRepository userRepo,
                           NotificationSender webNotifications, NotificationTemplateRepository notificationTemplates,
-                          BankAccountRepository bankAccounts, InvoiceScanRepository scanRepo) {
+                          BankAccountRepository bankAccounts) {
         this.invoiceRepo = invoiceRepo;
-        this.scanRepo = scanRepo;
         this.notificationRepo = notificationRepo;
         this.calculator = calculator;
         this.prepaymentService = prepaymentService;
@@ -332,7 +329,6 @@ public class InvoiceService {
         addStatementAmount(lines, "Chênh lệch so với tổng hóa đơn", null, total.subtract(itemTotal));
         // Tạm tính = Tổng + Giảm trừ để Tạm tính − Giảm trừ = Tổng luôn đúng, kể cả khi có dòng chênh lệch
         boolean cancelled = "CANCELLED".equals(inv.getPaymentStatus());
-        int scanCount = scanRepo.countByInvoiceInvoiceId(inv.getInvoiceId());
         return new InvoiceStatement(shared ? null : statementLandlord(property), property.getPropertyName(),
                 shared ? null : inv.getTenant().getFullName(), shared ? null : blankToNull(inv.getTenant().getPhoneNumber()),
                 shared ? null : fee.getRoom().getRoomCode(), shared ? null : fee.getContract().getContractCode(),
@@ -341,7 +337,7 @@ public class InvoiceService {
                 "Điện nước tháng " + utilityPeriod, List.copyOf(lines),
                 total.add(discount), discount, total, VietnameseMoneyWords.read(total),
                 calculator.paidOf(inv), calculator.remainingOf(inv), inv.getPaymentStatus(),
-                cancelled ? null : receivingAccount(property.getPropertyId()), scanCount > 0, staff ? scanCount : null);
+                cancelled ? null : receivingAccount(property.getPropertyId()));
     }
 
     private static InvoiceStatement.Landlord statementLandlord(Property property) {

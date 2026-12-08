@@ -337,6 +337,8 @@ function propertyDialog(property: PropertyInfo | null): void {
   const landlordIdentity = input({ value: property?.landlordIdentityNumber ?? '', inputmode: 'numeric', maxlength: 20 });
   const landlordPhone = input({ type: 'tel', value: property?.landlordPhone ?? '', maxlength: 20 });
   const houseRules = h('textarea', { class: 'textarea', maxlength: 4000, rows: 4 }, property?.houseRules ?? '') as HTMLTextAreaElement;
+  const electricTerms = input({ value: property?.defaultElectricTerms ?? '', maxlength: 255, placeholder: 'Ví dụ: 3.500 ₫/kWh theo công tơ riêng' });
+  const waterTerms = input({ value: property?.defaultWaterTerms ?? '', maxlength: 255, placeholder: 'Ví dụ: 20.000 ₫/m³ theo công tơ riêng' });
   const rentMode = select([
     ['ARREARS', 'Trả sau: tiền phòng và điện nước cùng tháng (cách cũ)'],
     ['ADVANCE', 'Trả trước: tiền phòng tháng này, điện nước tháng trước'],
@@ -349,7 +351,9 @@ function propertyDialog(property: PropertyInfo | null): void {
     field('Họ tên chủ trọ đứng tên hợp đồng', landlordName), field('Địa chỉ bên cho thuê', landlordAddress),
     h('div', { class: 'form-grid' },
       field('CCCD bên cho thuê', landlordIdentity, '9 hoặc 12 chữ số'), field('Số điện thoại bên cho thuê', landlordPhone)),
-    field('Nội quy', houseRules));
+    field('Nội quy', houseRules),
+    field('Điều khoản điện mặc định', electricTerms, 'Hợp đồng mới tự điền câu này, vẫn sửa được từng hợp đồng.'),
+    field('Điều khoản nước mặc định', waterTerms, 'Hợp đồng mới tự điền câu này, vẫn sửa được từng hợp đồng.'));
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), save);
   save.addEventListener('click', () => busy(save, async () => {
     if (!name.value.trim() || !address.value.trim()) {
@@ -373,6 +377,7 @@ function propertyDialog(property: PropertyInfo | null): void {
       landlordName: landlordName.value.trim(), landlordAddress: landlordAddress.value.trim(),
       landlordIdentityNumber: landlordIdentity.value.trim(), landlordPhone: landlordPhone.value.trim(),
       houseRules: houseRules.value.trim(),
+      defaultElectricTerms: electricTerms.value.trim(), defaultWaterTerms: waterTerms.value.trim(),
       rentBillingMode: rentMode.value, refundUnusedRent: refundUnusedRent.checked,
     };
     try {
