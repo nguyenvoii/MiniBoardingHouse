@@ -49,8 +49,7 @@ public class SecurityConfig {
                 if (enabled) {
                     auth.requestMatchers("/api/auth/login", "/api/auth/forgot-password",
                             "/api/auth/verify-reset-code", "/api/auth/reset-password", "/api/auth/qr-login", "/api/ping",
-                            "/actuator/health", // chi health (khong kem chi tiet khi chua dang nhap); metrics/info van can token
-                            "/actuator/metrics/process.uptime", "/actuator/metrics/process.start.time", // uptime: chi la so giay chay, khong lo thong tin
+                            "/actuator/health", "/actuator/metrics", "/actuator/metrics/**", // health va metrics cong khai; /actuator/info van can token
                             "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
                             "/ui/**", "/", "/index.html", "/assets/**", "/favicon.ico", "/og-image.png",
                             // trang phap ly cong khai (PublicPagesController): nguoi dung va don vi duyet dich vu phai mo duoc

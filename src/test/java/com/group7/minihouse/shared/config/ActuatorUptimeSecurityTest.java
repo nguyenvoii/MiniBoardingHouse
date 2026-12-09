@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
-/** Uptime mo cong khai de kiem tra song/chet; cac metrics khac van can token. Test chi kiem luat bao mat (khong co endpoint that nen qua cua = 404). */
+/** Health va metrics mo cong khai; /actuator/info van can token. Test chi kiem luat bao mat (khong co endpoint that nen qua cua = 404). */
 @WebMvcTest(controllers = {PingController.class, com.group7.minihouse.shared.controller.HealthController.class})
 @Import({SecurityConfig.class, JwtService.class, GlobalExceptionHandler.class})
 @TestPropertySource(properties = {
@@ -35,10 +35,10 @@ class ActuatorUptimeSecurityTest {
     }
 
     @Test
-    void uptimeIsPublicButOtherMetricsNeedToken() throws Exception {
+    void metricsArePublicButInfoNeedsToken() throws Exception {
+        mvc.perform(get("/actuator/metrics")).andExpect(status().isNotFound());
         mvc.perform(get("/actuator/metrics/process.uptime")).andExpect(status().isNotFound());
-        mvc.perform(get("/actuator/metrics/process.start.time")).andExpect(status().isNotFound());
-        mvc.perform(get("/actuator/metrics")).andExpect(status().isUnauthorized());
-        mvc.perform(get("/actuator/metrics/jvm.memory.used")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/actuator/metrics/jvm.memory.used")).andExpect(status().isNotFound());
+        mvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
     }
 }

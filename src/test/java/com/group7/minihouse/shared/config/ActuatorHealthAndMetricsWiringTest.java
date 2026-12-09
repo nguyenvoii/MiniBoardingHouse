@@ -58,11 +58,15 @@ class ActuatorHealthAndMetricsWiringTest {
                 .andExpect(jsonPath("$.components.memory.max").isNumber())
                 .andExpect(jsonPath("$.components.memory.usagePercent").isNumber());
 
+        mvc.perform(get("/actuator/metrics"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.names").isArray());
+
         mvc.perform(get("/actuator/metrics/process.uptime"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("process.uptime"));
 
-        mvc.perform(get("/actuator/metrics"))
+        mvc.perform(get("/actuator/info"))
                 .andExpect(status().isUnauthorized());
     }
 }
