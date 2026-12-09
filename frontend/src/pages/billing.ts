@@ -168,6 +168,7 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
     h('div', { class: 'stack' },
       p.rentBillingMode === 'ADVANCE' ? h('p', { class: 'muted' }, p.rentPeriod, ' · ', p.utilityPeriod) : null,
       h('section', { class: 'panel route' }, routeLine(stops)),
+      utilityBillPanel(p, draft, reload),
       h('div', null, quickMeter),
       changeTenantPanel(calc.fees, calc.warnings),
       issues.length || calc.warnings.length ? issuesPanel(issues, calc.warnings) : null,
@@ -181,6 +182,26 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
       ], anomalies), { sub: 'Vượt 150% trung bình của chính phòng đó. Kiểm tra chỉ số trước khi duyệt.', flush: true }) : null,
     ),
   );
+}
+
+/** Tổng tiền trên hóa đơn của điện lực trong kỳ (tùy chọn): để hệ thống cảnh báo khi tiền điện thu vượt (Thông tư 60/2025). */
+function utilityBillPanel(p: Period, draft: boolean, reload: () => void): HTMLElement {
+  const box = input({ type: 'number', min: '0', step: '1000', class: 'input num-in', value: p.utilityProviderBill == null ? '' : String(p.utilityProviderBill),
+    disabled: !draft, placeholder: 'Ví dụ 12500000', 'aria-label': 'Tổng hóa đơn điện lực của kỳ' });
+  const save = h('button', { class: 'btn secondary sm', disabled: !draft }, 'Lưu');
+  const err = h('div');
+  save.addEventListener('click', () => busy(save, async () => {
+    err.replaceChildren();
+    try {
+      await api.put(`/api/billing/periods/${p.billingPeriodId}/utility-bill`, { amount: box.value.trim() === '' ? null : Number(box.value) });
+      toast('Đã lưu hóa đơn điện lực của kỳ'); reload();
+    } catch (e) { err.replaceChildren(formError(errText(e))); }
+  }));
+  return panel('Đối chiếu hóa đơn điện lực (không bắt buộc)', h('div', { class: 'stack', style: 'padding:14px 18px' },
+    err,
+    h('div', { style: 'display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap' }, field('Tổng tiền trên hóa đơn điện của điện lực (₫)', box), save),
+    h('p', { class: 'muted' }, draft ? 'Chủ trọ không được thu tiền điện vượt hóa đơn của điện lực (Thông tư 60/2025). Nhập số tiền ghi trên hóa đơn điện của cả khu, hệ thống sẽ cảnh báo ở mục Cần xem lại nếu tổng tiền điện thu của các phòng vượt số này.' : 'Kỳ đã duyệt nên không sửa được số này.')),
+    { sub: p.utilityProviderBill == null ? 'Chưa nhập' : 'Đã nhập ' + money(p.utilityProviderBill) + ' ₫' });
 }
 
 /** Phòng đổi khách giữa tháng: có từ 2 bảng tính cùng một phòng, mỗi bảng tính theo số ngày của từng hợp đồng. */

@@ -27,14 +27,14 @@ public class PaperPdfWriter {
     public byte[] write(PaperDocument document) {
         BaseFont base = loadFont(FONT);
         BaseFont boldBase = loadFont(FONT_BOLD);
-        Font body = new Font(base, 11);
-        Font bold = new Font(boldBase, 11);
-        Font heading = new Font(boldBase, 11.5f);
-        Font title = new Font(boldBase, 15);
-        Font italic = new Font(base, 10.5f, Font.ITALIC);
+        Font body = new Font(base, 10.5f);
+        Font bold = new Font(boldBase, 10.5f);
+        Font heading = new Font(boldBase, 11f);
+        Font title = new Font(boldBase, 14.5f);
+        Font italic = new Font(base, 10f, Font.ITALIC);
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        Document doc = new Document(PageSize.A4, 62, 62, 54, 60);
+        Document doc = new Document(PageSize.A4, 60, 60, 50, 56);
         PdfWriter.getInstance(doc, out);
         HeaderFooter footer = new HeaderFooter(new Phrase("Trang ", new Font(base, 9)), true);
         footer.setAlignment(Element.ALIGN_CENTER);
@@ -88,7 +88,7 @@ public class PaperPdfWriter {
     private static Paragraph block(Phrase phrase, float before, float after, float indent) {
         Paragraph p = new Paragraph(phrase);
         p.setAlignment(Element.ALIGN_JUSTIFIED);
-        p.setLeading(0, 1.32f);
+        p.setLeading(0, 1.26f);
         p.setSpacingBefore(before);
         p.setSpacingAfter(after);
         p.setIndentationLeft(indent);
@@ -104,8 +104,8 @@ public class PaperPdfWriter {
         table.addCell(cell(b.leadRight(), bold, 0));
         table.addCell(cell("(Ký, ghi rõ họ tên)", italic, 0));
         table.addCell(cell("(Ký, ghi rõ họ tên)", italic, 0));
-        table.addCell(cell(" ", body, 62));
-        table.addCell(cell(" ", body, 62));
+        table.addCell(cell(" ", body, 52));
+        table.addCell(cell(" ", body, 52));
         table.addCell(cell(b.text() == null ? "" : b.text(), bold, 0));
         table.addCell(cell(b.textRight() == null ? "" : b.textRight(), bold, 0));
         return table;

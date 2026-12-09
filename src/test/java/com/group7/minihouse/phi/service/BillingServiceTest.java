@@ -386,6 +386,21 @@ class BillingServiceTest {
     }
 
     @Test
+    void hoaDonDienLucChiNhapKhiKyConNhapVaKhongAm() {
+        period("DRAFT");
+        var saved = service.setUtilityProviderBill(10, new BigDecimal("12500000"), 5, "ip");
+        assertEquals(0, new BigDecimal("12500000").compareTo(saved.utilityProviderBill()));
+        assertEquals(null, service.setUtilityProviderBill(10, null, 5, "ip").utilityProviderBill()); // xóa số đã nhập
+        BusinessException negative = assertThrows(BusinessException.class,
+                () -> service.setUtilityProviderBill(10, new BigDecimal("-1"), 5, "ip"));
+        assertEquals(HttpStatus.BAD_REQUEST, negative.getStatus());
+        assertTrue(negative.getMessage().contains("nhập lại"), negative.getMessage()); // có hướng dẫn sửa
+        period("APPROVED");
+        assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
+                () -> service.setUtilityProviderBill(10, BigDecimal.TEN, 5, "ip")).getStatus());
+    }
+
+    @Test
     void approvedPeriodCannotBeRecalculatedOrApprovedAgain() {
         period("APPROVED");
         assertEquals(HttpStatus.CONFLICT,

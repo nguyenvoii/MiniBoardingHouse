@@ -56,6 +56,13 @@ public class BillingController {
         return ApiResponse.ok(service.get(id));
     }
 
+    @org.springframework.web.bind.annotation.PutMapping("/periods/{id}/utility-bill")
+    public ApiResponse<PeriodResponse> utilityBill(@PathVariable Integer id,
+                                                   @RequestBody com.group7.minihouse.phi.dto.BillingDtos.UtilityBillRequest req,
+                                                   @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
+        return ApiResponse.ok(service.setUtilityProviderBill(id, req == null ? null : req.amount(), actor(user), http.getRemoteAddr()));
+    }
+
     @GetMapping("/periods/{id}/validate")
     public ApiResponse<List<Issue>> validate(@PathVariable Integer id) {
         return ApiResponse.ok(service.validate(id));

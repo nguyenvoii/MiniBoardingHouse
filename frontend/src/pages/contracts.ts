@@ -266,10 +266,25 @@ async function createContract(roomId: number | null, done: () => void): Promise<
     const fit = (bookings ?? []).filter((b) => b.roomId === r && b.tenantId === t);
     booking.replaceChildren(...[['', !bookings ? 'Không tải được giữ chỗ' : fit.length ? 'Không gắn giữ chỗ' : 'Không có giữ chỗ đã duyệt cho phòng và khách này'], ...fit.map((b) => [String(b.bookingId), `Giữ chỗ #${b.bookingId}${b.depositPaid ? ` · đã giữ ${money(b.depositPaid)} ₫` : ''}`])].map(([v, l]) => h('option', { value: v }, l)));
   };
-  room.onChange(() => { syncBooking(); const r = roomInfo(); form.setRoom(r ? { price: r.price, deposit: r.deposit } : null); });
-  tenant.onChange(() => { syncBooking(); form.refresh(); });
+  // Báo sớm thông tin còn thiếu (chủ trọ, phòng, khách, nội quy...) kèm chỗ sửa, thay vì đợi bấm Lập hợp đồng mới biết.
+  const missingBox = h('div', { 'aria-live': 'polite' });
+  let missingSeq = 0;
+  const checkMissing = async () => {
+    const r = room.value(); const tn = tenant.value();
+    const seq = ++missingSeq;
+    if (!r || !tn) { missingBox.replaceChildren(); return; }
+    try {
+      const missing = await api.get<string[]>(`/api/contracts/preflight?roomId=${r}&tenantId=${tn}`);
+      if (seq !== missingSeq) return;
+      missingBox.replaceChildren(...(missing.length ? [h('div', { class: 'form-error', role: 'alert' }, icon('alert'),
+        h('div', null, h('b', null, 'Chưa đủ thông tin để lập hợp đồng. Bổ sung rồi mở lại hộp thoại này:'),
+          h('ul', { style: 'margin:6px 0 0;padding-left:18px' }, ...missing.map((m) => h('li', null, m)))))] : []));
+    } catch { /* lỗi thật sẽ hiện khi bấm Lập hợp đồng */ }
+  };
+  room.onChange(() => { syncBooking(); const r = roomInfo(); form.setRoom(r ? { price: r.price, deposit: r.deposit } : null); void checkMissing(); });
+  tenant.onChange(() => { syncBooking(); form.refresh(); void checkMissing(); });
   syncBooking();
-  form.top.append(...(bookingError ? [bookingError] : []),
+  form.top.append(...(bookingError ? [bookingError] : []), missingBox,
     h('div', { class: 'cf-row' }, field('Phòng', room.root), field('Người thuê', tenant.root)),
     h('div', { class: 'cf-row' }, template.root, field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc')));
   d.body.append(err, form.root);

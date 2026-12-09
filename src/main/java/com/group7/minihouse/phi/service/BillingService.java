@@ -235,7 +235,38 @@ public class BillingService {
                 issues.add(new Issue(c.getRoom().getRoomCode(), "Chỉ số chưa xác nhận"));
             }
         }
+        addUtilityBillWarning(p, issues);
         return issues;
+    }
+
+    /** Thông tư 60/2025/TT-BCT Điều 12 khoản 5: tổng tiền điện chủ trọ thu không được vượt hóa đơn của điện lực. */
+    private void addUtilityBillWarning(MonthlyBillingPeriod p, List<Issue> issues) {
+        if (p.getUtilityProviderBill() == null) {
+            return;
+        }
+        BigDecimal collected = feeRepo.findByPeriod(p.getBillingPeriodId()).stream()
+                .map(f -> f.getElectricAmount() == null ? BigDecimal.ZERO : f.getElectricAmount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (collected.compareTo(p.getUtilityProviderBill()) > 0) {
+            issues.add(new Issue(null, "Tổng tiền điện thu của các phòng (" + collected.toBigInteger() + " ₫) lớn hơn hóa đơn điện lực ("
+                    + p.getUtilityProviderBill().toBigInteger() + " ₫). Theo Thông tư 60/2025 chủ trọ không được thu vượt hóa đơn điện lực. "
+                    + "Cách sửa: kiểm tra lại đơn giá điện trong hợp đồng hoặc chỉ số công tơ, rồi bấm Tính lại."));
+        }
+    }
+
+    /** Nhập (hoặc xóa) tổng tiền trên hóa đơn điện lực của kỳ để đối chiếu với tiền điện đã thu. Chỉ sửa được khi kỳ còn nháp. */
+    @Transactional
+    public PeriodResponse setUtilityProviderBill(Integer periodId, BigDecimal amount, Integer actorId, String ip) {
+        MonthlyBillingPeriod p = period(periodId);
+        lockPeriodForChanges(p);
+        requireDraft(p);
+        if (amount != null && (amount.signum() < 0 || amount.stripTrailingZeros().scale() > 2)) {
+            throw bad("Tổng hóa đơn điện lực phải là số tiền từ 0 trở lên, tối đa 2 chữ số thập phân. Hãy nhập lại số ở hóa đơn của điện lực.");
+        }
+        p.setUtilityProviderBill(amount);
+        audit(actorId, "SET_UTILITY_BILL", "Nhap hoa don dien luc ky " + p.getMonthYear() + ": " + amount, ip);
+        List<CalculatedMonthlyFee> fees = feeRepo.findByPeriod(periodId);
+        return toResponse(p, fees.size(), sum(fees));
     }
 
     // ------------------------------------------------------------------ UC68-73: tinh tien
@@ -1520,7 +1551,7 @@ public class BillingService {
                 p.getStatus(), p.getCreationDate(), rooms, total, p.getRentBillingMode(), meterMonth.toString(),
                 "Tiền phòng tháng " + month.format(MONTH_LABEL) + (advance ? " (trả trước)" : ""),
                 "Điện nước tháng " + p.getRentBillingMode().utilityMonth(month).format(MONTH_LABEL),
-                !meterMonth.equals(p.getRentBillingMode().utilityMonth(month)));
+                !meterMonth.equals(p.getRentBillingMode().utilityMonth(month)), p.getUtilityProviderBill());
     }
 
     private FeeResponse toResponse(CalculatedMonthlyFee f, boolean withItems) {

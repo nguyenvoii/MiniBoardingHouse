@@ -27,7 +27,10 @@ public final class BillingDtos {
     public record PeriodResponse(Integer billingPeriodId, Integer propertyId, String monthYear, String status,
                                  LocalDateTime creationDate, long roomCount, BigDecimal totalAmount,
                                  RentBillingMode rentBillingMode, String utilityReadingMonth, String rentPeriod,
-                                 String utilityPeriod, boolean needsRecalculation) {}
+                                 String utilityPeriod, boolean needsRecalculation, BigDecimal utilityProviderBill) {}
+
+    /** amount null = xóa số đã nhập. */
+    public record UtilityBillRequest(BigDecimal amount) {}
 
     /** Hop dong co hieu luc trong thang (UC66). */
     public record EligibleContract(Integer contractId, Integer roomId, String roomCode, Integer tenantId,

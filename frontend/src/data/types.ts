@@ -8,6 +8,7 @@ export interface Dashboard {
 export interface Period {
   billingPeriodId: number; propertyId: number; monthYear: string; status: string; creationDate: string; roomCount: number; totalAmount: number;
   rentBillingMode: 'ARREARS' | 'ADVANCE'; utilityReadingMonth: string; rentPeriod: string; utilityPeriod: string; needsRecalculation: boolean;
+  utilityProviderBill: number | null;
 }
 export interface EligibleContract { contractId: number; roomId: number; roomCode: string; tenantId: number; tenantName: string; contractStatus: string }
 export interface Issue { roomCode: string | null; message: string }

@@ -156,3 +156,31 @@ Chỉ ghi các quy tắc có bằng chứng từ code, SQL, tài liệu nghiệp
 - Ngưỡng số lượng bản ghi để chuyển select nhỏ sang search/autocomplete/pagination.
 - Có bắt buộc tìm kiếm tiếng Việt không dấu trên mọi màn hình hay chỉ các màn hình có danh sách lớn.
 - Chính sách xử lý khi người dùng refresh sau một phần thao tác nhưng request trước đó đang pending.
+
+## Hợp đồng theo mẫu 9 Điều (10/12/2026)
+
+- Hợp đồng ghi đơn giá điện, đơn giá nước (đ/kWh, đ/m³) và số ngày báo trước khi tăng giá (mặc định 30). Hợp đồng mới tự lấy giá từ bảng giá hiện hành của khu; hợp đồng lập trước patch 32 để trống giá thì tính tiền theo bảng giá khu như cũ. Nguồn: `ContractService.create()`, `ContractPricing.electricOn/waterOn`.
+- Giá điện nước áp dụng theo thứ tự: phụ lục đổi giá đã ký (mới nhất có ghi giá đó), giá ghi trên hợp đồng, bảng giá của khu. Tính tiền hàng tháng, tất toán trả phòng dùng chung thứ tự này. Phụ lục đổi giá có thể kèm giá điện, nước mới.
+- Gửi hợp đồng cho khách cần đơn giá điện và đơn giá nước lớn hơn 0 (không còn chỉ cần có chữ ở ô điều khoản). Mọi mục còn thiếu hiện kèm chỗ sửa (`ContractCompleteness.withHints`).
+- Tờ hợp đồng (PDF và khung xem trước trên form) dựng từ cùng một nguồn `ContractDocumentBuilder`: Quốc hiệu, Bên A, Bên B, Điều 1-5 từ dữ liệu hợp đồng, Điều 6-7 từ mẫu hợp đồng (mẫu cũ không có "Điều" được gói vào Điều 6), Điều thi hành, Thỏa thuận khác, khối chữ ký hai bên.
+- Điều 5 nêu nghĩa vụ đăng ký tạm trú của Bên B trong 30 ngày, trách nhiệm phối hợp của Bên A, và mỗi bên chịu trách nhiệm về nghĩa vụ của mình (Luật Cư trú 2020).
+- Mẫu "Hợp đồng thuê phòng trọ (mẫu 9 Điều)" do patch 33 thêm và đặt mặc định cho khu đã có mẫu; mẫu cũ giữ nguyên. Câu chữ là bản tham khảo, cần người am hiểu pháp lý xem lại trước khi dùng thật.
+- Form lập hợp đồng có xem trước bên phải (`POST /api/contracts/preview`, không ghi DB, thiếu thông tin thì in dòng chấm), cọc nhanh 1, 2, 3 tháng hoặc không cọc, công tắc "đã nhận đủ cọc lúc ký" (lập phiếu thu cọc ngay sau khi lập hợp đồng), chỉ số công tơ bàn giao (tùy chọn), tóm tắt tiền tháng đầu theo số ngày lẻ.
+
+## Giữ chỗ và cọc (Điều 328 Bộ luật Dân sự)
+
+- Một phòng chỉ nhận cọc của một yêu cầu giữ chỗ còn hiệu lực (chờ duyệt hoặc đã duyệt) tại một thời điểm; yêu cầu thứ hai vẫn gửi được nhưng chưa nhận cọc cho đến khi yêu cầu trước được duyệt hoặc từ chối. Nguồn: `BookingRequestService.requireNoCompetingDeposit`.
+- Hủy hoặc từ chối yêu cầu đã nhận cọc bắt buộc chọn cách xử lý: hoàn lại, tịch thu (chỉ khi hủy, khách bỏ), hoặc hoàn kèm khoản tương đương (chủ trọ hủy/từ chối). Hệ thống chỉ ghi kết cục (`deposit_outcome`), chưa tự chi tiền.
+- CCCD người ở cùng vẫn không bắt buộc; đã nhập thì phải đúng 9 hoặc 12 chữ số, không trùng người ở cùng khác đang ở và không trùng khách thuê đang có hợp đồng.
+
+## Kỳ tính tiền và điện nước
+
+- Kỳ tính tiền chỉ lập và duyệt cho tháng hiện tại hoặc các tháng trước; khu thu tiền phòng trả trước được thêm tháng kế tiếp. Nguồn: `BillingService.requireMonthReached`.
+- Duyệt kỳ khi còn phòng thiếu chỉ số bị chặn hoàn toàn trên giao diện (không còn nút "Vẫn duyệt"). Phòng không dùng điện nước thì ghi chỉ số mới bằng chỉ số cũ.
+- Màn nhập chỉ số khi số mới nhỏ hơn số cũ báo cách xử lý và có nút "Ghi thay công tơ".
+- Có thể nhập tổng tiền trên hóa đơn của điện lực cho kỳ nháp; nếu tổng tiền điện thu của các phòng vượt số này thì mục "Cần xem lại" cảnh báo (Thông tư 60/2025/TT-BCT Điều 12 khoản 5). Tùy chọn "chia chi phí chung" chỉ áp dụng cho điện nước dùng chung, không áp dụng cho điện nước trong phòng.
+
+## Cần xác nhận / chưa làm
+
+- Xem trước giá điện nước từng hợp đồng ở lưới nhập chỉ số nhanh: lưới vẫn hiện thành tiền theo bảng giá khu.
+- Kịch bản thay công tơ giữa kỳ (cộng phần công tơ cũ và công tơ mới) chưa kiểm bằng dữ liệu thật.
