@@ -40,6 +40,7 @@ GO
 :r patch_30_short_stay.sql
 :r patch_31_default_utility_terms.sql
 :r patch_32_contract_utility_prices.sql
+:r patch_33_contract_template_9_dieu.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -137,6 +138,10 @@ FROM (VALUES
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)
+UNION ALL
+SELECT '33', 'contract_templates', 'thieu mau Hop dong thue phong tro (mau 9 Dieu)'
+WHERE EXISTS (SELECT 1 FROM contract_templates)
+    AND NOT EXISTS (SELECT 1 FROM contract_templates WHERE template_name = N'Hợp đồng thuê phòng trọ (mẫu 9 Điều)')
 UNION ALL
 SELECT '05', 'incident_categories', 'thieu nhom su co INCIDENT (can >= 7)'
 WHERE (SELECT COUNT(*) FROM incident_categories WHERE category_type = 'INCIDENT') < 7

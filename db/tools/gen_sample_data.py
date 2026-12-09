@@ -13,6 +13,7 @@ Sửa schema thì chỉnh lại script này rồi sinh lại.
 import datetime as dt
 import os
 import random
+import re
 import sys
 import unicodedata
 import uuid
@@ -323,9 +324,14 @@ TERMS_STD = ("1. Bên A cho Bên B thuê phòng đúng mã phòng ghi trong hợ
              "không sửa chữa phòng khi chưa báo chủ trọ.\n6. Báo trước 30 ngày khi muốn trả phòng.")
 TERMS_LONG = TERMS_STD + "\n7. Hợp đồng 24 tháng: giá thuê giữ nguyên 12 tháng đầu, điều chỉnh tối đa 5% từ tháng 13 và báo trước 60 ngày."
 TERMS_SHARE = TERMS_STD + "\n7. Phòng ở ghép: Bên B đứng tên chịu trách nhiệm khai báo đầy đủ người ở cùng và đăng ký tạm trú trong 30 ngày."
-T_STD = templates.add(template_name="Hợp đồng thuê phòng trọ tiêu chuẩn", terms_content=TERMS_STD, is_default=True)
+T_STD = templates.add(template_name="Hợp đồng thuê phòng trọ tiêu chuẩn", terms_content=TERMS_STD, is_default=False)
 T_LONG = templates.add(template_name="Hợp đồng thuê dài hạn 24 tháng", terms_content=TERMS_LONG, is_default=False)
 T_SHARE = templates.add(template_name="Hợp đồng phòng ở ghép", terms_content=TERMS_SHARE, is_default=False)
+# Mẫu 9 Điều (mặc định cho hợp đồng mới): lấy nội dung từ patch 33 để hai nơi luôn giống nhau.
+_p33 = open(os.path.join(DB, "patch_33_contract_template_9_dieu.sql"), encoding="utf-8").read()
+_p33_pieces = re.findall(r"N'((?:[^']|'')*)'", _p33.split("INSERT INTO dbo.contract_templates")[1])[1:]
+TERMS_9 = "\n".join(piece.replace("''", "'") for piece in _p33_pieces)
+T_9 = templates.add(template_name="Hợp đồng thuê phòng trọ (mẫu 9 Điều)", terms_content=TERMS_9, is_default=True)
 
 # ------------------------------------------------------------------ hợp đồng: bảng nguồn
 # (phòng, bắt đầu, số tháng, trạng thái, hạn đóng, giá riêng hoặc None, đã ký, mẫu)

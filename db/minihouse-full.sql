@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 31 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 33 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -244,6 +244,9 @@ CREATE TABLE [booking_requests] (
     [status] NVARCHAR(20) NOT NULL DEFAULT 'PENDING' 
         CHECK ([status] IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED')),
     [rejection_reason] NVARCHAR(255) NULL,
+    [deposit_outcome] VARCHAR(25) NULL, -- REFUNDED, FORFEITED, REFUNDED_WITH_PENALTY
+    [deposit_outcome_note] NVARCHAR(255) NULL,
+    [deposit_outcome_at] DATETIME2 NULL,
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
 
@@ -290,6 +293,11 @@ CREATE TABLE [rental_contracts] (
     [late_fee_per_day] DECIMAL(18,2) DEFAULT 0,
     [electric_terms] NVARCHAR(255) NULL,
     [water_terms] NVARCHAR(255) NULL,
+    [electric_unit_price] DECIMAL(18,2) NULL, -- trống = dùng bảng giá của khu
+    [water_unit_price] DECIMAL(18,2) NULL,
+    [rent_increase_notice_days] INT NOT NULL CONSTRAINT DF_rental_contracts_notice_days DEFAULT 30,
+    [handover_electric_meter] INT NULL,
+    [handover_water_meter] INT NULL,
     [service_terms] NVARCHAR(255) NULL,
     [deposit_refund_conditions] NVARCHAR(MAX) NULL,
     [digital_signature_url] NVARCHAR(500) NULL,
@@ -337,6 +345,8 @@ CREATE TABLE [contract_addenda] (
     [type] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_addenda_type CHECK ([type] IN ('EXTENSION', 'PRICE', 'OTHER')),
     [new_end_date] DATE NULL,
     [new_monthly_rent] DECIMAL(18,2) NULL,
+    [new_electric_price] DECIMAL(18,2) NULL,
+    [new_water_price] DECIMAL(18,2) NULL,
     [effective_from] DATE NULL,
     [note] NVARCHAR(500) NULL,
     [status] VARCHAR(25) NOT NULL CONSTRAINT CK_contract_addenda_status CHECK ([status] IN (
@@ -548,7 +558,8 @@ CREATE TABLE [monthly_billing_periods] (
         CONSTRAINT CK_monthly_billing_periods_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
     [creation_date] DATETIME2 NOT NULL DEFAULT GETDATE(),
     [status] NVARCHAR(20) NOT NULL DEFAULT 'DRAFT' 
-        CHECK ([status] IN ('DRAFT', 'APPROVED', 'PUBLISHED', 'CLOSED'))
+        CHECK ([status] IN ('DRAFT', 'APPROVED', 'PUBLISHED', 'CLOSED')),
+    [utility_provider_bill] DECIMAL(18,2) NULL -- tổng hóa đơn điện lực của kỳ (tùy chọn)
 );
 
 -- 31. Bảng tính tiền tổng hợp từng phòng trong kỳ
@@ -1068,7 +1079,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 31), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 33), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -2176,6 +2187,125 @@ END CATCH;
 GO
 GO
 
+-- ---- patch_32_contract_utility_prices.sql
+-- Hợp đồng ghi đơn giá điện nước, số ngày báo trước khi tăng giá, chỉ số bàn giao; phụ lục đổi giá điện nước;
+-- kết cục tiền cọc giữ chỗ; tổng hóa đơn điện lực của kỳ tính tiền. Chạy lại an toàn nhiều lần.
+-- Hợp đồng đã có giữ nguyên: cột đơn giá để trống thì tính tiền theo bảng giá của khu như trước.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    -- Hợp đồng
+    IF COL_LENGTH(N'dbo.rental_contracts', N'electric_unit_price') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD electric_unit_price DECIMAL(18,2) NULL;
+    IF COL_LENGTH(N'dbo.rental_contracts', N'water_unit_price') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD water_unit_price DECIMAL(18,2) NULL;
+    IF COL_LENGTH(N'dbo.rental_contracts', N'rent_increase_notice_days') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD rent_increase_notice_days INT NOT NULL
+            CONSTRAINT DF_rental_contracts_notice_days DEFAULT 30;
+    IF COL_LENGTH(N'dbo.rental_contracts', N'handover_electric_meter') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD handover_electric_meter INT NULL;
+    IF COL_LENGTH(N'dbo.rental_contracts', N'handover_water_meter') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD handover_water_meter INT NULL;
+
+    -- Phụ lục đổi giá có thể kèm giá điện nước mới
+    IF COL_LENGTH(N'dbo.contract_addenda', N'new_electric_price') IS NULL
+        ALTER TABLE dbo.contract_addenda ADD new_electric_price DECIMAL(18,2) NULL;
+    IF COL_LENGTH(N'dbo.contract_addenda', N'new_water_price') IS NULL
+        ALTER TABLE dbo.contract_addenda ADD new_water_price DECIMAL(18,2) NULL;
+
+    -- Kết cục tiền cọc khi hủy hoặc từ chối giữ chỗ
+    IF COL_LENGTH(N'dbo.booking_requests', N'deposit_outcome') IS NULL
+        ALTER TABLE dbo.booking_requests ADD deposit_outcome VARCHAR(25) NULL;
+    IF COL_LENGTH(N'dbo.booking_requests', N'deposit_outcome_note') IS NULL
+        ALTER TABLE dbo.booking_requests ADD deposit_outcome_note NVARCHAR(255) NULL;
+    IF COL_LENGTH(N'dbo.booking_requests', N'deposit_outcome_at') IS NULL
+        ALTER TABLE dbo.booking_requests ADD deposit_outcome_at DATETIME2 NULL;
+
+    -- Tổng tiền trên hóa đơn của điện lực trong kỳ (tùy chọn, để đối chiếu với tiền điện đã thu)
+    IF COL_LENGTH(N'dbo.monthly_billing_periods', N'utility_provider_bill') IS NULL
+        ALTER TABLE dbo.monthly_billing_periods ADD utility_provider_bill DECIMAL(18,2) NULL;
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+
+-- Ràng buộc đặt sau khi cột đã tồn tại (batch riêng để tên cột được biên dịch lại)
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_rental_contracts_utility_prices')
+    ALTER TABLE dbo.rental_contracts ADD CONSTRAINT CK_rental_contracts_utility_prices CHECK (
+        (electric_unit_price IS NULL OR electric_unit_price > 0)
+        AND (water_unit_price IS NULL OR water_unit_price > 0)
+        AND rent_increase_notice_days BETWEEN 0 AND 365
+        AND (handover_electric_meter IS NULL OR handover_electric_meter >= 0)
+        AND (handover_water_meter IS NULL OR handover_water_meter >= 0));
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_booking_requests_deposit_outcome')
+    ALTER TABLE dbo.booking_requests ADD CONSTRAINT CK_booking_requests_deposit_outcome CHECK (
+        deposit_outcome IS NULL OR deposit_outcome IN ('REFUNDED', 'FORFEITED', 'REFUNDED_WITH_PENALTY'));
+GO
+GO
+
+-- ---- patch_33_contract_template_9_dieu.sql
+-- Mẫu hợp đồng theo 9 Điều: thêm mẫu "Hợp đồng thuê phòng trọ (mẫu 9 Điều)" (Điều 6 và 7: quyền, nghĩa vụ hai bên)
+-- và đặt làm mẫu mặc định cho hợp đồng mới. Các mẫu cũ giữ nguyên, hợp đồng đã lập không đổi; chủ trọ vẫn chọn lại
+-- mẫu cũ được ở nút "Mẫu hợp đồng". Chạy lại an toàn (đã có mẫu này thì không làm gì).
+-- Câu chữ là bản tham khảo cho đồ án, nên nhờ người am hiểu pháp lý xem lại trước khi dùng thật.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    -- Database trống (chưa có mẫu nào) thì bỏ qua: bộ dữ liệu nền/mẫu tự nạp mẫu của nó.
+    IF EXISTS (SELECT 1 FROM dbo.contract_templates)
+        AND NOT EXISTS (SELECT 1 FROM dbo.contract_templates WHERE template_name = N'Hợp đồng thuê phòng trọ (mẫu 9 Điều)')
+    BEGIN
+        UPDATE dbo.contract_templates SET is_default = 0 WHERE is_default = 1;
+
+        INSERT INTO dbo.contract_templates (template_name, terms_content, is_default)
+        VALUES (N'Hợp đồng thuê phòng trọ (mẫu 9 Điều)',
+            N'Điều 6. Quyền và nghĩa vụ của Bên A' + NCHAR(13) + NCHAR(10)
+            + N'6.1. Bên A có quyền: yêu cầu Bên B thanh toán đầy đủ, đúng hạn tiền thuê và các khoản phí đã thỏa thuận; yêu cầu Bên B giữ gìn tài sản và bồi thường thiệt hại do lỗi của Bên B; kiểm tra tình trạng phòng định kỳ mỗi tháng một lần, báo trước cho Bên B ít nhất 24 giờ (trừ trường hợp khẩn cấp); đơn phương chấm dứt hợp đồng khi Bên B vi phạm nghiêm trọng nghĩa vụ đã được nhắc nhở bằng văn bản mà không khắc phục.' + NCHAR(13) + NCHAR(10)
+            + N'6.2. Bên A có nghĩa vụ: giao phòng đúng thời hạn và đúng hiện trạng đã thỏa thuận; bảo đảm Bên B sử dụng phòng ổn định trong thời hạn thuê; sửa chữa kịp thời các hư hỏng không do lỗi của Bên B; phối hợp, hỗ trợ Bên B thực hiện thủ tục đăng ký tạm trú và thực hiện thông báo lưu trú theo quy định.' + NCHAR(13) + NCHAR(10)
+            + N'6.3. Chi phí sửa chữa: hư hỏng do hao mòn tự nhiên hoặc thiết bị cũ thì Bên A chịu; hư hỏng do Bên B gây ra thì Bên B chịu. Khoản Bên B chịu được Bên A xác nhận rồi cộng vào hóa đơn tháng.' + NCHAR(13) + NCHAR(10)
+            + N'Điều 7. Quyền và nghĩa vụ của Bên B' + NCHAR(13) + NCHAR(10)
+            + N'7.1. Bên B có quyền: nhận bàn giao phòng và tài sản đúng thỏa thuận; sử dụng phòng làm nơi ở ổn định trong thời hạn thuê; yêu cầu Bên A sửa chữa kịp thời các hư hỏng không do lỗi của mình; không phải bồi thường phần hao mòn do sử dụng bình thường.' + NCHAR(13) + NCHAR(10)
+            + N'7.2. Bên B có nghĩa vụ: thanh toán đầy đủ, đúng hạn tiền thuê và các khoản phí; giữ gìn tài sản và vệ sinh phòng; không tự ý sửa chữa, cải tạo hoặc lắp thêm thiết bị ảnh hưởng đến kết cấu phòng khi chưa được Bên A đồng ý; chấp hành nội quy, quy định về an ninh trật tự, phòng cháy chữa cháy và cư trú; không dùng phòng vào việc trái pháp luật hoặc chứa chất cấm, chất cháy nổ; bồi thường thiệt hại do sử dụng sai cách; trả phòng đúng hạn, đúng hiện trạng khi hợp đồng chấm dứt.' + NCHAR(13) + NCHAR(10)
+            + N'7.3. Khi muốn trả phòng trước thời hạn hoặc không tiếp tục thuê, Bên B báo trước cho Bên A ít nhất 30 ngày.',
+            1);
+    END;
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF XACT_STATE() <> 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
+GO
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -2273,7 +2403,7 @@ GO
 
 -- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql, patch 01 đến 31 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, patch 01 đến 33 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). 36 phòng, 46 khách, 36 hợp đồng
@@ -2583,7 +2713,7 @@ BEGIN
     (177, 36, N'Bình nóng lạnh Ariston 20L', 1, N'Mới / Hoạt động tốt', NULL),
     (178, 36, N'Máy lạnh Inverter 1.5 HP', 1, N'Mới / Hoạt động tốt', N'Kèm remote');
     SET IDENTITY_INSERT [room_furnishings] OFF;
-    -- contract_templates: 3 dòng
+    -- contract_templates: 4 dòng
     SET IDENTITY_INSERT [contract_templates] ON;
     INSERT INTO [contract_templates] ([template_id], [template_name], [terms_content], [is_default]) VALUES
     (1, N'Hợp đồng thuê phòng trọ tiêu chuẩn', N'1. Bên A cho Bên B thuê phòng đúng mã phòng ghi trong hợp đồng, thời hạn theo hợp đồng.
@@ -2591,7 +2721,7 @@ BEGIN
     3. Tiền phòng trả hằng tháng trước hạn ghi trong hợp đồng; trễ hạn phạt theo ngày.
     4. Điện nước tính theo công tơ riêng, dịch vụ chung theo bảng giá của khu trọ.
     5. Không nuôi thú cưng, không gây ồn sau 22 giờ, không sửa chữa phòng khi chưa báo chủ trọ.
-    6. Báo trước 30 ngày khi muốn trả phòng.', 1),
+    6. Báo trước 30 ngày khi muốn trả phòng.', 0),
     (2, N'Hợp đồng thuê dài hạn 24 tháng', N'1. Bên A cho Bên B thuê phòng đúng mã phòng ghi trong hợp đồng, thời hạn theo hợp đồng.
     2. Bên B đặt cọc một tháng tiền phòng, hoàn lại khi trả phòng sau khi trừ công nợ và hư hỏng.
     3. Tiền phòng trả hằng tháng trước hạn ghi trong hợp đồng; trễ hạn phạt theo ngày.
@@ -2605,7 +2735,15 @@ BEGIN
     4. Điện nước tính theo công tơ riêng, dịch vụ chung theo bảng giá của khu trọ.
     5. Không nuôi thú cưng, không gây ồn sau 22 giờ, không sửa chữa phòng khi chưa báo chủ trọ.
     6. Báo trước 30 ngày khi muốn trả phòng.
-    7. Phòng ở ghép: Bên B đứng tên chịu trách nhiệm khai báo đầy đủ người ở cùng và đăng ký tạm trú trong 30 ngày.', 0);
+    7. Phòng ở ghép: Bên B đứng tên chịu trách nhiệm khai báo đầy đủ người ở cùng và đăng ký tạm trú trong 30 ngày.', 0),
+    (4, N'Hợp đồng thuê phòng trọ (mẫu 9 Điều)', N'Điều 6. Quyền và nghĩa vụ của Bên A
+    6.1. Bên A có quyền: yêu cầu Bên B thanh toán đầy đủ, đúng hạn tiền thuê và các khoản phí đã thỏa thuận; yêu cầu Bên B giữ gìn tài sản và bồi thường thiệt hại do lỗi của Bên B; kiểm tra tình trạng phòng định kỳ mỗi tháng một lần, báo trước cho Bên B ít nhất 24 giờ (trừ trường hợp khẩn cấp); đơn phương chấm dứt hợp đồng khi Bên B vi phạm nghiêm trọng nghĩa vụ đã được nhắc nhở bằng văn bản mà không khắc phục.
+    6.2. Bên A có nghĩa vụ: giao phòng đúng thời hạn và đúng hiện trạng đã thỏa thuận; bảo đảm Bên B sử dụng phòng ổn định trong thời hạn thuê; sửa chữa kịp thời các hư hỏng không do lỗi của Bên B; phối hợp, hỗ trợ Bên B thực hiện thủ tục đăng ký tạm trú và thực hiện thông báo lưu trú theo quy định.
+    6.3. Chi phí sửa chữa: hư hỏng do hao mòn tự nhiên hoặc thiết bị cũ thì Bên A chịu; hư hỏng do Bên B gây ra thì Bên B chịu. Khoản Bên B chịu được Bên A xác nhận rồi cộng vào hóa đơn tháng.
+    Điều 7. Quyền và nghĩa vụ của Bên B
+    7.1. Bên B có quyền: nhận bàn giao phòng và tài sản đúng thỏa thuận; sử dụng phòng làm nơi ở ổn định trong thời hạn thuê; yêu cầu Bên A sửa chữa kịp thời các hư hỏng không do lỗi của mình; không phải bồi thường phần hao mòn do sử dụng bình thường.
+    7.2. Bên B có nghĩa vụ: thanh toán đầy đủ, đúng hạn tiền thuê và các khoản phí; giữ gìn tài sản và vệ sinh phòng; không tự ý sửa chữa, cải tạo hoặc lắp thêm thiết bị ảnh hưởng đến kết cấu phòng khi chưa được Bên A đồng ý; chấp hành nội quy, quy định về an ninh trật tự, phòng cháy chữa cháy và cư trú; không dùng phòng vào việc trái pháp luật hoặc chứa chất cấm, chất cháy nổ; bồi thường thiệt hại do sử dụng sai cách; trả phòng đúng hạn, đúng hiện trạng khi hợp đồng chấm dứt.
+    7.3. Khi muốn trả phòng trước thời hạn hoặc không tiếp tục thuê, Bên B báo trước cho Bên A ít nhất 30 ngày.', 1);
     SET IDENTITY_INSERT [contract_templates] OFF;
     -- tenants: 46 dòng
     SET IDENTITY_INSERT [tenants] ON;

@@ -1,6 +1,6 @@
 ﻿-- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql, patch 01 đến 31 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, patch 01 đến 33 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). 36 phòng, 46 khách, 36 hợp đồng
@@ -310,7 +310,7 @@ BEGIN
     (177, 36, N'Bình nóng lạnh Ariston 20L', 1, N'Mới / Hoạt động tốt', NULL),
     (178, 36, N'Máy lạnh Inverter 1.5 HP', 1, N'Mới / Hoạt động tốt', N'Kèm remote');
     SET IDENTITY_INSERT [room_furnishings] OFF;
-    -- contract_templates: 3 dòng
+    -- contract_templates: 4 dòng
     SET IDENTITY_INSERT [contract_templates] ON;
     INSERT INTO [contract_templates] ([template_id], [template_name], [terms_content], [is_default]) VALUES
     (1, N'Hợp đồng thuê phòng trọ tiêu chuẩn', N'1. Bên A cho Bên B thuê phòng đúng mã phòng ghi trong hợp đồng, thời hạn theo hợp đồng.
@@ -318,7 +318,7 @@ BEGIN
     3. Tiền phòng trả hằng tháng trước hạn ghi trong hợp đồng; trễ hạn phạt theo ngày.
     4. Điện nước tính theo công tơ riêng, dịch vụ chung theo bảng giá của khu trọ.
     5. Không nuôi thú cưng, không gây ồn sau 22 giờ, không sửa chữa phòng khi chưa báo chủ trọ.
-    6. Báo trước 30 ngày khi muốn trả phòng.', 1),
+    6. Báo trước 30 ngày khi muốn trả phòng.', 0),
     (2, N'Hợp đồng thuê dài hạn 24 tháng', N'1. Bên A cho Bên B thuê phòng đúng mã phòng ghi trong hợp đồng, thời hạn theo hợp đồng.
     2. Bên B đặt cọc một tháng tiền phòng, hoàn lại khi trả phòng sau khi trừ công nợ và hư hỏng.
     3. Tiền phòng trả hằng tháng trước hạn ghi trong hợp đồng; trễ hạn phạt theo ngày.
@@ -332,7 +332,15 @@ BEGIN
     4. Điện nước tính theo công tơ riêng, dịch vụ chung theo bảng giá của khu trọ.
     5. Không nuôi thú cưng, không gây ồn sau 22 giờ, không sửa chữa phòng khi chưa báo chủ trọ.
     6. Báo trước 30 ngày khi muốn trả phòng.
-    7. Phòng ở ghép: Bên B đứng tên chịu trách nhiệm khai báo đầy đủ người ở cùng và đăng ký tạm trú trong 30 ngày.', 0);
+    7. Phòng ở ghép: Bên B đứng tên chịu trách nhiệm khai báo đầy đủ người ở cùng và đăng ký tạm trú trong 30 ngày.', 0),
+    (4, N'Hợp đồng thuê phòng trọ (mẫu 9 Điều)', N'Điều 6. Quyền và nghĩa vụ của Bên A
+    6.1. Bên A có quyền: yêu cầu Bên B thanh toán đầy đủ, đúng hạn tiền thuê và các khoản phí đã thỏa thuận; yêu cầu Bên B giữ gìn tài sản và bồi thường thiệt hại do lỗi của Bên B; kiểm tra tình trạng phòng định kỳ mỗi tháng một lần, báo trước cho Bên B ít nhất 24 giờ (trừ trường hợp khẩn cấp); đơn phương chấm dứt hợp đồng khi Bên B vi phạm nghiêm trọng nghĩa vụ đã được nhắc nhở bằng văn bản mà không khắc phục.
+    6.2. Bên A có nghĩa vụ: giao phòng đúng thời hạn và đúng hiện trạng đã thỏa thuận; bảo đảm Bên B sử dụng phòng ổn định trong thời hạn thuê; sửa chữa kịp thời các hư hỏng không do lỗi của Bên B; phối hợp, hỗ trợ Bên B thực hiện thủ tục đăng ký tạm trú và thực hiện thông báo lưu trú theo quy định.
+    6.3. Chi phí sửa chữa: hư hỏng do hao mòn tự nhiên hoặc thiết bị cũ thì Bên A chịu; hư hỏng do Bên B gây ra thì Bên B chịu. Khoản Bên B chịu được Bên A xác nhận rồi cộng vào hóa đơn tháng.
+    Điều 7. Quyền và nghĩa vụ của Bên B
+    7.1. Bên B có quyền: nhận bàn giao phòng và tài sản đúng thỏa thuận; sử dụng phòng làm nơi ở ổn định trong thời hạn thuê; yêu cầu Bên A sửa chữa kịp thời các hư hỏng không do lỗi của mình; không phải bồi thường phần hao mòn do sử dụng bình thường.
+    7.2. Bên B có nghĩa vụ: thanh toán đầy đủ, đúng hạn tiền thuê và các khoản phí; giữ gìn tài sản và vệ sinh phòng; không tự ý sửa chữa, cải tạo hoặc lắp thêm thiết bị ảnh hưởng đến kết cấu phòng khi chưa được Bên A đồng ý; chấp hành nội quy, quy định về an ninh trật tự, phòng cháy chữa cháy và cư trú; không dùng phòng vào việc trái pháp luật hoặc chứa chất cấm, chất cháy nổ; bồi thường thiệt hại do sử dụng sai cách; trả phòng đúng hạn, đúng hiện trạng khi hợp đồng chấm dứt.
+    7.3. Khi muốn trả phòng trước thời hạn hoặc không tiếp tục thuê, Bên B báo trước cho Bên A ít nhất 30 ngày.', 1);
     SET IDENTITY_INSERT [contract_templates] OFF;
     -- tenants: 46 dòng
     SET IDENTITY_INSERT [tenants] ON;
