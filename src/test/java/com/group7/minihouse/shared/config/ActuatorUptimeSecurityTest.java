@@ -16,7 +16,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** Uptime mo cong khai de kiem tra song/chet; cac metrics khac van can token. Test chi kiem luat bao mat (khong co endpoint that nen qua cua = 404). */
-@WebMvcTest(controllers = PingController.class)
+@WebMvcTest(controllers = {PingController.class, com.group7.minihouse.shared.controller.HealthController.class})
 @Import({SecurityConfig.class, JwtService.class, GlobalExceptionHandler.class})
 @TestPropertySource(properties = {
         "app.security.enabled=true",
@@ -25,6 +25,14 @@ class ActuatorUptimeSecurityTest {
 
     @Autowired MockMvc mvc;
     @MockBean UserStatusChecker statusChecker;
+
+    @Test
+    void healthIsPublicAndHasTheAgreedJsonShape() throws Exception {
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.status").value("UP"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.components.jvm.status").value("UP"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.components.memory.usagePercent").isNumber());
+    }
 
     @Test
     void uptimeIsPublicButOtherMetricsNeedToken() throws Exception {
