@@ -352,6 +352,64 @@ class ChiServicesTest {
     }
 
     @Test
+    void huyHoacTuChoiGiuChoDaNhanCocPhaiChonCachXuLyCoc() {
+        BookingRequestRepository repo = mock(BookingRequestRepository.class);
+        BookingRequest b = booking("APPROVED");
+        b.setRoom(room(1));
+        b.setDepositPaid(new BigDecimal("2000000"));
+        when(repo.findById(1)).thenReturn(Optional.of(b));
+        BookingRequestService s = bookingService(repo);
+
+        BusinessException missing = assertThrows(BusinessException.class, () -> s.cancel(1, null, null));
+        assertEquals(HttpStatus.BAD_REQUEST, missing.getStatus());
+        assertTrue(missing.getMessage().contains("đã nhận cọc 2000000"), missing.getMessage());
+        assertEquals("APPROVED", b.getStatus()); // chưa chọn thì chưa đổi gì
+
+        var cancelled = s.cancel(1, "FORFEITED", "  Khách bỏ  ");
+        assertEquals("CANCELLED", cancelled.getStatus());
+        assertEquals("FORFEITED", cancelled.getDepositOutcome());
+        assertEquals("Khách bỏ", cancelled.getDepositOutcomeNote());
+    }
+
+    @Test
+    void chuTroTuChoiKhongDuocTichThuCocCuaKhach() {
+        BookingRequestRepository repo = mock(BookingRequestRepository.class);
+        BookingRequest b = booking("PENDING");
+        b.setRoom(room(1));
+        b.setDepositPaid(new BigDecimal("1000000"));
+        when(repo.findById(1)).thenReturn(Optional.of(b));
+        BookingRequestService s = bookingService(repo);
+
+        assertThrows(BusinessException.class, () -> s.reject(1, "Đủ người", "FORFEITED", null));
+        assertEquals("PENDING", b.getStatus());
+        assertEquals("REJECTED", s.reject(1, "Đủ người", "REFUNDED_WITH_PENALTY", null).getStatus());
+    }
+
+    @Test
+    void chuaNhanCocThiHuyKhongCanChonCachXuLy() {
+        BookingRequestRepository repo = mock(BookingRequestRepository.class);
+        BookingRequest b = booking("PENDING");
+        b.setRoom(room(1));
+        when(repo.findById(1)).thenReturn(Optional.of(b));
+        assertEquals("CANCELLED", bookingService(repo).cancel(1, null, null).getStatus());
+    }
+
+    @Test
+    void khongNhanCocKhiPhongDaCoYeuCauGiuChoKhac() {
+        BookingRequestRepository repo = mock(BookingRequestRepository.class);
+        BookingRequest b = booking("PENDING");
+        b.setRoom(room(1));
+        when(repo.findById(1)).thenReturn(Optional.of(b));
+        when(repo.countOtherActive(eq(1), eq(1))).thenReturn(1L);
+        BookingRequestService s = bookingService(repo);
+
+        BusinessException e = assertThrows(BusinessException.class, () -> s.updateDeposit(1, new BigDecimal("500000")));
+        assertEquals(HttpStatus.CONFLICT, e.getStatus());
+        assertTrue(e.getMessage().contains("duyệt hoặc từ chối"), e.getMessage()); // có hướng dẫn cách xử lý
+        s.updateDeposit(1, BigDecimal.ZERO); // đặt về 0 thì không bị chặn
+    }
+
+    @Test
     void bookingRejectsOverCapacityAndNegativeDeposit() {
         BookingRequestRepository repo = mock(BookingRequestRepository.class);
         RoomRepository rooms = mock(RoomRepository.class);

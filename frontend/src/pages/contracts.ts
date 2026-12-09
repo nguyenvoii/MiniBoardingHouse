@@ -3,6 +3,7 @@ import { optionPicker, roomOption } from '../ui/roomPicker';
 import { closingMeters } from '../ui/closingMeters';
 import { signedImageError, signedImagePicker, viewSignedImage } from '../ui/signedImage';
 import { contractTemplateField, manageContractTemplates } from './contractTemplates';
+import { contractForm } from '../ui/contractForm';
 import { contractCharges } from './contractCharges';
 import { invoiceMoney } from './invoiceStatementView';
 import { h, busy } from '../lib/dom';
@@ -240,17 +241,9 @@ async function createContract(roomId: number | null, done: () => void): Promise<
   if (!data) return;
   const [{ rooms: liveRooms }, occupiedIds] = data;
   const occupied = new Set(occupiedIds);
-  const d = openDialog('Lập hợp đồng thuê', { width: 640 });
+  const d = openDialog('Lập hợp đồng thuê', { width: 1180 });
   const err = h('div');
   const tenant = tenantPicker({ label: 'Tìm người thuê' });
-  const start = input({ type: 'date', value: isoDay() });
-  const end = input({ type: 'date' });
-  const rent = input({ type: 'number', min: '0', step: '0.01', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
-  const dep = input({ type: 'number', min: '0', step: '0.01', placeholder: 'Mặc định theo phòng', class: 'input num-in' });
-  const cycle = select([['1', 'Mỗi tháng']]); // hóa đơn luôn lập theo tháng
-  const due = input({ type: 'number', min: '1', max: '28', step: '1', required: true, value: '5', class: 'input num-in' });
-  const method = select(PAYMENT_METHODS.filter(([v]) => v), 'CASH');
-  const late = input({ type: 'number', min: '0', step: '0.01', value: '10000', class: 'input num-in' });
   // giữ chỗ đã duyệt: chọn đúng phòng và khách thì tiền giữ chỗ thành tiền cọc
   const bookings = await api.get<Array<{ bookingId: number; roomId: number; roomCode: string; tenantId: number; tenantName: string; depositPaid: number | null }>>('/api/chi/bookings?status=APPROVED').catch(() => null);
   const options = () => liveRooms.filter((r) => r.status === 'VACANT' && !occupied.has(r.roomId)
@@ -260,37 +253,41 @@ async function createContract(roomId: number | null, done: () => void): Promise<
   const bookingError = bookings ? null : formError('Không tải được danh sách giữ chỗ. Mở lại hộp thoại để thử lại.');
   const template = contractTemplateField();
   const booking = select([['', 'Không gắn giữ chỗ']], '');
+  const roomInfo = () => liveRooms.find((r) => r.roomId === Number(room.value())) ?? null;
+  const form = contractForm({
+    roomId: () => (room.value() ? Number(room.value()) : null),
+    tenantId: () => (tenant.value() ? Number(tenant.value()) : null),
+    templateId: () => template.value(),
+    bookingId: () => (booking.value ? Number(booking.value) : null),
+    room: roomInfo() ? { price: roomInfo()!.price, deposit: roomInfo()!.deposit } : null,
+  });
   const syncBooking = () => {
     const r = Number(room.value()); const t = Number(tenant.value());
     const fit = (bookings ?? []).filter((b) => b.roomId === r && b.tenantId === t);
     booking.replaceChildren(...[['', !bookings ? 'Không tải được giữ chỗ' : fit.length ? 'Không gắn giữ chỗ' : 'Không có giữ chỗ đã duyệt cho phòng và khách này'], ...fit.map((b) => [String(b.bookingId), `Giữ chỗ #${b.bookingId}${b.depositPaid ? ` · đã giữ ${money(b.depositPaid)} ₫` : ''}`])].map(([v, l]) => h('option', { value: v }, l)));
   };
-  room.onChange(syncBooking); tenant.onChange(syncBooking); syncBooking();
-  d.body.append(err,
-    ...(bookingError ? [bookingError] : []),
-    h('div', { class: 'form-grid' }, field('Phòng', room.root), field('Người thuê', tenant.root),
-      field('Ngày bắt đầu', start), field('Ngày kết thúc', end),
-      field('Giá thuê (₫/tháng)', rent), field('Tiền cọc (₫)', dep),
-      field('Chu kỳ thanh toán', cycle), field('Hạn trả mỗi kỳ (ngày trong tháng)', due, 'Từ 1 đến 28'),
-      field('Phương thức thanh toán *', method), field('Phạt trễ hạn (₫/ngày)', late),
-      template.root, field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc')));
+  room.onChange(() => { syncBooking(); const r = roomInfo(); form.setRoom(r ? { price: r.price, deposit: r.deposit } : null); });
+  tenant.onChange(() => { syncBooking(); form.refresh(); });
+  syncBooking();
+  form.top.append(...(bookingError ? [bookingError] : []),
+    h('div', { class: 'cf-row' }, field('Phòng', room.root), field('Người thuê', tenant.root)),
+    h('div', { class: 'cf-row' }, template.root, field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc')));
+  d.body.append(err, form.root);
   const ok = h('button', { class: 'btn' }, 'Lập hợp đồng');
-  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
+  d.foot.append(form.summary, h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
-    if (!room.value() || !start.value || !end.value) { err.replaceChildren(formError('Chọn phòng và nhập thời hạn hợp đồng.')); return; }
-    if (!tenant.value()) { err.replaceChildren(formError('Chọn người thuê (gõ tên hoặc số điện thoại để tìm). Khách mới thì thêm ở màn Khách hàng trước.')); return; }
-    if (!template.value()) { err.replaceChildren(formError('Chọn mẫu hợp đồng (quyền, nghĩa vụ và cam kết của các bên).')); return; }
+    if (!room.value()) { err.replaceChildren(formError('Chưa chọn phòng. Chọn một phòng trống ở ô Phòng.')); return; }
+    if (!tenant.value()) { err.replaceChildren(formError('Chưa chọn người thuê. Gõ tên hoặc số điện thoại để tìm; khách mới thì thêm ở màn Khách hàng trước.')); return; }
+    if (!template.value()) { err.replaceChildren(formError('Chưa chọn mẫu hợp đồng. Chọn một mẫu ở ô Mẫu hợp đồng; nếu danh sách trống, thêm mẫu ở nút Mẫu hợp đồng trên màn Hợp đồng.')); return; }
+    const result = form.collect();
+    if ('error' in result) { err.replaceChildren(formError(result.error)); result.focus?.focus(); return; }
     try {
-      const c = await api.post<Contract>('/api/contracts', {
-        roomId: Number(room.value()), tenantId: Number(tenant.value()), startDate: start.value, endDate: end.value,
-        monthlyRentPrice: rent.value ? Number(rent.value) : null, depositAmount: dep.value ? Number(dep.value) : null,
-        paymentCycleMonths: Number(cycle.value), paymentDueDay: Number(due.value), lateFeePerDay: Number(late.value),
-        paymentMethod: method.value || null,
-        templateId: template.value(), bookingId: booking.value ? Number(booking.value) : null,
-      });
+      const c = await api.post<Contract>('/api/contracts', result.payload);
+      const depositProblem = await form.afterCreate(c.contractId);
       d.close();
       toast(`Đã lập hợp đồng ${c.contractCode}`);
+      if (depositProblem) toast(depositProblem, 'err');
       done();
       void openContract(c.contractId, done);
     } catch (e) { err.replaceChildren(formError(contractError(e))); }
@@ -329,7 +326,12 @@ async function openContract(id: number, reload: () => void): Promise<void> {
       ['Thời hạn', `${date(c.startDate)} – ${date(c.endDate)}`], ['Giá thuê', `${money(c.monthlyRentPrice)} ₫/tháng`], ['Tiền cọc', `${money(c.depositAmount)} ₫`],
       ['Thanh toán', `${c.paymentCycleMonths} tháng một lần, hạn ngày ${c.paymentDueDay}`], ['Phạt trễ hạn', `${money(c.lateFeePerDay ?? 0)} ₫/ngày`],
       ['Phương thức thanh toán', PAYMENT_METHODS.find(([value]) => value === c.paymentMethod)?.[1] ?? '–'],
-      ['Điều khoản điện', c.electricTerms ?? '–'], ['Điều khoản nước', c.waterTerms ?? '–'], ['Dịch vụ chung', c.serviceTerms ?? '–'], ['Điều kiện hoàn cọc', c.depositRefundConditions ?? '–'],
+      ['Đơn giá điện', c.electricUnitPrice == null ? 'Theo bảng giá khu trọ' : `${money(c.electricUnitPrice)} ₫/kWh`],
+      ['Đơn giá nước', c.waterUnitPrice == null ? 'Theo bảng giá khu trọ' : `${money(c.waterUnitPrice)} ₫/m³`],
+      ['Báo trước khi tăng giá', c.rentIncreaseNoticeDays == null ? '–' : `${c.rentIncreaseNoticeDays} ngày`],
+      ['Chỉ số lúc bàn giao', c.handoverElectricMeter == null && c.handoverWaterMeter == null ? 'Chưa ghi'
+        : `điện ${c.handoverElectricMeter ?? '–'} kWh · nước ${c.handoverWaterMeter ?? '–'} m³`],
+      ['Điều khoản điện bổ sung', c.electricTerms ?? '–'], ['Điều khoản nước bổ sung', c.waterTerms ?? '–'], ['Dịch vụ chung', c.serviceTerms ?? '–'], ['Điều kiện hoàn cọc', c.depositRefundConditions ?? '–'],
       ...(c.digitalSignatureUrl && !c.signatures.some((s) => s.party === 'TENANT' && s.method === 'PAPER')
         ? [['Ảnh chữ ký khách', h('img', { src: c.digitalSignatureUrl, alt: 'Chữ ký khách thuê',
         style: 'height:56px;border:1px solid var(--line);border-radius:6px;background:#fff' })] as [string, HTMLElement]] : []),
@@ -449,6 +451,11 @@ export function editTerms(c: Contract, done: (result: Contract) => void): void {
   const late = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(c.lateFeePerDay ?? 0), class: 'input num-in' });
   const el = input({ value: c.electricTerms ?? '' });
   const wa = input({ value: c.waterTerms ?? '' });
+  const ePrice = input({ type: 'number', min: '1', step: '1', value: c.electricUnitPrice == null ? '' : String(c.electricUnitPrice), class: 'input num-in', placeholder: 'Ví dụ 3.800' });
+  const wPrice = input({ type: 'number', min: '1', step: '1', value: c.waterUnitPrice == null ? '' : String(c.waterUnitPrice), class: 'input num-in', placeholder: 'Ví dụ 16.000' });
+  const notice = input({ type: 'number', min: '0', max: '365', step: '1', value: String(c.rentIncreaseNoticeDays ?? 30), class: 'input num-in' });
+  const hoE = input({ type: 'number', min: '0', step: '1', value: c.handoverElectricMeter == null ? '' : String(c.handoverElectricMeter), class: 'input num-in' });
+  const hoW = input({ type: 'number', min: '0', step: '1', value: c.handoverWaterMeter == null ? '' : String(c.handoverWaterMeter), class: 'input num-in' });
   const refund = h('textarea', { class: 'textarea', 'aria-label': 'Điều kiện hoàn cọc' }, c.depositRefundConditions ?? '') as HTMLTextAreaElement;
   const svc = h('textarea', { class: 'textarea', 'aria-label': 'Dịch vụ chung', placeholder: 'Ví dụ: rác, vệ sinh khu chung, giữ xe, internet, quy định sử dụng' }, c.serviceTerms ?? '') as HTMLTextAreaElement;
   d.body.append(err, h('div', { class: 'form-grid' },
@@ -457,17 +464,25 @@ export function editTerms(c: Contract, done: (result: Contract) => void): void {
     field('Phương thức thanh toán', method),
     template?.root,
     revise ? field('Lý do sửa hợp đồng', reason) : null,
-    field('Điều khoản điện', el), field('Điều khoản nước', wa), h('div', { class: 'full' }, field('Dịch vụ chung', svc)), h('div', { class: 'full' }, field('Điều kiện hoàn cọc', refund))));
+    field('Đơn giá điện (₫/kWh)', ePrice, c.electricUnitPrice == null ? 'Hợp đồng này chưa ghi giá điện. Nhập giá để có thể gửi khách ký.' : undefined),
+    field('Đơn giá nước (₫/m³)', wPrice, c.waterUnitPrice == null ? 'Hợp đồng này chưa ghi giá nước. Nhập giá để có thể gửi khách ký.' : undefined),
+    field('Chỉ số điện lúc bàn giao', hoE), field('Chỉ số nước lúc bàn giao', hoW),
+    field('Báo trước khi tăng giá (ngày)', notice),
+    field('Điều khoản điện bổ sung (không bắt buộc)', el), field('Điều khoản nước bổ sung (không bắt buộc)', wa),
+    h('div', { class: 'full' }, field('Dịch vụ chung', svc)), h('div', { class: 'full' }, field('Điều kiện hoàn cọc', refund))));
   const ok = h('button', { class: 'btn' }, 'Lưu');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
-    if (![rent, dep, due, late, ...(revise ? [start, end] : [])].every((control) => control.reportValidity())) return;
+    if (![rent, dep, due, late, ePrice, wPrice, notice, hoE, hoW, ...(revise ? [start, end] : [])].every((control) => control.reportValidity())) return;
     const path = `/api/contracts/${c.contractId}`;
     const pricing = { monthlyRentPrice: Number(rent.value), depositAmount: Number(dep.value),
       paymentCycleMonths: Number(cycle.value) === c.paymentCycleMonths ? null : Number(cycle.value), paymentDueDay: Number(due.value) };
     const payment = { lateFeePerDay: Number(late.value), depositRefundConditions: refund.value, paymentMethod: method.value || null };
-    const utilities = { electricTerms: el.value, waterTerms: wa.value, serviceTerms: svc.value };
+    const optional = (box: HTMLInputElement) => (box.value.trim() === '' ? null : Number(box.value));
+    const utilities = { electricTerms: el.value, waterTerms: wa.value, serviceTerms: svc.value,
+      electricUnitPrice: optional(ePrice), waterUnitPrice: optional(wPrice), rentIncreaseNoticeDays: optional(notice),
+      handoverElectricMeter: optional(hoE), handoverWaterMeter: optional(hoW) };
     try {
       let updated: Contract;
       if (revise) {
@@ -490,21 +505,28 @@ function createAddendum(c: Contract, type: 'EXTENSION' | 'PRICE', done: () => vo
   const end = input({ type: 'date', min: c.endDate, required: true });
   const rent = input({ type: 'number', min: '0.01', step: '0.01', required: true, value: String(c.monthlyRentPrice) });
   const effective = input({ type: 'date', required: true });
+  const eNew = input({ type: 'number', min: '1', step: '1', class: 'input num-in', placeholder: c.electricUnitPrice == null ? 'Theo bảng giá khu' : `Hiện ${money(c.electricUnitPrice)}` });
+  const wNew = input({ type: 'number', min: '1', step: '1', class: 'input num-in', placeholder: c.waterUnitPrice == null ? 'Theo bảng giá khu' : `Hiện ${money(c.waterUnitPrice)}` });
   d.body.append(h('p', null, `Hợp đồng ${c.contractCode} của ${c.tenantName}, phòng ${c.roomCode}. Khách cần ký phụ lục trước khi thay đổi có hiệu lực.`), err, ...(extension
     ? [h('p', null, `Hiện hết hạn ngày ${date(c.endDate)}.`), field('Ngày hết hạn mới', end)]
-    : [field('Giá thuê mới (₫/tháng)', rent), field('Ngày hiệu lực', effective, 'Chọn ngày 1 của một tháng')]));
+    : [field('Giá thuê mới (₫/tháng)', rent, 'Giữ nguyên số hiện tại nếu chỉ đổi giá điện, nước.'),
+      field('Đơn giá điện mới (₫/kWh)', eNew, 'Để trống nếu không đổi giá điện.'),
+      field('Đơn giá nước mới (₫/m³)', wNew, 'Để trống nếu không đổi giá nước.'),
+      field('Ngày hiệu lực', effective, 'Chọn ngày 1 của một tháng. Chủ trọ phải báo khách trước ' + (c.rentIncreaseNoticeDays ?? 30) + ' ngày theo hợp đồng.')]));
   const ok = h('button', { class: 'btn' }, 'Tạo phụ lục');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
-    if (!(extension ? [end] : [rent, effective]).every((control) => control.reportValidity())) return;
+    if (!(extension ? [end] : [rent, effective, eNew, wNew]).every((control) => control.reportValidity())) return;
     if (extension ? end.value <= c.endDate : !effective.value.endsWith('-01')) {
       err.replaceChildren(formError(extension ? 'Ngày hết hạn mới phải sau ngày hết hạn hiện tại.' : 'Ngày hiệu lực đổi giá phải là ngày 1 của một tháng.'));
       return;
     }
     try {
       await api.post(`/api/contracts/${c.contractId}/addenda`, extension ? { type, newEndDate: end.value }
-        : { type, newMonthlyRent: Number(rent.value), effectiveFrom: effective.value });
+        : { type, newMonthlyRent: Number(rent.value), effectiveFrom: effective.value,
+          newElectricPrice: eNew.value.trim() === '' ? null : Number(eNew.value),
+          newWaterPrice: wNew.value.trim() === '' ? null : Number(wNew.value) });
       d.close(); toast('Đã tạo phụ lục, chờ khách ký'); done();
     } catch (e) { err.replaceChildren(formError(contractError(e))); }
   }));
@@ -597,6 +619,8 @@ export function contractAddenda(path: string, mine: boolean, done: () => void): 
       dl([
         ...(a.newEndDate ? [['Ngày hết hạn mới', date(a.newEndDate)] as [string, string]] : []),
         ...(a.newMonthlyRent !== null ? [['Giá thuê mới', `${money(a.newMonthlyRent)} ₫/tháng`] as [string, string]] : []),
+        ...(a.newElectricPrice ? [['Giá điện mới', `${money(a.newElectricPrice)} ₫/kWh`] as [string, string]] : []),
+        ...(a.newWaterPrice ? [['Giá nước mới', `${money(a.newWaterPrice)} ₫/m³`] as [string, string]] : []),
         ...(a.effectiveFrom ? [['Ngày hiệu lực', date(a.effectiveFrom)] as [string, string]] : []),
         ...(a.note ? [['Ghi chú', a.note] as [string, string]] : []),
         ['Khách thuê', a.tenantSigned ? `Đã ký · ${dateTime(a.tenantSignedAt)}` : 'Chưa ký'],

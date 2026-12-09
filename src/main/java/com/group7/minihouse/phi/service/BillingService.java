@@ -140,6 +140,7 @@ public class BillingService {
         }
         em.refresh(property, LockModeType.PESSIMISTIC_WRITE);
         String key = ym.toString();
+        requireMonthReached(ym, property.getRentBillingMode());
         if (periodRepo.existsByPropertyPropertyIdAndMonthYear(req.propertyId(), key)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Khu trọ đã có kỳ tính tiền tháng " + key);
         }
@@ -157,6 +158,23 @@ public class BillingService {
                         c.getStatus()))
                 .toList();
         return new PeriodCreated(toResponse(saved, 0, BigDecimal.ZERO), contracts);
+    }
+
+    /**
+     * Kỳ tính tiền chỉ lập và duyệt cho tháng đã tới: thu sau thì tối đa là tháng hiện tại, thu tiền phòng trả trước
+     * thì thêm được tháng kế tiếp (tiền phòng thu trước một tháng).
+     */
+    private void requireMonthReached(YearMonth ym, RentBillingMode mode) {
+        YearMonth latest = YearMonth.now(clock);
+        if (mode == RentBillingMode.ADVANCE) {
+            latest = latest.plusMonths(1);
+        }
+        if (ym.isAfter(latest)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Chưa tới tháng " + ym.getMonthValue() + "/" + ym.getYear()
+                    + " nên chưa lập hoặc duyệt được kỳ này. Kỳ tính tiền chỉ lập cho "
+                    + (mode == RentBillingMode.ADVANCE ? "tháng hiện tại hoặc tháng kế tiếp" : "tháng hiện tại hoặc các tháng trước")
+                    + ". Hãy chọn đúng tháng ở danh sách Các kỳ tính tiền.");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -576,6 +594,7 @@ public class BillingService {
         MonthlyBillingPeriod p = period(periodId);
         lockPeriodForChanges(p);
         requireDraft(p);
+        requireMonthReached(YearMonth.parse(p.getMonthYear()), p.getRentBillingMode());
         if (billingModeForValidation(p) != p.getRentBillingMode()) {
             throw new BusinessException(HttpStatus.CONFLICT, "Cách thu tiền phòng đã đổi. Hãy Tính lại kỳ trước khi duyệt");
         }
@@ -588,8 +607,9 @@ public class BillingService {
             List<String> missing = roomsMissingReading(p, fees);
             if (!missing.isEmpty()) {
                 throw new BusinessException(HttpStatus.CONFLICT, "Còn " + missing.size() + " phòng thiếu chỉ số điện nước "
-                        + missing + ": điện nước đang bằng 0. Ghi chỉ số rồi tính tiền lại, hoặc duyệt kèm force=true "
-                        + "nếu đúng là không tính điện nước");
+                        + missing + ": điện nước đang bằng 0 nên hóa đơn sẽ thiếu tiền. Cách sửa: vào trang Chỉ số điện nước, "
+                        + "ghi chỉ số cho các phòng này rồi quay lại bấm Tính lại và Duyệt kỳ. Phòng không dùng điện nước thì "
+                        + "ghi chỉ số mới bằng chỉ số cũ");
             }
         }
         p.setStatus("APPROVED");

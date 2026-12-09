@@ -18,6 +18,39 @@ interface Booking {
   status: string;
   rejectionReason: string | null;
   holdUntil: string | null;
+  depositOutcome?: string | null;
+  depositOutcomeNote?: string | null;
+}
+
+const OUTCOME_LABEL: Record<string, string> = {
+  REFUNDED: 'Đã hoàn lại cọc', FORFEITED: 'Đã tịch thu cọc (khách bỏ)', REFUNDED_WITH_PENALTY: 'Hoàn cọc kèm bồi thường',
+};
+const OUTCOME_CHOICES: Array<[string, string, string]> = [
+  ['REFUNDED', 'Hoàn lại cọc', 'Trả lại đủ tiền cọc cho khách.'],
+  ['FORFEITED', 'Tịch thu cọc (khách bỏ)', 'Khách tự bỏ giữ chỗ nên bạn giữ lại tiền cọc (Điều 328 Bộ luật Dân sự: bên đặt cọc từ chối thì mất cọc).'],
+  ['REFUNDED_WITH_PENALTY', 'Hoàn cọc kèm bồi thường (chủ trọ hủy)', 'Bạn hủy hoặc từ chối sau khi đã nhận cọc: hoàn lại cọc và trả thêm một khoản tương đương, trừ khi hai bên đã thỏa thuận khác.'],
+];
+
+/** Chọn cách xử lý tiền cọc khi hủy hoặc từ chối giữ chỗ đã nhận cọc. Trả về nơi đặt vào hộp thoại và hàm lấy lựa chọn. */
+function depositOutcomePicker(booking: Booking, allowed: string[]): { node: HTMLElement; value: () => { depositOutcome: string; depositOutcomeNote: string | null } | string } {
+  const name = 'outcome-' + booking.bookingId;
+  const note = input({ maxlength: '255', placeholder: 'Ví dụ: đã chuyển khoản hoàn ngày 10/12' });
+  const radios = OUTCOME_CHOICES.filter(([v]) => allowed.includes(v)).map(([v, label, help]) => {
+    const r = h('input', { type: 'radio', name, value: v, id: `${name}-${v}` }) as HTMLInputElement;
+    return { v, r, row: h('label', { class: 'cf-check', for: r.id }, r, h('span', null, h('b', null, label), h('small', null, help))) };
+  });
+  const node = h('div', { class: 'field' },
+    h('p', null, h('b', null, `Phòng ${booking.roomCode} đã nhận cọc ${money(booking.depositPaid)} ₫. Chọn cách xử lý tiền cọc:`)),
+    h('div', { style: 'display:grid;gap:8px' }, ...radios.map((x) => x.row)),
+    field('Ghi chú xử lý cọc (không bắt buộc)', note));
+  return {
+    node,
+    value: () => {
+      const chosen = radios.find((x) => x.r.checked);
+      if (!chosen) return 'Chưa chọn cách xử lý tiền cọc. Chọn một trong các lựa chọn phía trên.';
+      return { depositOutcome: chosen.v, depositOutcomeNote: note.value.trim() || null };
+    },
+  };
 }
 
 export function requestBooking(guest = false): void {
@@ -69,7 +102,7 @@ export function manageBookings(rooms: LiveRoom[]): void {
         { key: 'day', label: 'Ngày thuê', render: (b) => date(b.expectedStartDate) },
         { key: 'people', label: 'Số người', render: (b) => String(b.occupantsCount) },
         { key: 'deposit', label: 'Đã cọc (₫)', render: (b) => money(b.depositPaid) },
-        { key: 'status', label: 'Trạng thái', render: (b) => h('div', null, statusBadge(b.status), b.holdUntil ? h('p', null, 'Giữ đến ' + dateTime(b.holdUntil)) : null, b.rejectionReason ? h('p', null, b.rejectionReason) : null) },
+        { key: 'status', label: 'Trạng thái', render: (b) => h('div', null, statusBadge(b.status), b.holdUntil ? h('p', null, 'Giữ đến ' + dateTime(b.holdUntil)) : null, b.depositOutcome ? h('p', null, OUTCOME_LABEL[b.depositOutcome] ?? b.depositOutcome) : null, b.rejectionReason ? h('p', null, b.rejectionReason) : null) },
         { key: 'action', label: '', render: (b) => bookingActions(b, reload) ?? "" },
       ], all.filter((b) => roomIds.has(b.roomId))));
     } catch (e) { body.replaceChildren(formError(errText(e))); }
@@ -112,6 +145,7 @@ function bookingActions(booking: Booking, reload: () => Promise<void>): HTMLElem
   const approve = h('button', { class: 'btn secondary sm', onclick: () => approveBooking(booking, reload) }, 'Duyệt');
   const cancel = h('button', { class: 'btn secondary sm' }, 'Hủy giữ chỗ');
   cancel.addEventListener('click', () => busy(cancel, async () => {
+    if (booking.depositPaid > 0) { cancelWithDeposit(booking, reload); return; }
     if (!await confirmDialog('Hủy giữ chỗ',
       `Hủy giữ chỗ phòng ${booking.roomCode} cho ${booking.tenantName}. Phòng có thể được giữ cho người khác; tiền đã nhận không tự hoàn.`,
       'Hủy giữ chỗ', true, () => api.patch(path + '/cancel'))) return;
@@ -122,6 +156,23 @@ function bookingActions(booking: Booking, reload: () => Promise<void>): HTMLElem
     booking.status === 'PENDING' ? h('button', { class: 'btn secondary sm', onclick: () => editBooking(booking, 'reject', reload) }, 'Từ chối') : null,
     h('button', { class: 'btn secondary sm', onclick: () => editBooking(booking, 'deposit', reload) }, 'Ghi nhận cọc'),
     booking.status === 'APPROVED' ? cancel : null);
+}
+
+function cancelWithDeposit(booking: Booking, reload: () => Promise<void>): void {
+  const dialog = openDialog('Hủy giữ chỗ và xử lý tiền cọc', { width: 560 });
+  const error = h('div', { role: 'alert' });
+  const picker = depositOutcomePicker(booking, ['REFUNDED', 'FORFEITED', 'REFUNDED_WITH_PENALTY']);
+  const save = h('button', { class: 'btn danger' }, 'Hủy giữ chỗ');
+  dialog.body.append(h('p', null, `Hủy giữ chỗ phòng ${booking.roomCode} cho ${booking.tenantName}. Phòng có thể được giữ cho người khác.`), error, picker.node);
+  dialog.foot.append(h('button', { class: 'btn secondary', onclick: dialog.close }, 'Quay lại'), save);
+  save.addEventListener('click', () => busy(save, async () => {
+    const chosen = picker.value();
+    if (typeof chosen === 'string') { error.replaceChildren(formError(chosen)); return; }
+    try {
+      await api.patch('/api/chi/bookings/' + booking.bookingId + '/cancel', chosen);
+      dialog.close(); toast('Đã hủy giữ chỗ'); await reload();
+    } catch (e) { error.replaceChildren(formError(errText(e))); }
+  }));
 }
 
 function approveBooking(booking: Booking, reload: () => Promise<void>): void {
@@ -150,8 +201,10 @@ function editBooking(booking: Booking, action: 'reject' | 'deposit', reload: () 
   const value = rejecting ? input({ maxlength: '255', required: true })
     : input({ type: 'number', min: '0', step: '1', required: true, value: String(booking.depositPaid) });
   const save = h('button', { class: rejecting ? 'btn danger' : 'btn' }, rejecting ? 'Từ chối yêu cầu' : 'Ghi nhận cọc');
+  const outcome = rejecting && booking.depositPaid > 0 ? depositOutcomePicker(booking, ['REFUNDED', 'REFUNDED_WITH_PENALTY']) : null;
   dialog.body.append(h('p', null, `${booking.tenantName}, phòng ${booking.roomCode}. ${rejecting
-    ? 'Yêu cầu thuê sẽ dừng xử lý và khách có thể xem lý do.' : 'Số tiền này sẽ được ghi vào hồ sơ giữ chỗ.'}`), error, field(rejecting ? 'Lý do từ chối' : 'Tổng tiền cọc đã nhận (₫)', value));
+    ? 'Yêu cầu thuê sẽ dừng xử lý và khách có thể xem lý do.' : 'Số tiền này sẽ được ghi vào hồ sơ giữ chỗ. Mỗi phòng chỉ nhận cọc của một người; nếu phòng đang có yêu cầu khác chưa xử lý, hãy duyệt hoặc từ chối yêu cầu đó trước.'}`), error,
+    field(rejecting ? 'Lý do từ chối' : 'Tổng tiền cọc đã nhận (₫)', value), ...(outcome ? [outcome.node] : []));
   const back = h('button', { class: 'btn secondary', onclick: dialog.close }, 'Hủy bỏ');
   dialog.foot.append(back, save);
   if (rejecting) back.focus();
@@ -160,9 +213,15 @@ function editBooking(booking: Booking, action: 'reject' | 'deposit', reload: () 
       error.replaceChildren(formError('Nhập giá trị hợp lệ.'));
       return;
     }
+    let extra: { depositOutcome: string; depositOutcomeNote: string | null } | Record<string, never> = {};
+    if (outcome) {
+      const chosen = outcome.value();
+      if (typeof chosen === 'string') { error.replaceChildren(formError(chosen)); return; }
+      extra = chosen;
+    }
     try {
       await api.patch('/api/chi/bookings/' + booking.bookingId + '/' + action,
-        rejecting ? { rejectionReason: value.value.trim() } : { depositPaid: value.valueAsNumber });
+        rejecting ? { rejectionReason: value.value.trim(), ...extra } : { depositPaid: value.valueAsNumber });
       dialog.close(); await reload();
     } catch (e) { error.replaceChildren(formError(errText(e))); }
   }));

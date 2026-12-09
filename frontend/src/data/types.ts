@@ -58,13 +58,15 @@ export interface Contract {
   digitalSignatureUrl: string | null; pdfContractUrl: string | null; status: string; createdAt: string;
   version: number | null; signatures: ContractSignature[];
   openChangeRequest: { requestId: number; versionNo: number; clauseText: string; reason: string; createdAt: string } | null;
+  electricUnitPrice: number | null; waterUnitPrice: number | null; rentIncreaseNoticeDays: number | null;
+  handoverElectricMeter: number | null; handoverWaterMeter: number | null;
 }
 export interface ContractSignature { party: string; signedAt: string; method: string; hasPaperScan?: boolean }
 export interface ContractVersion {
   versionNo: number; createdAt: string; reason: string | null; contentSnapshot: string; signatures: ContractSignature[];
 }
 export interface ContractAddendum {
-  addendumNo: number; type: string; newEndDate: string | null; newMonthlyRent: number | null;
+  addendumNo: number; type: string; newEndDate: string | null; newMonthlyRent: number | null; newElectricPrice?: number | null; newWaterPrice?: number | null;
   effectiveFrom: string | null; note: string | null; status: string;
   tenantSigned: boolean; tenantSignedAt: string | null; landlordSigned: boolean; landlordSignedAt: string | null;
 }

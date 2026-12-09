@@ -84,6 +84,7 @@ public class BookingRequestService {
 
         Room room = lockRoom(req.getRoomId());
         requireBookable(room, LocalDateTime.now());
+        requireNoCompetingDeposit(room, null, req.getDepositPaid());
         Tenant tenant = tenantRepository.findById(req.getTenantId())
                 .orElseThrow(() -> BusinessException.notFound("Khách thuê"));
         if (req.getOccupantsCount() != null && room.getMaxOccupants() != null
@@ -125,6 +126,7 @@ public class BookingRequestService {
         if (req.getDepositPaid() != null && req.getDepositPaid().signum() < 0) {
             throw new BusinessException("Tiền đặt cọc không được âm");
         }
+        requireNoCompetingDeposit(room, null, req.getDepositPaid());
         Tenant tenant = tenantRepository.findByPhoneNumber(req.getPhoneNumber().trim()).orElse(null);
         if (tenant == null && req.getIdentityNumber() != null && !req.getIdentityNumber().isBlank()) {
             tenant = tenantRepository.findByIdentityNumber(req.getIdentityNumber().trim()).orElse(null);
@@ -219,9 +221,16 @@ public class BookingRequestService {
     }
 
     public BookingRequestDTO.Response reject(Integer bookingId, String reason) {
+        return reject(bookingId, reason, null, null);
+    }
+
+    /** Chủ trọ từ chối: nếu đã nhận cọc thì phải hoàn lại, hoặc hoàn kèm khoản tương đương (Điều 328 Bộ luật Dân sự). */
+    public BookingRequestDTO.Response reject(Integer bookingId, String reason, String outcome, String outcomeNote) {
         BookingRequest b = bookingRequestRepository.findById(bookingId)
                 .orElseThrow(() -> BusinessException.notFound("Yêu cầu đặt phòng"));
         requireStatus(b, "từ chối", "PENDING");
+        applyDepositOutcome(b, outcome, outcomeNote, java.util.Set.of("REFUNDED", "REFUNDED_WITH_PENALTY"),
+                "Chủ trọ từ chối thì phải hoàn lại tiền cọc");
         b.setStatus("REJECTED");
         b.setRejectionReason(reason != null && !reason.isBlank() ? reason : "Không đủ điều kiện");
         return toResponse(bookingRequestRepository.save(b));
@@ -238,17 +247,61 @@ public class BookingRequestService {
             if (depositAmount.signum() < 0) {
                 throw new BusinessException("Tiền đặt cọc không được âm");
             }
+            requireNoCompetingDeposit(b.getRoom(), b.getBookingId(), depositAmount);
             b.setDepositPaid(depositAmount);
         }
         return toResponse(bookingRequestRepository.save(b));
     }
 
     public BookingRequestDTO.Response cancel(Integer bookingId) {
+        return cancel(bookingId, null, null);
+    }
+
+    /** Hủy yêu cầu: khách bỏ thì thường mất cọc, chủ trọ hủy thì hoàn cọc (kèm khoản tương đương nếu hai bên không thỏa thuận khác). */
+    public BookingRequestDTO.Response cancel(Integer bookingId, String outcome, String outcomeNote) {
         BookingRequest b = bookingRequestRepository.findById(bookingId)
                 .orElseThrow(() -> BusinessException.notFound("Yêu cầu đặt phòng"));
         requireStatus(b, "hủy", "PENDING", "APPROVED");
+        applyDepositOutcome(b, outcome, outcomeNote,
+                java.util.Set.of("REFUNDED", "FORFEITED", "REFUNDED_WITH_PENALTY"), "Hủy yêu cầu thì cần xử lý tiền cọc");
         b.setStatus("CANCELLED");
         return toResponse(bookingRequestRepository.save(b));
+    }
+
+    /**
+     * Một phòng chỉ nên nhận cọc của một người tại một thời điểm: nếu nhận cọc của người thứ hai mà chủ trọ phải từ
+     * chối thì có thể phải hoàn cọc và trả thêm khoản tương đương (Điều 328 Bộ luật Dân sự).
+     */
+    private void requireNoCompetingDeposit(Room room, Integer bookingId, BigDecimal deposit) {
+        if (deposit == null || deposit.signum() <= 0 || room == null) {
+            return;
+        }
+        if (bookingRequestRepository.countOtherActive(room.getRoomId(), bookingId == null ? -1 : bookingId) > 0) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Phòng " + room.getRoomCode() + " đang có yêu cầu giữ chỗ khác "
+                    + "chưa xử lý nên chưa nhận cọc thêm được. Hãy duyệt hoặc từ chối yêu cầu trước ở màn Phòng, mục Yêu cầu thuê phòng, "
+                    + "rồi nhận cọc của người được chọn.");
+        }
+    }
+
+    private static void applyDepositOutcome(BookingRequest b, String outcome, String note, java.util.Set<String> allowed,
+                                            String why) {
+        BigDecimal paid = b.getDepositPaid() == null ? BigDecimal.ZERO : b.getDepositPaid();
+        if (paid.signum() <= 0) {
+            return; // chưa nhận cọc thì không có gì để xử lý
+        }
+        if (outcome == null || !allowed.contains(outcome)) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Yêu cầu này đã nhận cọc " + paid.toBigInteger()
+                    + " ₫. " + why + ": hãy chọn Hoàn lại cọc"
+                    + (allowed.contains("FORFEITED") ? ", Tịch thu cọc (khách bỏ)" : "")
+                    + " hoặc Hoàn cọc kèm khoản tương đương (chủ trọ từ chối).");
+        }
+        String text = note == null ? null : note.trim();
+        if (text != null && text.length() > 255) {
+            throw new BusinessException("Ghi chú xử lý cọc tối đa 255 ký tự. Hãy viết ngắn lại.");
+        }
+        b.setDepositOutcome(outcome);
+        b.setDepositOutcomeNote(text == null || text.isEmpty() ? null : text);
+        b.setDepositOutcomeAt(LocalDateTime.now());
     }
 
     private Room lockRoom(Integer roomId) {
@@ -292,6 +345,9 @@ public class BookingRequestService {
         r.setDepositPaid(b.getDepositPaid());
         r.setStatus(b.getStatus());
         r.setRejectionReason(b.getRejectionReason());
+        r.setDepositOutcome(b.getDepositOutcome());
+        r.setDepositOutcomeNote(b.getDepositOutcomeNote());
+        r.setDepositOutcomeAt(b.getDepositOutcomeAt());
         r.setCreatedAt(b.getCreatedAt());
         if (b.getTenant() == null) {
             r.setTenantName(b.getGuestName());

@@ -365,6 +365,27 @@ class BillingServiceTest {
     }
 
     @Test
+    void khongLapKyThangChuaToiNhungThuTruocChoPhepThangKeTiep() {
+        // đồng hồ cố định ở 16/11/2026 (tháng 2026-11)
+        when(em.find(Property.class, 1)).thenReturn(property);
+        property.setRentBillingMode(RentBillingMode.ARREARS);
+        BusinessException early = assertThrows(BusinessException.class,
+                () -> service.createPeriod(new CreatePeriodRequest(1, "2026-12"), 5, "ip"));
+        assertEquals(HttpStatus.CONFLICT, early.getStatus());
+        assertTrue(early.getMessage().contains("Chưa tới tháng 12/2026"), early.getMessage());
+        assertTrue(early.getMessage().contains("Hãy chọn đúng tháng"), early.getMessage()); // có hướng dẫn sửa
+
+        property.setRentBillingMode(RentBillingMode.ADVANCE);
+        when(periodRepo.existsByPropertyPropertyIdAndMonthYear(1, "2026-12")).thenReturn(true); // dừng sau bước kiểm tháng
+        assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
+                () -> service.createPeriod(new CreatePeriodRequest(1, "2026-12"), 5, "ip")).getStatus());
+        // thu trước: tháng 12 qua được bước kiểm tháng (lỗi còn lại là "đã có kỳ"), tháng 01/2027 vẫn bị chặn
+        BusinessException tooFar = assertThrows(BusinessException.class,
+                () -> service.createPeriod(new CreatePeriodRequest(1, "2027-01"), 5, "ip"));
+        assertTrue(tooFar.getMessage().contains("Chưa tới tháng 1/2027"), tooFar.getMessage());
+    }
+
+    @Test
     void approvedPeriodCannotBeRecalculatedOrApprovedAgain() {
         period("APPROVED");
         assertEquals(HttpStatus.CONFLICT,

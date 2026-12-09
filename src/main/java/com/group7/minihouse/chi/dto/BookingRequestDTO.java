@@ -20,6 +20,16 @@ public class BookingRequestDTO {
         private String rejectionReason;
         private LocalDateTime createdAt;
         private LocalDateTime holdUntil;
+        private String depositOutcome;
+        private String depositOutcomeNote;
+        private LocalDateTime depositOutcomeAt;
+
+        public String getDepositOutcome() { return depositOutcome; }
+        public void setDepositOutcome(String depositOutcome) { this.depositOutcome = depositOutcome; }
+        public String getDepositOutcomeNote() { return depositOutcomeNote; }
+        public void setDepositOutcomeNote(String depositOutcomeNote) { this.depositOutcomeNote = depositOutcomeNote; }
+        public LocalDateTime getDepositOutcomeAt() { return depositOutcomeAt; }
+        public void setDepositOutcomeAt(LocalDateTime depositOutcomeAt) { this.depositOutcomeAt = depositOutcomeAt; }
 
         public LocalDateTime getHoldUntil() { return holdUntil; }
         public void setHoldUntil(LocalDateTime holdUntil) { this.holdUntil = holdUntil; }
@@ -113,8 +123,24 @@ public class BookingRequestDTO {
 
     public static class RejectRequest {
         private String rejectionReason;
+        private String depositOutcome;
+        private String depositOutcomeNote;
         public String getRejectionReason() { return rejectionReason; }
         public void setRejectionReason(String rejectionReason) { this.rejectionReason = rejectionReason; }
+        public String getDepositOutcome() { return depositOutcome; }
+        public void setDepositOutcome(String depositOutcome) { this.depositOutcome = depositOutcome; }
+        public String getDepositOutcomeNote() { return depositOutcomeNote; }
+        public void setDepositOutcomeNote(String depositOutcomeNote) { this.depositOutcomeNote = depositOutcomeNote; }
+    }
+
+    /** Hủy yêu cầu: nếu đã nhận cọc thì phải chọn cách xử lý tiền cọc. */
+    public static class CancelRequest {
+        private String depositOutcome;
+        private String depositOutcomeNote;
+        public String getDepositOutcome() { return depositOutcome; }
+        public void setDepositOutcome(String depositOutcome) { this.depositOutcome = depositOutcome; }
+        public String getDepositOutcomeNote() { return depositOutcomeNote; }
+        public void setDepositOutcomeNote(String depositOutcomeNote) { this.depositOutcomeNote = depositOutcomeNote; }
     }
 
     public static class DepositRequest {

@@ -1,15 +1,16 @@
 import { optionPicker, roomOption } from '../ui/roomPicker';
 import { contractTemplateField } from './contractTemplates';
+import { contractForm } from '../ui/contractForm';
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
-import { api, can, PROPERTY_ID } from '../lib/api';
+import { api, can } from '../lib/api';
 import { money, isoDay, date } from '../lib/format';
-import { contractsByStatus, loadLive, loadProperties } from '../data/live';
+import { contractsByStatus, loadLive } from '../data/live';
 import { tenantPicker } from '../ui/tenantPicker';
 import type { Contract, ContractDetail, ContractSubmit } from '../data/types';
 import { card, dl, field, formError, input, pageHead, plate, select, searchablePicker, statusBadge, toast, confirmDialog } from '../ui/kit';
 import { addTenant, showPassword } from './tenants';
-import { contractError, editTerms, PAYMENT_METHODS, PRE_EFFECTIVE, signPad } from './contracts';
+import { contractError, editTerms, PRE_EFFECTIVE, signPad } from './contracts';
 import { residentsBox, vehiclesBox } from '../ui/occupancy';
 import { roomFurnishings } from './roomFurnishings';
 
@@ -17,16 +18,6 @@ const STEPS = ['Chọn khách và phòng', 'Lập hợp đồng và ký', 'Bàn 
 type Booking = { bookingId: number; roomId: number; tenantId: number; depositPaid: number | null };
 type MeterReference = { value: number; recordedOn: string | null; source: 'READING' | 'CHECKOUT' | 'CHECKIN' | 'REPLACEMENT' | 'INITIAL' };
 type RoomMeters = { electric: MeterReference; water: MeterReference };
-const today = () => isoDay();
-/** Ngày kết thúc = cùng ngày sau m tháng trừ 1 ngày (12 tháng từ 01/01 hết 31/12), không tràn tháng (31/08 + 6 tháng ra 28/02). */
-const addMonths = (iso: string, m: number): string => {
-  const [y, mo, da] = iso.split('-').map(Number);
-  const last = new Date(y, mo - 1 + m + 1, 0).getDate();
-  const d = new Date(y, mo - 1 + m, Math.min(da, last));
-  d.setDate(d.getDate() - 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-
 interface State {
   step: number;
   tenantId: number | null; tenantName: string; tenantPhone: string;
@@ -267,55 +258,32 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
     if (st.contract) return signingStep(st.contract);
     const err = h('div');
     const room = live.rooms.find((r) => r.roomId === st.roomId)!;
-    const start = input({ type: 'date', value: today(), required: true });
-    const months = select([['6', '6 tháng'], ['12', '12 tháng'], ['24', '24 tháng']], '12');
-    const rent = input({ type: 'number', min: '0', step: '0.01', value: String(room.price), required: true, class: 'input num-in' });
-    const dep = input({ type: 'number', min: '0', step: '0.01', value: String(room.deposit), required: true, class: 'input num-in' });
-    const cycle = select([['1', 'Mỗi tháng']]); // hóa đơn luôn lập theo tháng
-    const due = input({ type: 'number', min: '1', max: '28', step: '1', required: true, value: '5', class: 'input num-in' });
-    const late = input({ type: 'number', min: '0', step: '0.01', value: '10000', class: 'input num-in' });
-    const method = select(PAYMENT_METHODS.filter(([v]) => v), 'CASH');
-    const electric = input({ required: true, placeholder: 'Đặt mặc định ở Cài đặt → Khu trọ và tầng' });
-    const water = input({ required: true, placeholder: 'Đặt mặc định ở Cài đặt → Khu trọ và tầng' });
-    void loadProperties().then((list) => { // điền sẵn từ khu trọ, người dùng vẫn sửa được
-      const p = list.find((x) => x.propertyId === PROPERTY_ID);
-      if (!electric.value) electric.value = p?.defaultElectricTerms ?? '';
-      if (!water.value) water.value = p?.defaultWaterTerms ?? '';
-    }).catch(() => undefined);
-    const services = h('div', { class: 'muted' }, 'Đang tải dịch vụ…');
-    let serviceText = '';
-    const UNIT: Record<string, string> = { FIXED_ROOM: 'phòng', PER_PERSON: 'người', PER_VEHICLE: 'xe' };
-    void api.get<Array<{ serviceName: string; chargeType: string; unitPrice: number; active: boolean }>>(`/api/property-service-rates?propertyId=${PROPERTY_ID}`).then((list) => {
-      const on = list.filter((x) => x.active && UNIT[x.chargeType]);
-      const lines = on.map((x) => `${x.serviceName} ${money(x.unitPrice)} ₫/${UNIT[x.chargeType]}/tháng`);
-      serviceText = lines.join('; ').slice(0, 255);
-      services.replaceChildren(on.length ? h('ul', null, ...lines.map((l) => h('li', null, l)))
-        : h('span', null, 'Khu trọ chưa có dịch vụ nào.'), h('p', { class: 'muted' }, 'Các dịch vụ này tự cộng vào tiền hàng tháng và ghi vào hợp đồng. Sửa ở Cài đặt → Dịch vụ.'));
-    }).catch(() => services.replaceChildren('Chưa tải được dịch vụ của khu trọ.'));
     const template = contractTemplateField();
     const fit = roomChoices?.bookings.filter((b) => b.roomId === room.roomId && b.tenantId === st.tenantId) ?? [];
     const booking = select([['', fit.length ? 'Không gắn giữ chỗ' : 'Không có giữ chỗ đã duyệt'],
       ...fit.map((b): [string, string] => [String(b.bookingId), `Giữ chỗ #${b.bookingId}${b.depositPaid ? ` · đã giữ ${money(b.depositPaid)} ₫` : ''}`])]);
+    const form = contractForm({
+      roomId: () => room.roomId, tenantId: () => st.tenantId, templateId: () => template.value(),
+      bookingId: () => (booking.value ? Number(booking.value) : null),
+      room: { price: room.price, deposit: room.deposit }, layout: 'stack',
+    });
+    form.top.append(template.root,
+      ...(fit.length || room.holdUntil ? [field('Khách đã đặt giữ chỗ phòng này', booking, 'Chọn để tiền khách đã đặt giữ chỗ được tính vào tiền cọc')] : []));
     const ok = h('button', { class: 'btn' }, 'Lập hợp đồng và tiếp tục');
     const back = h('button', { class: 'btn secondary', onclick: () => go(0) }, icon('left', 16), 'Quay lại');
     ok.addEventListener('click', () => busy(ok, async () => {
       err.replaceChildren();
-      if (room.holdUntil && !booking.value) { err.replaceChildren(formError('Chọn giữ chỗ đã duyệt của khách cho phòng này.')); return; }
-      if (![start, rent, dep, due, late, electric, water].every((control) => control.reportValidity())) return;
-      if (!template.value()) { err.replaceChildren(formError('Chọn mẫu hợp đồng (quyền, nghĩa vụ và cam kết của các bên).')); return; }
+      if (room.holdUntil && !booking.value) { err.replaceChildren(formError('Phòng này đang được giữ chỗ. Chọn giữ chỗ đã duyệt của khách ở ô Khách đã đặt giữ chỗ phòng này.')); return; }
+      if (!template.value()) { err.replaceChildren(formError('Chưa chọn mẫu hợp đồng. Chọn một mẫu ở ô Mẫu hợp đồng; nếu danh sách trống, thêm mẫu ở nút Mẫu hợp đồng trên màn Hợp đồng.')); return; }
+      const result = form.collect();
+      if ('error' in result) { err.replaceChildren(formError(result.error)); result.focus?.focus(); return; }
       back.setAttribute('disabled', '');
       try {
-        const c = await api.post<Contract>('/api/contracts', {
-          roomId: room.roomId, tenantId: st.tenantId, startDate: start.value, endDate: addMonths(start.value, Number(months.value)),
-          monthlyRentPrice: Number(rent.value), depositAmount: Number(dep.value),
-          paymentCycleMonths: Number(cycle.value), paymentDueDay: Number(due.value), lateFeePerDay: Number(late.value),
-          templateId: template.value(), bookingId: booking.value ? Number(booking.value) : null, paymentMethod: method.value || null,
-        });
+        const c = await api.post<Contract>('/api/contracts', result.payload);
         st.contract = c; st.roomId = c.roomId; st.roomCode = c.roomCode;
         if (body.isConnected) history.replaceState(null, '', `#/checkin?contract=${c.contractId}`);
-        st.contract = await api.put<Contract>(`/api/contracts/${c.contractId}/utility-terms`, {
-          electricTerms: electric.value.trim(), waterTerms: water.value.trim(), serviceTerms: serviceText,
-        });
+        const depositProblem = await form.afterCreate(c.contractId);
+        if (depositProblem) toast(depositProblem, 'err');
         if (body.isConnected) paint();
         await submitContract(st.contract);
       } catch (e) {
@@ -327,13 +295,9 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
     return card('2. Lập hợp đồng và ký', [
       err,
       h('p', null, `Chốt điều khoản với ${st.tenantName} cho phòng ${room.code}. Phòng chuyển sang Đang thuê khi hai bên ký xong.`),
-      h('div', { class: 'form-grid' }, field('Ngày bắt đầu thuê', start), field('Thời hạn', months),
-        field('Giá thuê (₫/tháng)', rent), field('Tiền cọc (₫)', dep), field('Chu kỳ thanh toán', cycle),
-        field('Hạn trả mỗi kỳ (ngày trong tháng)', due), field('Phạt trễ hạn (₫/ngày)', late),
-        field('Phương thức thanh toán *', method), template.root, field('Điều khoản điện *', electric), field('Điều khoản nước *', water),
-        field('Dịch vụ chung của khu trọ', services),
-        ...(fit.length || room.holdUntil ? [field('Khách đã đặt giữ chỗ phòng này', booking, 'Chọn để tiền khách đã đặt giữ chỗ được tính vào tiền cọc')] : [])),
+      form.root,
       roomFurnishings(room.roomId),
+      form.summary,
       h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, back, ok),
     ]);
   }

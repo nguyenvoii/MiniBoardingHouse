@@ -393,7 +393,7 @@ public class OccupancyService {
     private void fill(RoomResident r, ResidentRequest req, String name) {
         r.setFullName(name);
         r.setPhoneNumber(blank(req.phoneNumber()));
-        r.setIdentityNumber(blank(req.identityNumber()));
+        r.setIdentityNumber(checkedIdentity(req.identityNumber(), r));
         r.setRelationshipWithPrimary(blank(req.relationship()));
         if (req.dateOfBirth() != null && req.dateOfBirth().isAfter(LocalDate.now(clock))) {
             throw bad("Ngày sinh không được ở tương lai");
@@ -405,6 +405,38 @@ public class OccupancyService {
                     req.tempResidenceRegisteredOn() == null ? "PENDING" : "REGISTERED",
                     req.tempResidenceRegisteredOn(), r.getTempResidenceNote())));
         }
+    }
+
+    /**
+     * CCCD người ở cùng vẫn không bắt buộc (luật không đòi), nhưng đã nhập thì phải đúng 9 hoặc 12 chữ số và không trùng
+     * người ở cùng đang ở nơi khác hoặc khách thuê đang có hợp đồng.
+     */
+    private String checkedIdentity(String raw, RoomResident self) {
+        String id = blank(raw);
+        if (id == null) {
+            return null;
+        }
+        if (!com.group7.minihouse.chi.service.TenantService.isValidIdentity(id)) {
+            throw bad("Số CCCD người ở cùng phải gồm đúng 9 hoặc 12 chữ số, không có chữ hay dấu cách. "
+                    + "Sửa lại ô CCCD, hoặc để trống nếu chưa có.");
+        }
+        long sameResident = em.createQuery("select count(x) from RoomResident x where x.identityNumber = :id "
+                        + "and x.isActive = true and x.residentId <> :self", Long.class)
+                .setParameter("id", id).setParameter("self", self.getResidentId() == null ? -1 : self.getResidentId())
+                .getSingleResult();
+        if (sameResident > 0) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Số CCCD này đã được khai cho một người ở cùng khác. "
+                    + "Kiểm tra lại số vừa nhập, hoặc cho người đó rời phòng cũ trước.");
+        }
+        long asTenant = em.createQuery("select count(c) from RentalContract c where c.tenant.identityNumber = :id "
+                        + "and c.status in :live", Long.class)
+                .setParameter("id", id).setParameter("live", Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED", "PENDING_LANDLORD_SIGN", "PENDING_TENANT_SIGN", "CHANGE_REQUESTED", "DRAFT"))
+                .getSingleResult();
+        if (asTenant > 0) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Số CCCD này đang là của một khách thuê có hợp đồng. "
+                    + "Một người không thể vừa đứng tên hợp đồng vừa là người ở cùng; kiểm tra lại số CCCD.");
+        }
+        return id;
     }
 
     private static String blank(String s) {

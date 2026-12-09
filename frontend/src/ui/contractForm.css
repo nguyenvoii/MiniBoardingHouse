@@ -1,0 +1,60 @@
+/* Form lập hợp đồng hai cột: ô nhập bên trái, tờ hợp đồng xem trước bên phải. */
+.cf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.cf-form { display: grid; gap: 22px; min-width: 0; }
+.cf [hidden] { display: none !important; }
+.cf-top { display: grid; gap: 12px; }
+.cf-top:empty { display: none; }
+.cf-sec { display: grid; gap: 12px; padding-top: 18px; border-top: 1px solid var(--line); }
+.cf-sec:first-of-type { border-top: 0; padding-top: 0; }
+.cf-sec h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); }
+.cf-echo { display: block; min-height: 1.2em; font-size: 12.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.cf-hint { margin: 0; color: var(--ink-3); font-size: 13px; line-height: 1.5; max-width: 62ch; }
+.cf-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.cf-sec .seg { flex-wrap: wrap; width: fit-content; max-width: 100%; }
+.cf-check { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
+.cf-check input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--primary); flex: none; }
+.cf-check b { display: block; color: var(--ink); }
+.cf-check small { display: block; margin-top: 2px; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
+.cf-services ul { margin: 0; padding-left: 18px; color: var(--ink-2); line-height: 1.7; }
+
+.cf-summary { display: grid; gap: 2px; font-size: 13.5px; color: var(--ink-2); margin-right: auto; text-align: left; font-variant-numeric: tabular-nums; }
+.cf-summary .cf-first { color: var(--ink-3); }
+
+.cf-preview { position: sticky; top: 0; display: grid; gap: 10px; min-width: 0; max-height: calc(100dvh - 190px); grid-template-rows: auto minmax(0, 1fr); }
+.cf-preview-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.cf-preview-head h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.cf-preview-head .cf-hint { font-size: 12.5px; }
+
+.paper { overflow: auto; background: #fff; color: #17211b; padding: 28px 30px 32px; border: 1px solid var(--line-strong); border-radius: var(--r); box-shadow: 0 1px 2px rgb(20 35 28 / 0.08), 0 8px 24px rgb(20 35 28 / 0.08); font-size: 13px; line-height: 1.55; min-height: 280px; }
+.paper:focus-visible { outline: 3px solid var(--plate); outline-offset: 2px; }
+.paper .p-nation { display: grid; gap: 2px; text-align: center; font-size: 12.5px; }
+.paper .p-motto { text-decoration: underline; text-underline-offset: 3px; }
+.paper .p-title { margin: 18px 0 2px; text-align: center; font-size: 17px; letter-spacing: 0.01em; }
+.paper .p-sub { margin: 0 0 12px; text-align: center; color: #3f5147; }
+.paper .p-heading { margin: 16px 0 4px; font-size: 13.5px; }
+.paper .p-party { margin: 12px 0 2px; font-weight: 700; }
+.paper .p-line { margin: 0 0 4px; text-align: justify; hyphens: auto; transition: background-color 0.5s cubic-bezier(0.16, 1, 0.3, 1); border-radius: 3px; }
+.paper .p-bullet { padding-left: 14px; }
+.paper .p-note { font-style: italic; color: #3f5147; }
+.paper .p-line.flash { background: color-mix(in srgb, var(--plate) 55%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--plate) 55%, transparent); transition-duration: 0.08s; }
+.paper .p-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 20px; text-align: center; }
+.paper .p-sign > div { display: grid; gap: 2px; justify-items: center; }
+.paper .p-sign .p-name { margin-top: 54px; }
+.cf-empty { margin: 40px 12px; text-align: center; color: var(--ink-3); font-family: var(--font); }
+
+.cf-stack { grid-template-columns: minmax(0, 1fr); }
+.cf-stack .cf-preview { position: static; max-height: none; }
+.cf-stack .paper { max-height: 60dvh; }
+
+@media (max-width: 960px) {
+  .cf { grid-template-columns: minmax(0, 1fr); }
+  .cf-preview { position: static; max-height: none; }
+  .paper { max-height: 70dvh; }
+}
+@media (max-width: 520px) {
+  .cf-row { grid-template-columns: minmax(0, 1fr); }
+  .paper { padding: 20px 16px 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .paper .p-line { transition: none; }
+}

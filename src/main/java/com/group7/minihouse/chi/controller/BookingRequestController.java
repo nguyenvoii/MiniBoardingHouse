@@ -47,7 +47,8 @@ public class BookingRequestController {
     public ApiResponse<BookingRequestDTO.Response> reject(@PathVariable Integer id,
                                                           @RequestBody(required = false) BookingRequestDTO.RejectRequest req) {
         String reason = (req != null) ? req.getRejectionReason() : null;
-        return ApiResponse.ok("Đã từ chối yêu cầu đặt phòng", bookingRequestService.reject(id, reason));
+        return ApiResponse.ok("Đã từ chối yêu cầu đặt phòng", bookingRequestService.reject(id, reason,
+                req == null ? null : req.getDepositOutcome(), req == null ? null : req.getDepositOutcomeNote()));
     }
 
     @PatchMapping("/{id}/deposit")
@@ -57,7 +58,9 @@ public class BookingRequestController {
     }
 
     @PatchMapping("/{id}/cancel")
-    public ApiResponse<BookingRequestDTO.Response> cancel(@PathVariable Integer id) {
-        return ApiResponse.ok("Đã hủy yêu cầu đặt phòng", bookingRequestService.cancel(id));
+    public ApiResponse<BookingRequestDTO.Response> cancel(@PathVariable Integer id,
+                                                          @RequestBody(required = false) BookingRequestDTO.CancelRequest req) {
+        return ApiResponse.ok("Đã hủy yêu cầu đặt phòng", bookingRequestService.cancel(id,
+                req == null ? null : req.getDepositOutcome(), req == null ? null : req.getDepositOutcomeNote()));
     }
 }

@@ -1,4 +1,5 @@
 import { optionPicker } from '../ui/roomPicker';
+import { meterChanges } from './roomMeters';
 import { meterConsumption } from './meterConsumption';
 import { meterGrid } from './meterGrid';
 import { h, busy, mount } from '../lib/dom';
@@ -164,8 +165,11 @@ function record(period: MeterPeriod, missing: MissingRoom[], pre: MissingRoom | 
     if (!ne.checkValidity() || !nw.checkValidity()) { err.replaceChildren(formError('Chỉ số phải là số nguyên không âm.')); return; }
     if (ne.value === '' || nw.value === '') { err.replaceChildren(formError('Nhập đủ số điện và số nước mới.')); return; }
     const o = olds.get(Number(room.value()));
-    if (o && Number(ne.value) < o.e) { err.replaceChildren(formError(`Số điện mới (${ne.value}) nhỏ hơn số cũ (${o.e}). Kiểm tra lại công tơ.`)); ne.focus(); return; }
-    if (o && Number(nw.value) < o.w) { err.replaceChildren(formError(`Số nước mới (${nw.value}) nhỏ hơn số cũ (${o.w}). Kiểm tra lại công tơ.`)); nw.focus(); return; }
+    const lowMeter = (kind: string, now: string, old: number): HTMLElement => h('div', null,
+      formError(`Số ${kind} mới (${now}) nhỏ hơn số cũ (${old}). Nếu bạn gõ nhầm, hãy sửa lại số. Nếu công tơ vừa được thay hoặc đã quay vòng về 0, bấm Ghi thay công tơ để khai báo, rồi mở lại hộp thoại này.`),
+      h('button', { class: 'btn secondary sm', type: 'button', onclick: () => meterChanges(Number(room.value())) }, 'Ghi thay công tơ'));
+    if (o && Number(ne.value) < o.e) { err.replaceChildren(lowMeter('điện', ne.value, o.e)); ne.focus(); return; }
+    if (o && Number(nw.value) < o.w) { err.replaceChildren(lowMeter('nước', nw.value, o.w)); nw.focus(); return; }
     try {
       const saved = await api.post<{ readingId: number }>('/api/meter-readings', { periodId: period.periodId, roomId: Number(room.value()), newElectric: Number(ne.value), newWater: Number(nw.value), recordedByUserId: s.userId });
       const failed: string[] = [];

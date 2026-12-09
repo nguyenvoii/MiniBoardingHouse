@@ -1,6 +1,6 @@
 import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
-import { api, ApiError, can, errText, Page, PROPERTY_ID } from '../lib/api';
+import { api, can, errText, Page, PROPERTY_ID } from '../lib/api';
 import { getMonth } from '../lib/ctx';
 import { date, money, monthLabel } from '../lib/format';
 import type { Anomaly, Calculation, EligibleContract, Fee, Invoice, Issue, Period } from '../data/types';
@@ -93,7 +93,7 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
   }));
 
   // UC72: cách chia khoản «Điện nước chung» cho các phòng
-  const alloc = select([['PER_RESIDENT', 'Chia điện nước chung theo số người ở'], ['PER_ROOM', 'Chia đều theo số phòng']], 'PER_RESIDENT', { 'aria-label': 'Cách chia điện nước chung', disabled: !draft });
+  const alloc = select([['PER_RESIDENT', 'Chi phí chung: chia theo số người ở'], ['PER_ROOM', 'Chi phí chung: chia đều theo phòng']], 'PER_RESIDENT', { 'aria-label': 'Cách chia chi phí điện nước chung (hành lang, bơm nước)', title: 'Chỉ áp dụng cho khoản điện, nước dùng chung như hành lang, bơm nước. Điện nước trong phòng luôn tính theo công tơ riêng.', disabled: !draft });
   const calcBtn = h('button', { class: draft && p.roomCount ? 'btn secondary' : 'btn', disabled: !draft }, icon('calc', 16), p.roomCount ? 'Tính lại' : 'Tính tiền');
   const periodLabel = monthLabel(p.monthYear);
   calcBtn.addEventListener('click', async () => {
@@ -114,15 +114,7 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
   approveBtn.addEventListener('click', async () => {
     if (!await confirmDialog('Duyệt kỳ tính tiền',
       `Duyệt ${periodLabel} cho ${p.roomCount} phòng, tổng ${invoiceMoney(p.totalAmount)}. Bảng tính sẽ bị khóa và sẵn sàng phát hành hóa đơn.`, 'Duyệt kỳ', false, async () => {
-        try {
-          await api.post(approvePath);
-        } catch (e) {
-          // Thiếu chỉ số: giữ lỗi gốc và yêu cầu quyết định riêng trước khi duyệt với điện nước bằng 0.
-          if (!(e instanceof ApiError && e.status === 409 && /thieu chi so|thiếu chỉ số/i.test(e.message))) throw e;
-          if (!await confirmDialog('Còn phòng thiếu chỉ số',
-            `${e.message} Nếu vẫn duyệt ${periodLabel}, các phòng này được tính điện nước bằng 0.`,
-            'Vẫn duyệt', true, () => api.post(approvePath + '?force=true'))) throw e;
-        }
+        await api.post(approvePath); // thiếu chỉ số thì máy chủ trả lỗi kèm cách sửa, hộp thoại hiện nguyên văn
       })) return;
     toast('Đã duyệt kỳ');
     await reload();
