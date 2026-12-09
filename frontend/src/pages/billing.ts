@@ -197,11 +197,13 @@ function utilityBillPanel(p: Period, draft: boolean, reload: () => void): HTMLEl
       toast('Đã lưu hóa đơn điện lực của kỳ'); reload();
     } catch (e) { err.replaceChildren(formError(errText(e))); }
   }));
-  return panel('Đối chiếu hóa đơn điện lực (không bắt buộc)', h('div', { class: 'stack', style: 'padding:14px 18px' },
-    err,
-    h('div', { style: 'display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap' }, field('Tổng tiền trên hóa đơn điện của điện lực (₫)', box), save),
-    h('p', { class: 'muted' }, draft ? 'Chủ trọ không được thu tiền điện vượt hóa đơn của điện lực (Thông tư 60/2025). Nhập số tiền ghi trên hóa đơn điện của cả khu, hệ thống sẽ cảnh báo ở mục Cần xem lại nếu tổng tiền điện thu của các phòng vượt số này.' : 'Kỳ đã duyệt nên không sửa được số này.')),
-    { sub: p.utilityProviderBill == null ? 'Chưa nhập' : 'Đã nhập ' + money(p.utilityProviderBill) + ' ₫' });
+  return h('details', { class: 'panel', open: p.utilityProviderBill != null },
+    h('summary', { style: 'padding:12px 18px;cursor:pointer;font-weight:600' },
+      'Đối chiếu hóa đơn điện lực (không bắt buộc)', h('span', { class: 'muted', style: 'font-weight:400' }, p.utilityProviderBill == null ? ' · chưa nhập' : ' · đã nhập ' + money(p.utilityProviderBill) + ' ₫')),
+    h('div', { class: 'stack', style: 'padding:0 18px 14px' },
+      err,
+      h('div', { style: 'display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap' }, field('Tổng tiền trên hóa đơn điện của điện lực (₫)', box), save),
+      h('p', { class: 'muted' }, draft ? 'Chủ trọ không được thu tiền điện vượt hóa đơn của điện lực (Thông tư 60/2025). Nhập số tiền ghi trên hóa đơn điện của cả khu, hệ thống sẽ cảnh báo ở mục Cần xem lại nếu tổng tiền điện thu của các phòng vượt số này.' : 'Kỳ đã duyệt nên không sửa được số này.')));
 }
 
 /** Phòng đổi khách giữa tháng: có từ 2 bảng tính cùng một phòng, mỗi bảng tính theo số ngày của từng hợp đồng. */
