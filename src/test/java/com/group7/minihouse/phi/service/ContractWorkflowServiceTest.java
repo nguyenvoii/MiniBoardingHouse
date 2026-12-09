@@ -112,6 +112,7 @@ class ContractWorkflowServiceTest {
     @Mock ReceiptService receipts;
     @Mock Query query;
     @Mock TypedQuery<ContractTemplate> defaultTemplates;
+    @Mock TypedQuery<com.group7.minihouse.shared.entity.ServiceRatePlan> ratePlans;
     @TempDir Path uploads;
 
     private final List<ContractVersion> savedVersions = new ArrayList<>();
@@ -141,6 +142,13 @@ class ContractWorkflowServiceTest {
         when(defaultTemplates.setMaxResults(1)).thenReturn(defaultTemplates);
         when(defaultTemplates.setLockMode(LockModeType.PESSIMISTIC_WRITE)).thenReturn(defaultTemplates);
         when(defaultTemplates.getResultList()).thenReturn(List.of());
+        var ratePlan = new com.group7.minihouse.shared.entity.ServiceRatePlan();
+        ratePlan.setElectricUnitPrice(new java.math.BigDecimal("3800"));
+        ratePlan.setWaterUnitPrice(new java.math.BigDecimal("16000"));
+        when(em.createQuery(any(String.class), eq(com.group7.minihouse.shared.entity.ServiceRatePlan.class))).thenReturn(ratePlans);
+        when(ratePlans.setParameter(any(String.class), any())).thenReturn(ratePlans);
+        when(ratePlans.setMaxResults(1)).thenReturn(ratePlans);
+        when(ratePlans.getResultList()).thenReturn(List.of(ratePlan));
         when(tenants.findById(TENANT_ID)).thenReturn(Optional.of(tenant));
         when(repo.save(any(RentalContract.class))).thenAnswer(call -> {
             contract = call.getArgument(0);
@@ -318,7 +326,7 @@ class ContractWorkflowServiceTest {
 
         var error = fails(HttpStatus.CONFLICT, () -> workflow.submit(ID, STAFF_USER, IP));
 
-        assertEquals("Hợp đồng còn thiếu: " + label, error.getMessage());
+        assertEquals("Hợp đồng còn thiếu: " + ContractCompleteness.withHints(List.of(label)).get(0), error.getMessage());
         assertEquals("DRAFT", contract.getStatus());
         assertTrue(savedVersions.isEmpty());
         verify(tenantAccounts, never()).accountInfo(anyInt());
@@ -329,11 +337,12 @@ class ContractWorkflowServiceTest {
     void guiHopDongThieuNhieuMuc_traDayDuNhan() {
         createCompleteDraft();
         contract.setPaymentMethod(null);
-        contract.setWaterTerms(null);
+        contract.setWaterUnitPrice(null);
 
         var error = fails(HttpStatus.CONFLICT, () -> workflow.submit(ID, STAFF_USER, IP));
 
-        assertEquals("Hợp đồng còn thiếu: Phương thức thanh toán; Điều khoản nước", error.getMessage());
+        assertEquals("Hợp đồng còn thiếu: " + String.join("; ",
+                ContractCompleteness.withHints(List.of("Phương thức thanh toán", "Đơn giá nước"))), error.getMessage());
     }
 
     @Test
@@ -379,7 +388,8 @@ class ContractWorkflowServiceTest {
         contract.setWaterTerms(complete.getWaterTerms());
 
         var missing = fails(HttpStatus.CONFLICT, () -> workflow.submit(ID, STAFF_USER, IP));
-        assertEquals("Hợp đồng còn thiếu: Quyền, nghĩa vụ và cam kết của các bên (mẫu hợp đồng)", missing.getMessage());
+        assertEquals("Hợp đồng còn thiếu: " + ContractCompleteness.withHints(
+                List.of("Quyền, nghĩa vụ và cam kết của các bên (mẫu hợp đồng)")).get(0), missing.getMessage());
         assertEquals("DRAFT", contract.getStatus());
 
         var invalidTemplate = fails(HttpStatus.NOT_FOUND, () -> contracts.updatePaymentTerms(ID,
@@ -424,15 +434,15 @@ class ContractWorkflowServiceTest {
     }
 
     @Test
-    void guiLaiBanSuaXoaDieuKhoanDien_tra409VaKhongTaoPhienBan() {
+    void guiLaiBanSuaDonGiaDienKhongHopLe_tra400VaKhongTaoPhienBan() {
         createAndSubmit();
         workflow.requestChange(ID, TENANT_ID, "Điều khoản điện", "Cần làm rõ cách tính");
-        var revision = new ReviseRequest(null, null, null, null, null, "  ", null, null,
-                null, null, null, null, "Cập nhật điều khoản điện");
+        var revision = new ReviseRequest(null, null, null, null, null, null, null, null,
+                null, null, null, null, "Cập nhật đơn giá điện", java.math.BigDecimal.ZERO, null, null, null, null);
 
-        var error = fails(HttpStatus.CONFLICT, () -> workflow.revise(ID, revision, STAFF_USER, IP));
+        var error = fails(HttpStatus.BAD_REQUEST, () -> workflow.revise(ID, revision, STAFF_USER, IP));
 
-        assertEquals("Hợp đồng còn thiếu: Điều khoản điện", error.getMessage());
+        assertTrue(error.getMessage().contains("Đơn giá điện phải là số lớn hơn 0"), error.getMessage());
         assertEquals("CHANGE_REQUESTED", contract.getStatus());
         assertEquals(List.of(1), savedVersions.stream().map(ContractVersion::getVersionNo).toList());
         assertEquals(1, openRequests().size());

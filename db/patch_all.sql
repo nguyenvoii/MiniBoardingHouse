@@ -39,6 +39,7 @@ GO
 :r patch_29_rent_billing_mode.sql
 :r patch_30_short_stay.sql
 :r patch_31_default_utility_terms.sql
+:r patch_32_contract_utility_prices.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -121,7 +122,18 @@ FROM (VALUES
     ('30', 'short_stay_guests', NULL),
     ('30', 'rental_contracts', 'residence_reminded_on'),
     ('31', 'properties', 'default_electric_terms'),
-    ('31', 'properties', 'default_water_terms')
+    ('31', 'properties', 'default_water_terms'),
+    ('32', 'rental_contracts', 'electric_unit_price'),
+    ('32', 'rental_contracts', 'water_unit_price'),
+    ('32', 'rental_contracts', 'rent_increase_notice_days'),
+    ('32', 'rental_contracts', 'handover_electric_meter'),
+    ('32', 'rental_contracts', 'handover_water_meter'),
+    ('32', 'contract_addenda', 'new_electric_price'),
+    ('32', 'contract_addenda', 'new_water_price'),
+    ('32', 'booking_requests', 'deposit_outcome'),
+    ('32', 'booking_requests', 'deposit_outcome_note'),
+    ('32', 'booking_requests', 'deposit_outcome_at'),
+    ('32', 'monthly_billing_periods', 'utility_provider_bill')
 ) AS x(patch, tbl, col)
 WHERE (x.col IS NULL AND OBJECT_ID('dbo.' + x.tbl, 'U') IS NULL)
    OR (x.col IS NOT NULL AND COL_LENGTH('dbo.' + x.tbl, x.col) IS NULL)

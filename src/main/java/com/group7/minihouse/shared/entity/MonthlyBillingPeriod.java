@@ -35,6 +35,10 @@ public class MonthlyBillingPeriod {
     @Column(name = "status", nullable = false, length = 20)
     private String status;
 
+    /** Tổng tiền trên hóa đơn của điện lực trong kỳ (tùy chọn), để đối chiếu với tiền điện đã thu. */
+    @Column(name = "utility_provider_bill", precision = 18, scale = 2)
+    private java.math.BigDecimal utilityProviderBill;
+
     public MonthlyBillingPeriod() {}
 
     public Integer getBillingPeriodId() { return billingPeriodId; }
@@ -51,5 +55,8 @@ public class MonthlyBillingPeriod {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public java.math.BigDecimal getUtilityProviderBill() { return utilityProviderBill; }
+    public void setUtilityProviderBill(java.math.BigDecimal utilityProviderBill) { this.utilityProviderBill = utilityProviderBill; }
 
 }

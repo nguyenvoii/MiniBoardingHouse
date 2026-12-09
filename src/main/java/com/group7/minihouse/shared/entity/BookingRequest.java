@@ -40,6 +40,16 @@ public class BookingRequest {
     @Column(name = "rejection_reason", length = 255)
     private String rejectionReason;
 
+    /** Kết cục tiền cọc khi hủy/từ chối: REFUNDED, FORFEITED, REFUNDED_WITH_PENALTY (null = chưa xử lý). */
+    @Column(name = "deposit_outcome", length = 25)
+    private String depositOutcome;
+
+    @Column(name = "deposit_outcome_note", length = 255)
+    private String depositOutcomeNote;
+
+    @Column(name = "deposit_outcome_at")
+    private java.time.LocalDateTime depositOutcomeAt;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -82,6 +92,13 @@ public class BookingRequest {
 
     public String getRejectionReason() { return rejectionReason; }
     public void setRejectionReason(String rejectionReason) { this.rejectionReason = rejectionReason; }
+
+    public String getDepositOutcome() { return depositOutcome; }
+    public void setDepositOutcome(String depositOutcome) { this.depositOutcome = depositOutcome; }
+    public String getDepositOutcomeNote() { return depositOutcomeNote; }
+    public void setDepositOutcomeNote(String depositOutcomeNote) { this.depositOutcomeNote = depositOutcomeNote; }
+    public java.time.LocalDateTime getDepositOutcomeAt() { return depositOutcomeAt; }
+    public void setDepositOutcomeAt(java.time.LocalDateTime depositOutcomeAt) { this.depositOutcomeAt = depositOutcomeAt; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }

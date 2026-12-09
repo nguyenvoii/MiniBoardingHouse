@@ -23,7 +23,19 @@ public final class ContractWorkflowDtos {
                                 Integer paymentCycleMonths, Integer paymentDueDay, BigDecimal lateFeePerDay,
                                 String electricTerms, String waterTerms, String serviceTerms,
                                 String depositRefundConditions, LocalDate startDate, LocalDate endDate,
-                                String paymentMethod, String reason) {}
+                                String paymentMethod, String reason,
+                                BigDecimal electricUnitPrice, BigDecimal waterUnitPrice,
+                                Integer rentIncreaseNoticeDays, Integer handoverElectricMeter,
+                                Integer handoverWaterMeter) {
+        public ReviseRequest(BigDecimal monthlyRentPrice, BigDecimal depositAmount, Integer paymentCycleMonths,
+                             Integer paymentDueDay, BigDecimal lateFeePerDay, String electricTerms, String waterTerms,
+                             String serviceTerms, String depositRefundConditions, LocalDate startDate,
+                             LocalDate endDate, String paymentMethod, String reason) {
+            this(monthlyRentPrice, depositAmount, paymentCycleMonths, paymentDueDay, lateFeePerDay, electricTerms,
+                    waterTerms, serviceTerms, depositRefundConditions, startDate, endDate, paymentMethod, reason,
+                    null, null, null, null, null);
+        }
+    }
 
     public record SignatureResponse(String party, LocalDateTime signedAt, String method,
                                     @JsonInclude(JsonInclude.Include.NON_NULL) Boolean hasPaperScan) {

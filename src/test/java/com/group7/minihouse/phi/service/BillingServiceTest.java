@@ -172,6 +172,19 @@ class BillingServiceTest {
     }
 
     @Test
+    void giaGhiTrongHopDongUuTienHonBangGiaKhu() {
+        prepareExample("2026-12", RentBillingMode.ADVANCE);
+        exampleContract.setElectricUnitPrice(new BigDecimal("4000"));
+        exampleContract.setWaterUnitPrice(new BigDecimal("20000"));
+        stubExampleMeter(11, 60, 4);
+        service.calculate(10, null, null);
+        var saved = ArgumentCaptor.forClass(CalculatedMonthlyFee.class);
+        verify(feeRepo).save(saved.capture());
+        assertMoney("240000", saved.getValue().getElectricAmount()); // 60 kWh x 4.000, không dùng giá khu 3.500
+        assertMoney("80000", saved.getValue().getWaterAmount()); // 4 m3 x 20.000
+    }
+
+    @Test
     void advanceDecemberWarnsAboutMissingNovemberPeriodAndMissingRoomReading() {
         prepareExample("2026-12", RentBillingMode.ADVANCE);
         assertTrue(service.validate(10).stream().anyMatch(i -> i.message().contains("Chưa có kỳ ghi chỉ số")
@@ -209,6 +222,8 @@ class BillingServiceTest {
         assertEquals("Điện nước tháng 12/2026", result.utilityPeriod());
     }
 
+    private RentalContract exampleContract;
+
     private MonthlyBillingPeriod prepareExample(String month, RentBillingMode mode) {
         MonthlyBillingPeriod p = period("DRAFT");
         p.setMonthYear(month);
@@ -217,6 +232,9 @@ class BillingServiceTest {
         RentalContract contract = stubContractForCalculation(p);
         contract.setStartDate(LocalDate.of(2026, 11, 10));
         contract.setMonthlyRentPrice(new BigDecimal("3000000"));
+        contract.setElectricUnitPrice(null); // hợp đồng mẫu không ghi giá: tính theo bảng giá khu
+        contract.setWaterUnitPrice(null);
+        exampleContract = contract;
         var plan = new ServiceRatePlan();
         plan.setElectricUnitPrice(new BigDecimal("3500"));
         plan.setWaterUnitPrice(new BigDecimal("15000"));

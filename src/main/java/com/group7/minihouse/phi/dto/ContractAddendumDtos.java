@@ -8,12 +8,20 @@ public final class ContractAddendumDtos {
 
     private ContractAddendumDtos() {}
 
+    /** newElectricPrice/newWaterPrice (tùy chọn, chỉ cho phụ lục đổi giá): để trống là giữ giá điện/nước đang áp dụng. */
     public record CreateAddendumRequest(String type, LocalDate newEndDate, BigDecimal newMonthlyRent,
-                                        LocalDate effectiveFrom, String note) {}
+                                        LocalDate effectiveFrom, String note,
+                                        BigDecimal newElectricPrice, BigDecimal newWaterPrice) {
+        public CreateAddendumRequest(String type, LocalDate newEndDate, BigDecimal newMonthlyRent,
+                                     LocalDate effectiveFrom, String note) {
+            this(type, newEndDate, newMonthlyRent, effectiveFrom, note, null, null);
+        }
+    }
 
     public record AddendumResponse(Integer addendumId, Integer contractId, Integer addendumNo, String type,
                                    LocalDate newEndDate, BigDecimal newMonthlyRent, LocalDate effectiveFrom, String note,
                                    String status, LocalDateTime createdAt, LocalDateTime signedAt,
                                    boolean tenantSigned, LocalDateTime tenantSignedAt,
-                                   boolean landlordSigned, LocalDateTime landlordSignedAt) {}
+                                   boolean landlordSigned, LocalDateTime landlordSignedAt,
+                                   BigDecimal newElectricPrice, BigDecimal newWaterPrice) {}
 }

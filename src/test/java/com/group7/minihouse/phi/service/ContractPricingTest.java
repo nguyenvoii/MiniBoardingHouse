@@ -46,6 +46,31 @@ class ContractPricingTest {
         assertEquals(new BigDecimal("3500000"), pricing.rentOn(contract, march.plusDays(1)));
     }
 
+    @Test
+    void giaDienNuoc_phuLucRoiHopDongRoiBangGiaKhu() {
+        var repository = mock(ContractAddendumRepository.class);
+        var pricing = new ContractPricing(repository);
+        var contract = ContractFixtures.completeContract();
+        contract.setContractId(100);
+        LocalDate march = LocalDate.of(2027, 3, 1);
+        // phụ lục mới nhất chỉ đổi giá điện, phụ lục trước đó đổi giá nước: mỗi giá lấy phụ lục gần nhất có ghi giá đó
+        var newest = price(2, march, "3000000", "SIGNED");
+        newest.setNewElectricPrice(new BigDecimal("4200"));
+        var older = price(1, LocalDate.of(2027, 1, 1), "3000000", "SIGNED");
+        older.setNewWaterPrice(new BigDecimal("18000"));
+        when(repository.findByContractContractIdAndTypeAndStatusAndEffectiveFromLessThanEqualOrderByEffectiveFromDescAddendumNoDesc(
+                eq(100), eq("PRICE"), eq("SIGNED"), eq(march))).thenReturn(List.of(newest, older));
+
+        assertEquals(new BigDecimal("4200"), pricing.electricOn(contract, march, new BigDecimal("3500")));
+        assertEquals(new BigDecimal("18000"), pricing.waterOn(contract, march, new BigDecimal("15000")));
+        // chưa có phụ lục: giá ghi trên hợp đồng (3800 / 16000 trong dữ liệu mẫu), rồi mới đến bảng giá khu
+        LocalDate before = LocalDate.of(2026, 12, 1);
+        assertEquals(new BigDecimal("3800"), pricing.electricOn(contract, before, new BigDecimal("3500")));
+        contract.setElectricUnitPrice(null);
+        assertEquals(new BigDecimal("3500"), pricing.electricOn(contract, before, new BigDecimal("3500")));
+        assertEquals(null, pricing.electricOn(contract, before, null));
+    }
+
     private static ContractAddendum price(int no, LocalDate day, String rent, String status) {
         var addendum = new ContractAddendum();
         addendum.setType("PRICE");

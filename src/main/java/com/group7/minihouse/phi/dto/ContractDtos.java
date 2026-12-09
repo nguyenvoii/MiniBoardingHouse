@@ -22,21 +22,32 @@ public final class ContractDtos {
                                         LocalDate startDate, LocalDate endDate,
                                         BigDecimal monthlyRentPrice, BigDecimal depositAmount,
                                         Integer paymentCycleMonths, Integer paymentDueDay,
-                                        BigDecimal lateFeePerDay, Integer bookingId, String paymentMethod) {
+                                        BigDecimal lateFeePerDay, Integer bookingId, String paymentMethod,
+                                        BigDecimal electricUnitPrice, BigDecimal waterUnitPrice,
+                                        Integer rentIncreaseNoticeDays, Integer handoverElectricMeter,
+                                        Integer handoverWaterMeter) {
+        public CreateContractRequest(Integer roomId, Integer tenantId, Integer templateId, LocalDate startDate,
+                                     LocalDate endDate, BigDecimal monthlyRentPrice, BigDecimal depositAmount,
+                                     Integer paymentCycleMonths, Integer paymentDueDay, BigDecimal lateFeePerDay,
+                                     Integer bookingId, String paymentMethod) {
+            this(roomId, tenantId, templateId, startDate, endDate, monthlyRentPrice, depositAmount,
+                    paymentCycleMonths, paymentDueDay, lateFeePerDay, bookingId, paymentMethod, null, null, null, null, null);
+        }
+
         /** bookingId (tuỳ chọn): yêu cầu giữ chỗ đã duyệt (APPROVED) của đúng khách và phòng; tiền giữ chỗ thành tiền cọc. */
         public CreateContractRequest(Integer roomId, Integer tenantId, Integer templateId, LocalDate startDate,
                                      LocalDate endDate, BigDecimal monthlyRentPrice, BigDecimal depositAmount,
                                      Integer paymentCycleMonths, Integer paymentDueDay, BigDecimal lateFeePerDay,
                                      Integer bookingId) {
             this(roomId, tenantId, templateId, startDate, endDate, monthlyRentPrice, depositAmount,
-                    paymentCycleMonths, paymentDueDay, lateFeePerDay, bookingId, null);
+                    paymentCycleMonths, paymentDueDay, lateFeePerDay, bookingId, null, null, null, null, null, null);
         }
 
         public CreateContractRequest(Integer roomId, Integer tenantId, Integer templateId, LocalDate startDate,
                                      LocalDate endDate, BigDecimal monthlyRentPrice, BigDecimal depositAmount,
                                      Integer paymentCycleMonths, Integer paymentDueDay, BigDecimal lateFeePerDay) {
             this(roomId, tenantId, templateId, startDate, endDate, monthlyRentPrice, depositAmount,
-                    paymentCycleMonths, paymentDueDay, lateFeePerDay, null, null);
+                    paymentCycleMonths, paymentDueDay, lateFeePerDay, null, null, null, null, null, null, null);
         }
     }
 
@@ -49,7 +60,14 @@ public final class ContractDtos {
                                       Integer templateId) {}
 
     /** UC44. */
-    public record UtilityTermsRequest(String electricTerms, String waterTerms, String serviceTerms) {}
+    public record UtilityTermsRequest(String electricTerms, String waterTerms, String serviceTerms,
+                                      BigDecimal electricUnitPrice, BigDecimal waterUnitPrice,
+                                      Integer rentIncreaseNoticeDays, Integer handoverElectricMeter,
+                                      Integer handoverWaterMeter) {
+        public UtilityTermsRequest(String electricTerms, String waterTerms, String serviceTerms) {
+            this(electricTerms, waterTerms, serviceTerms, null, null, null, null, null);
+        }
+    }
 
     /** UC48. */
     public record ExtendRequest(LocalDate newEndDate) {}
@@ -84,7 +102,10 @@ public final class ContractDtos {
                                    String depositRefundConditions, String digitalSignatureUrl,
                                    String pdfContractUrl, String status, LocalDateTime createdAt,
                                    Integer version, List<SignatureResponse> signatures,
-                                   ChangeRequestResponse openChangeRequest) {}
+                                   ChangeRequestResponse openChangeRequest,
+                                   BigDecimal electricUnitPrice, BigDecimal waterUnitPrice,
+                                   Integer rentIncreaseNoticeDays, Integer handoverElectricMeter,
+                                   Integer handoverWaterMeter) {}
 
     public record AdjustmentResponse(Integer adjustmentId, String adjustmentType, String oldValue,
                                      String newValue, Integer adjustedBy, LocalDateTime adjustedAt) {}

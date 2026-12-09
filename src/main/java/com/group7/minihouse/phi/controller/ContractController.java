@@ -80,6 +80,13 @@ public class ContractController {
         return ApiResponse.ok(service.create(req, actor(user), http.getRemoteAddr()));
     }
 
+    /** Xem trước tờ hợp đồng từ dữ liệu đang điền trong form (không lưu gì). */
+    @PostMapping("/api/contracts/preview")
+    @PreAuthorize(STAFF)
+    public ApiResponse<com.group7.minihouse.shared.export.PaperDocument> preview(@RequestBody CreateContractRequest req) {
+        return ApiResponse.ok(service.preview(req));
+    }
+
     @GetMapping("/api/contracts/preflight")
     @PreAuthorize(STAFF)
     public ApiResponse<java.util.List<String>> preflight(@RequestParam Integer roomId, @RequestParam Integer tenantId) {

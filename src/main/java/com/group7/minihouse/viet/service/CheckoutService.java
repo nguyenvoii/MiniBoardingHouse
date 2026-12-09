@@ -76,13 +76,15 @@ public class CheckoutService {
     private final MeterReadingService meterService;
     private final BillingService billingService;
     private final ContractChargeService chargeService;
+    private final com.group7.minihouse.phi.service.ContractPricing contractPricing;
 
     public CheckoutService(CheckoutRequestRepository checkoutRepository,
                            CheckoutInspectionRepository inspectionRepository,
                            DepositRefundVoucherRepository voucherRepository, TenantRoomResolver tenantRoomResolver,
                            ActorResolver actorResolver, DebtService debtService,
                            ContractEndService endService, MeterReadingService meterService,
-                           BillingService billingService, ContractChargeService chargeService) {
+                           BillingService billingService, ContractChargeService chargeService,
+                           com.group7.minihouse.phi.service.ContractPricing contractPricing) {
         this.meterService = meterService;
         this.checkoutRepository = checkoutRepository;
         this.inspectionRepository = inspectionRepository;
@@ -93,6 +95,7 @@ public class CheckoutService {
         this.endService = endService;
         this.billingService = billingService;
         this.chargeService = chargeService;
+        this.contractPricing = contractPricing;
     }
 
     // ---------- UC101: tiep nhan yeu cau ----------
@@ -450,11 +453,17 @@ public class CheckoutService {
             throw new BusinessException("Chỉ số điện/nước cuối nhỏ hơn mốc đã tính tiền hoặc mốc nhận phòng");
         }
         var plan = billingService.ratePlan(month);
-        if (plan == null) {
-            throw new BusinessException("Chưa có đơn giá điện nước hiệu lực trong tháng trả phòng " + month);
+        // Giá ghi trong hợp đồng (hoặc phụ lục đã ký) được ưu tiên, không có thì dùng bảng giá của khu.
+        BigDecimal electricPrice = contractPricing.electricOn(contract, month.atDay(1),
+                plan == null ? null : plan.getElectricUnitPrice());
+        BigDecimal waterPrice = contractPricing.waterOn(contract, month.atDay(1),
+                plan == null ? null : plan.getWaterUnitPrice());
+        if (electricPrice == null || waterPrice == null) {
+            throw new BusinessException("Chưa có đơn giá điện nước hiệu lực trong tháng trả phòng " + month
+                    + ". Vào Cài đặt, mục Đơn giá điện nước, thêm bảng giá hiệu lực cho tháng này (hoặc ghi giá trong hợp đồng) rồi thử lại");
         }
-        return new AdvanceSettlement(credit, unusedDays, plan.getElectricUnitPrice().multiply(BigDecimal.valueOf(usedElectric)),
-                plan.getWaterUnitPrice().multiply(BigDecimal.valueOf(usedWater)), baseline.day(), day);
+        return new AdvanceSettlement(credit, unusedDays, electricPrice.multiply(BigDecimal.valueOf(usedElectric)),
+                waterPrice.multiply(BigDecimal.valueOf(usedWater)), baseline.day(), day);
     }
 
     private UtilityBaseline utilityBaseline(RentalContract contract, YearMonth month, LocalDate checkoutDay) {

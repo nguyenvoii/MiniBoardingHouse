@@ -26,4 +26,8 @@ public interface ContractAddendumRepository extends JpaRepository<ContractAddend
 
     Optional<ContractAddendum> findFirstByContractContractIdAndTypeAndStatusAndEffectiveFromLessThanEqualOrderByEffectiveFromDescAddendumNoDesc(
             Integer contractId, String type, String status, LocalDate day);
+
+    /** Phụ lục đổi giá đã ký có hiệu lực đến ngày {@code day}, mới nhất trước (để tìm giá điện/nước gần nhất). */
+    List<ContractAddendum> findByContractContractIdAndTypeAndStatusAndEffectiveFromLessThanEqualOrderByEffectiveFromDescAddendumNoDesc(
+            Integer contractId, String type, String status, LocalDate day);
 }

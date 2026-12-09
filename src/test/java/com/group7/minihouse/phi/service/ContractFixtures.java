@@ -63,6 +63,8 @@ final class ContractFixtures {
         contract.setPaymentCycleMonths(1);
         contract.setPaymentDueDay(5);
         contract.setPaymentMethod("BOTH");
+        contract.setElectricUnitPrice(new BigDecimal("3800"));
+        contract.setWaterUnitPrice(new BigDecimal("16000"));
         contract.setElectricTerms("Điện theo công tơ");
         contract.setWaterTerms("Nước theo công tơ");
         return contract;
@@ -84,8 +86,8 @@ final class ContractFixtures {
                 missing("Phương thức thanh toán", c -> c.setPaymentMethod(null)),
                 missing("Thời hạn thuê", c -> c.setEndDate(c.getStartDate())),
                 missing("Tiền cọc", c -> c.setDepositAmount(null)),
-                missing("Điều khoản điện", c -> c.setElectricTerms(null)),
-                missing("Điều khoản nước", c -> c.setWaterTerms(" ")),
+                missing("Đơn giá điện", c -> c.setElectricUnitPrice(null)),
+                missing("Đơn giá nước", c -> c.setWaterUnitPrice(BigDecimal.ZERO)),
                 missing("Số người ở tối đa", c -> c.getRoom().setMaxOccupants(null)),
                 missing("Nội quy", c -> c.getRoom().getProperty().setHouseRules(" \n")),
                 missing("Quyền, nghĩa vụ và cam kết của các bên (mẫu hợp đồng)",

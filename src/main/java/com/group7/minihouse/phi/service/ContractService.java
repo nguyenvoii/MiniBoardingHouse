@@ -27,6 +27,10 @@ import com.group7.minihouse.shared.entity.ContractChangeRequest;
 import com.group7.minihouse.shared.entity.ContractSignature;
 import com.group7.minihouse.shared.entity.ContractTemplate;
 import com.group7.minihouse.shared.entity.RentalContract;
+import com.group7.minihouse.shared.entity.ServiceRatePlan;
+import com.group7.minihouse.shared.entity.PropertyServiceRate;
+import com.group7.minihouse.shared.export.PaperDocument;
+import com.group7.minihouse.shared.export.PaperPdfWriter;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.Tenant;
 import com.group7.minihouse.shared.entity.User;
@@ -93,6 +97,7 @@ public class ContractService {
     private final EntityManager em;
     private final FileStorage fileStorage;
     private final TableExporter exporter;
+    private final PaperPdfWriter paperPdf = new PaperPdfWriter();
     private final MeterReadingService meterService;
     private final ActivityLogService activityLogService;
     private final ContractEndService endService;
@@ -152,7 +157,7 @@ public class ContractService {
         }
         ContractTemplate template = req.templateId() == null ? defaultTemplate() : requireTemplate(req.templateId());
         var missing = ContractCompleteness.missingBeforeDrafting(room, tenant, template);
-        if (!missing.isEmpty()) throw bad("Chưa đủ thông tin để lập hợp đồng: " + String.join(", ", missing));
+        if (!missing.isEmpty()) throw bad("Chưa đủ thông tin để lập hợp đồng: " + String.join("; ", ContractCompleteness.withHints(missing)));
         BigDecimal rent = req.monthlyRentPrice() != null ? req.monthlyRentPrice() : room.getBaseRentPrice();
         BigDecimal deposit = req.depositAmount() != null ? req.depositAmount() : room.getDepositAmount();
         int cycle = req.paymentCycleMonths() != null ? req.paymentCycleMonths() : 1;
@@ -175,6 +180,15 @@ public class ContractService {
         c.setPaymentCycleMonths(cycle);
         c.setPaymentDueDay(dueDay);
         c.setPaymentMethod(checkedPaymentMethod(req.paymentMethod()));
+        // Đơn giá điện nước: lấy giá người dùng nhập, không có thì chụp lại bảng giá hiện hành của khu vào hợp đồng.
+        ServiceRatePlan plan = ratePlanOn(req.startDate());
+        c.setElectricUnitPrice(checkedUnitPrice(req.electricUnitPrice() != null ? req.electricUnitPrice()
+                : plan == null ? null : plan.getElectricUnitPrice(), "điện", "kWh"));
+        c.setWaterUnitPrice(checkedUnitPrice(req.waterUnitPrice() != null ? req.waterUnitPrice()
+                : plan == null ? null : plan.getWaterUnitPrice(), "nước", "m³"));
+        c.setRentIncreaseNoticeDays(checkedNoticeDays(req.rentIncreaseNoticeDays()));
+        c.setHandoverElectricMeter(checkedMeter(req.handoverElectricMeter(), "điện"));
+        c.setHandoverWaterMeter(checkedMeter(req.handoverWaterMeter(), "nước"));
         c.setElectricTerms(room.getProperty().getDefaultElectricTerms()); // mặc định của khu trọ, sửa được ở bản nháp
         c.setWaterTerms(room.getProperty().getDefaultWaterTerms());
         c.setLateFeePerDay(req.lateFeePerDay() != null ? req.lateFeePerDay() : BigDecimal.ZERO);
@@ -194,7 +208,7 @@ public class ContractService {
     public List<String> preflight(Integer roomId, Integer tenantId) {
         ContractTemplate template = em.createQuery("select t from ContractTemplate t where t.isDefault = true order by t.templateId asc",
                 ContractTemplate.class).setMaxResults(1).getResultList().stream().findFirst().orElse(null);
-        return ContractCompleteness.missingBeforeDrafting(room(roomId), tenant(tenantId), template);
+        return ContractCompleteness.withHints(ContractCompleteness.missingBeforeDrafting(room(roomId), tenant(tenantId), template));
     }
 
     private ContractTemplate defaultTemplate() {
@@ -437,9 +451,64 @@ public class ContractService {
         return toResponse(c);
     }
 
+    /** Đơn giá bảng giá khu có hiệu lực tại {@code day} (mới nhất); null nếu khu chưa khai bảng giá. */
+    private ServiceRatePlan ratePlanOn(LocalDate day) {
+        return em.createQuery("select p from ServiceRatePlan p where p.effectiveStartDate <= :d "
+                        + "and (p.effectiveEndDate is null or p.effectiveEndDate >= :d) "
+                        + "order by p.effectiveStartDate desc", ServiceRatePlan.class)
+                .setParameter("d", day).setMaxResults(1).getResultList().stream().findFirst().orElse(null);
+    }
+
+    static BigDecimal checkedUnitPrice(BigDecimal value, String what, String unit) {
+        if (value == null) {
+            return null;
+        }
+        if (value.signum() <= 0 || value.stripTrailingZeros().scale() > 2 || value.compareTo(new BigDecimal("1000000")) > 0) {
+            throw bad("Đơn giá " + what + " phải là số lớn hơn 0 và không quá 1.000.000 đ/" + unit
+                    + " (ví dụ 3.800). Hãy nhập lại ô Đơn giá " + what + ".");
+        }
+        return value;
+    }
+
+    static Integer checkedNoticeDays(Integer value) {
+        if (value == null) {
+            return 30;
+        }
+        if (value < 0 || value > 365) {
+            throw bad("Số ngày báo trước khi tăng giá phải từ 0 đến 365 (thường là 30). Hãy nhập lại ô Báo trước khi tăng giá.");
+        }
+        return value;
+    }
+
+    static Integer checkedMeter(Integer value, String what) {
+        if (value != null && value < 0) {
+            throw bad("Chỉ số " + what + " lúc bàn giao không được âm. Hãy đọc lại đồng hồ hoặc để trống ô này.");
+        }
+        return value;
+    }
+
     void applyUtilityTerms(RentalContract c, UtilityTermsRequest req, Integer actorId) {
         if (req == null) {
             throw bad("Thiếu điều khoản hợp đồng");
+        }
+        if (req.electricUnitPrice() != null) {
+            BigDecimal price = checkedUnitPrice(req.electricUnitPrice(), "điện", "kWh");
+            record(c, "ELECTRIC_PRICE", String.valueOf(c.getElectricUnitPrice()), price.toPlainString(), actorId);
+            c.setElectricUnitPrice(price);
+        }
+        if (req.waterUnitPrice() != null) {
+            BigDecimal price = checkedUnitPrice(req.waterUnitPrice(), "nước", "m³");
+            record(c, "WATER_PRICE", String.valueOf(c.getWaterUnitPrice()), price.toPlainString(), actorId);
+            c.setWaterUnitPrice(price);
+        }
+        if (req.rentIncreaseNoticeDays() != null) {
+            c.setRentIncreaseNoticeDays(checkedNoticeDays(req.rentIncreaseNoticeDays()));
+        }
+        if (req.handoverElectricMeter() != null) {
+            c.setHandoverElectricMeter(checkedMeter(req.handoverElectricMeter(), "điện"));
+        }
+        if (req.handoverWaterMeter() != null) {
+            c.setHandoverWaterMeter(checkedMeter(req.handoverWaterMeter(), "nước"));
         }
         if (req.electricTerms() != null) {
             String terms = checkedUtilityTerms(req.electricTerms());
@@ -477,70 +546,74 @@ public class ContractService {
         }
     }
 
-    /** Tao noi dung PDF theo mau (khong luu file; moi lan tai se dung lai du lieu moi nhat). */
+    /** Tạo PDF theo mẫu 9 Điều (không lưu file; mỗi lần tải dựng lại từ dữ liệu mới nhất). */
     @Transactional(readOnly = true) // SRS 13#11: GET khong ghi DB; pdf_contract_url duoc dat luc lap hop dong
     public byte[] pdf(Integer id, Integer actorId) {
-        List<String> lines = pdfLines(load(id));
-        return exporter.toTextPdf(lines.get(0), lines.subList(1, lines.size()));
+        return paperPdf.write(document(load(id)));
     }
 
-    List<String> pdfLines(RentalContract c) {
-        Tenant t = c.getTenant();
-        Room room = c.getRoom();
-        var property = room.getProperty();
-        LocalDate handover = c.getHandoverDate() == null ? c.getStartDate() : c.getHandoverDate();
-        List<String> l = new ArrayList<>();
-        l.add("HỢP ĐỒNG THUÊ PHÒNG TRỌ");
-        l.add("Số hợp đồng: " + c.getContractCode());
-        l.add("");
-        l.add("Họ tên bên cho thuê: " + (property == null ? "" : nz(property.getLandlordName())));
-        l.add("Địa chỉ bên cho thuê: " + (property == null ? "" : nz(property.getLandlordAddress())));
-        l.add("CCCD bên cho thuê: " + (property == null ? "" : nz(property.getLandlordIdentityNumber())));
-        if (property != null && property.getLandlordPhone() != null) {
-            l.add("Số điện thoại bên cho thuê: " + property.getLandlordPhone());
+    /** Nội dung tờ hợp đồng của hợp đồng đã lưu. */
+    PaperDocument document(RentalContract c) {
+        LocalDate day = c.getCreatedAt() == null ? LocalDate.now() : c.getCreatedAt().toLocalDate();
+        return ContractDocumentBuilder.build(c, activeServices(c), day);
+    }
+
+    private List<PropertyServiceRate> activeServices(RentalContract c) {
+        var property = c.getRoom() == null ? null : c.getRoom().getProperty();
+        if (property == null || property.getPropertyId() == null) {
+            return List.of();
         }
-        l.add("Họ tên bên thuê: " + nz(t.getFullName()));
-        l.add("CCCD bên thuê: " + nz(t.getIdentityNumber()));
-        l.add("Địa chỉ thường trú bên thuê: " + nz(t.getPermanentAddress()));
-        l.add("Số điện thoại bên thuê: " + nz(t.getPhoneNumber()));
-        l.add("");
-        l.add("Địa chỉ nhà: " + (property == null ? "" : nz(property.getAddress())));
-        l.add("Số phòng: " + nz(room.getRoomCode()));
-        l.add("Diện tích phòng: " + (room.getAreaSqm() == null ? "" : room.getAreaSqm().toPlainString() + " m²"));
-        l.add("Số người ở tối đa: " + (room.getMaxOccupants() == null ? "" : room.getMaxOccupants()));
-        l.add("Thiết bị đi kèm:");
-        for (var item : room.getFurnishings()) {
-            l.add(item.getItemName() + (item.getQuantity() == null ? "" : " (số lượng: " + item.getQuantity() + ")"));
+        return em.createQuery("select s from PropertyServiceRate s where s.property.propertyId = :p "
+                        + "and s.isActive = true order by s.rateId", PropertyServiceRate.class)
+                .setParameter("p", property.getPropertyId()).getResultList();
+    }
+
+    /**
+     * Xem trước tờ hợp đồng khi đang điền form lập hợp đồng: dựng từ dữ liệu đang nhập, không ghi gì vào DB và không
+     * báo lỗi thiếu thông tin (chỗ thiếu in dòng chấm). Giá trị không hợp lệ được bỏ qua để người dùng gõ dở vẫn thấy bản xem trước.
+     */
+    @Transactional(readOnly = true)
+    public PaperDocument preview(CreateContractRequest req) {
+        if (req == null || req.roomId() == null) {
+            throw bad("Chọn phòng trước để xem trước hợp đồng");
         }
-        l.add("");
-        l.add("Thời hạn thuê: từ " + ContractText.date(c.getStartDate()) + " đến " + ContractText.date(c.getEndDate()));
-        l.add("Ngày bàn giao: " + ContractText.date(handover));
-        l.add("Hợp đồng có hiệu lực kể từ khi đủ chữ ký của hai bên.");
-        l.add("Giá thuê: " + ContractText.money(c.getMonthlyRentPrice(), 0) + " đồng/tháng");
-        l.add("Tiền cọc: " + ContractText.money(c.getDepositAmount(), 0) + " đồng");
-        l.add("Chu kỳ thanh toán: " + c.getPaymentCycleMonths() + " tháng/lần");
-        l.add("Ngày đóng tiền hằng tháng: ngày " + c.getPaymentDueDay());
-        l.add("Phương thức thanh toán: " + ContractText.paymentMethod(c.getPaymentMethod(), ""));
-        l.add("Phạt trễ hạn: " + ContractText.money(c.getLateFeePerDay(), 0) + " đồng/ngày");
-        l.add("Điều khoản điện: " + nz(c.getElectricTerms()));
-        l.add("Điều khoản nước: " + nz(c.getWaterTerms()));
-        if (c.getServiceTerms() != null) l.add("Điều khoản dịch vụ chung: " + c.getServiceTerms());
-        if (c.getDepositRefundConditions() != null) l.add("Điều kiện hoàn cọc: " + c.getDepositRefundConditions());
-        l.add("");
-        l.add("Nội quy:");
-        if (property != null && property.getHouseRules() != null) {
-            l.addAll(Arrays.asList(property.getHouseRules().split("\\R")));
-        }
-        l.add("");
-        l.add("Quyền, nghĩa vụ và cam kết của các bên (mẫu hợp đồng):");
-        if (c.getTemplate() != null && c.getTemplate().getTermsContent() != null) {
-            l.addAll(Arrays.asList(c.getTemplate().getTermsContent().split("\\R")));
-        }
-        l.add("");
-        l.add("Trạng thái chữ ký bên thuê: " + (c.getDigitalSignatureUrl() == null ? "Chưa ký" : "Đã ký"));
-        l.add("Bên thuê (ký, ghi rõ họ tên)\n \n \n______________________________\n \n"
-                + "Bên cho thuê (ký, ghi rõ họ tên)\n \n \n______________________________");
-        return l;
+        Room room = room(req.roomId());
+        Tenant tenant = req.tenantId() == null ? null : tenant(req.tenantId());
+        ContractTemplate template = req.templateId() != null ? requireTemplate(req.templateId())
+                : em.createQuery("select t from ContractTemplate t where t.isDefault = true order by t.templateId asc",
+                        ContractTemplate.class).setMaxResults(1).getResultList().stream().findFirst().orElse(null);
+        LocalDate start = req.startDate() != null ? req.startDate() : LocalDate.now();
+        ServiceRatePlan plan = ratePlanOn(start);
+        RentalContract c = new RentalContract();
+        c.setRoom(room);
+        c.setTenant(tenant);
+        c.setTemplate(template);
+        c.setStartDate(req.startDate());
+        c.setEndDate(req.endDate());
+        c.setMonthlyRentPrice(positiveOr(req.monthlyRentPrice(), room.getBaseRentPrice()));
+        c.setDepositAmount(req.depositAmount() != null && req.depositAmount().signum() >= 0 ? req.depositAmount()
+                : room.getDepositAmount());
+        c.setPaymentCycleMonths(1);
+        c.setPaymentDueDay(req.paymentDueDay() != null && req.paymentDueDay() >= 1 && req.paymentDueDay() <= 28
+                ? req.paymentDueDay() : 5);
+        c.setPaymentMethod(req.paymentMethod() != null && PAYMENT_METHODS.contains(req.paymentMethod())
+                ? req.paymentMethod() : null);
+        c.setLateFeePerDay(req.lateFeePerDay() != null && req.lateFeePerDay().signum() >= 0 ? req.lateFeePerDay() : null);
+        c.setElectricUnitPrice(positiveOr(req.electricUnitPrice(), plan == null ? null : plan.getElectricUnitPrice()));
+        c.setWaterUnitPrice(positiveOr(req.waterUnitPrice(), plan == null ? null : plan.getWaterUnitPrice()));
+        c.setRentIncreaseNoticeDays(req.rentIncreaseNoticeDays() != null && req.rentIncreaseNoticeDays() >= 0
+                && req.rentIncreaseNoticeDays() <= 365 ? req.rentIncreaseNoticeDays() : 30);
+        c.setHandoverElectricMeter(req.handoverElectricMeter() != null && req.handoverElectricMeter() >= 0
+                ? req.handoverElectricMeter() : null);
+        c.setHandoverWaterMeter(req.handoverWaterMeter() != null && req.handoverWaterMeter() >= 0
+                ? req.handoverWaterMeter() : null);
+        c.setElectricTerms(room.getProperty() == null ? null : room.getProperty().getDefaultElectricTerms());
+        c.setWaterTerms(room.getProperty() == null ? null : room.getProperty().getDefaultWaterTerms());
+        return ContractDocumentBuilder.build(c, activeServices(c), LocalDate.now());
+    }
+
+    private static BigDecimal positiveOr(BigDecimal value, BigDecimal fallback) {
+        return value != null && value.signum() > 0 ? value : fallback;
     }
 
     // ------------------------------------------------------------------ UC46: gui + ky
@@ -1062,7 +1135,8 @@ public class ContractService {
                 c.getPaymentMethod(), c.getLateFeePerDay(), c.getElectricTerms(), c.getWaterTerms(), c.getServiceTerms(),
                 c.getDepositRefundConditions(),
                 c.getDigitalSignatureUrl(), c.getPdfContractUrl(), c.getStatus(), c.getCreatedAt(),
-                version, signatures, open);
+                version, signatures, open, c.getElectricUnitPrice(), c.getWaterUnitPrice(),
+                c.getRentIncreaseNoticeDays(), c.getHandoverElectricMeter(), c.getHandoverWaterMeter());
     }
 
     static AdjustmentResponse toResponse(ContractAdjustment a) {

@@ -82,6 +82,7 @@ class ContractServiceTest {
     @Mock ActivityLogService activityLogService;
     @Mock Query query;
     @Mock TypedQuery<ContractTemplate> defaultTemplates;
+    @Mock TypedQuery<com.group7.minihouse.shared.entity.ServiceRatePlan> ratePlans;
     @Mock org.springframework.context.ApplicationEventPublisher publisher;
     @Mock DepositService depositService;
     @Mock ContractVersionRepository versions;
@@ -122,6 +123,13 @@ class ContractServiceTest {
         when(defaultTemplates.setMaxResults(1)).thenReturn(defaultTemplates);
         when(defaultTemplates.setLockMode(LockModeType.PESSIMISTIC_WRITE)).thenReturn(defaultTemplates);
         when(defaultTemplates.getResultList()).thenReturn(List.of(ContractFixtures.completeContract().getTemplate()));
+        var ratePlan = new com.group7.minihouse.shared.entity.ServiceRatePlan();
+        ratePlan.setElectricUnitPrice(new java.math.BigDecimal("3800"));
+        ratePlan.setWaterUnitPrice(new java.math.BigDecimal("16000"));
+        when(em.createQuery(any(String.class), eq(com.group7.minihouse.shared.entity.ServiceRatePlan.class))).thenReturn(ratePlans);
+        when(ratePlans.setParameter(any(String.class), any())).thenReturn(ratePlans);
+        when(ratePlans.setMaxResults(1)).thenReturn(ratePlans);
+        when(ratePlans.getResultList()).thenReturn(List.of(ratePlan));
     }
 
     @Test
@@ -624,8 +632,8 @@ class ContractServiceTest {
     @Test
     void pdfIsReadOnlyAndUrlIsSetAtCreation() {
         RentalContract c = contractWithStatus("ACTIVE");
-        when(exporter.toTextPdf(any(), any())).thenReturn(new byte[] {1, 2});
-        assertEquals(2, service.pdf(100, 5).length);
+        byte[] pdf = service.pdf(100, 5);
+        assertEquals("%PDF", new String(pdf, 0, 4, java.nio.charset.StandardCharsets.US_ASCII));
         service.pdf(100, 5);
         org.mockito.Mockito.verify(em, org.mockito.Mockito.never()).persist(any(ContractAdjustment.class));
         assertEquals(null, c.getPdfContractUrl()); // GET khong ghi

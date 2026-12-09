@@ -199,7 +199,8 @@ public class BillingService {
             contracts = contracts.stream().filter(c -> needsAdvanceReading(c, utilityMonth, previouslyBilled)).toList();
         }
         boolean needsReadings = mode == RentBillingMode.ARREARS || !contracts.isEmpty();
-        if (needsReadings && ratePlan(utilityMonth) == null) {
+        if (needsReadings && ratePlan(utilityMonth) == null
+                && contracts.stream().anyMatch(c -> !ContractPricing.hasOwnUtilityPrices(c))) {
             issues.add(new Issue(null, "Chưa có đơn giá điện nước hiệu lực trong tháng " + utilityMonth));
         }
         var readingPeriod = needsReadings ? readingPeriod(p.getProperty().getPropertyId(), utilityMonth) : null;
@@ -315,7 +316,8 @@ public class BillingService {
         boolean needsReadings = mode == RentBillingMode.ARREARS || byRoom.values().stream().flatMap(List::stream)
                 .anyMatch(c -> needsAdvanceReading(c, utilityMonth, previouslyBilled));
         ServiceRatePlan plan = needsReadings ? ratePlan(utilityMonth) : null;
-        if (needsReadings && plan == null) {
+        if (needsReadings && plan == null
+                && byRoom.values().stream().flatMap(List::stream).anyMatch(c -> !ContractPricing.hasOwnUtilityPrices(c))) {
             warnings.add(new Issue(null, "Chưa có đơn giá điện nước hiệu lực, tiền điện nước sẽ là 0"));
         }
         var readingPeriod = needsReadings ? readingPeriod(propertyId, utilityMonth) : null;
@@ -348,14 +350,14 @@ public class BillingService {
                         warnings.add(new Issue(c.getRoom().getRoomCode(), missingReading(mode, utilityMonth)
                                 + ", tiền điện nước = 0"));
                     } else if (current.getClosingContract() == null) {
-                        addMeter(d, c.getRoom().getRoomCode(), plan, current, warnings);
+                        addMeter(d, c.getRoom().getRoomCode(), plan, c, utilityMonth, current, warnings);
                     }
                 }
                 if (mode == RentBillingMode.ARREARS || !c.getStartDate().isAfter(utilityMonth.atEndOfMonth())) {
                     for (MeterReading closing : closingReadings.getOrDefault(c.getContractId(), List.of())) {
                         if (mode == RentBillingMode.ARREARS
                                 || !previouslyBilled.contains(closing.getRoom().getRoomId())) {
-                            addMeter(d, closing.getRoom().getRoomCode(), plan, closing, warnings);
+                            addMeter(d, closing.getRoom().getRoomCode(), plan, c, utilityMonth, closing, warnings);
                         }
                     }
                 }
@@ -1134,7 +1136,8 @@ public class BillingService {
                         m -> m.getClosingContract().getContractId()));
     }
 
-    private void addMeter(Draft d, String room, ServiceRatePlan plan, MeterReading m, List<Issue> warnings) {
+    private void addMeter(Draft d, String room, ServiceRatePlan plan, RentalContract c, YearMonth utilityMonth,
+                          MeterReading m, List<Issue> warnings) {
         if (m == null) {
             warnings.add(new Issue(room, "Thiếu chỉ số điện nước, tiền điện nước = 0"));
             return;
@@ -1142,13 +1145,15 @@ public class BillingService {
         if (!Boolean.TRUE.equals(m.getIsVerified())) {
             warnings.add(new Issue(room, "Chỉ số điện nước chưa xác nhận"));
         }
-        if (plan == null) {
-            return;
+        // Giá ghi trong hợp đồng (hoặc phụ lục đã ký) được ưu tiên, không có thì dùng bảng giá của khu.
+        BigDecimal electric = pricing.electricOn(c, utilityMonth.atDay(1), plan == null ? null : plan.getElectricUnitPrice());
+        BigDecimal water = pricing.waterOn(c, utilityMonth.atDay(1), plan == null ? null : plan.getWaterUnitPrice());
+        if (electric != null) {
+            d.lines.add(new Line(ITEM_ELECTRIC, BigDecimal.valueOf(m.getUsedElectric()), electric, m.getReadingId()));
         }
-        d.lines.add(new Line(ITEM_ELECTRIC, BigDecimal.valueOf(m.getUsedElectric()), plan.getElectricUnitPrice(),
-                m.getReadingId()));
-        d.lines.add(new Line(ITEM_WATER, BigDecimal.valueOf(m.getUsedWater()), plan.getWaterUnitPrice(),
-                m.getReadingId()));
+        if (water != null) {
+            d.lines.add(new Line(ITEM_WATER, BigDecimal.valueOf(m.getUsedWater()), water, m.getReadingId()));
+        }
     }
 
     private void addService(Draft d, PropertyServiceRate s, YearMonth ym) {

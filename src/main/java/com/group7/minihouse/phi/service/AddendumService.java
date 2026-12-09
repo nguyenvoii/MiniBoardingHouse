@@ -91,6 +91,8 @@ public class AddendumService {
         } else if (PRICE.equals(req.type())) {
             validatePrice(c, req);
             addendum.setNewMonthlyRent(req.newMonthlyRent());
+            addendum.setNewElectricPrice(ContractService.checkedUnitPrice(req.newElectricPrice(), "điện", "kWh"));
+            addendum.setNewWaterPrice(ContractService.checkedUnitPrice(req.newWaterPrice(), "nước", "m³"));
             addendum.setEffectiveFrom(req.effectiveFrom());
         }
         addendum.setContract(c);
@@ -290,7 +292,8 @@ public class AddendumService {
         LocalDateTime landlord = signedAt(signatures, LANDLORD);
         return new AddendumResponse(a.getAddendumId(), a.getContract().getContractId(), a.getAddendumNo(), a.getType(),
                 a.getNewEndDate(), a.getNewMonthlyRent(), a.getEffectiveFrom(), a.getNote(), a.getStatus(),
-                a.getCreatedAt(), a.getSignedAt(), tenant != null, tenant, landlord != null, landlord);
+                a.getCreatedAt(), a.getSignedAt(), tenant != null, tenant, landlord != null, landlord,
+                a.getNewElectricPrice(), a.getNewWaterPrice());
     }
 
     private static LocalDateTime signedAt(List<ContractSignature> signatures, String party) {

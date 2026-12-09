@@ -155,8 +155,9 @@ public class ContractWorkflowService {
         contracts.applyPaymentTerms(c, new PaymentTermsRequest(req.lateFeePerDay(), req.depositRefundConditions(),
                 null, null),
                 actorId);
-        contracts.applyUtilityTerms(c, new UtilityTermsRequest(req.electricTerms(), req.waterTerms(), req.serviceTerms()),
-                actorId);
+        contracts.applyUtilityTerms(c, new UtilityTermsRequest(req.electricTerms(), req.waterTerms(), req.serviceTerms(),
+                req.electricUnitPrice(), req.waterUnitPrice(), req.rentIncreaseNoticeDays(),
+                req.handoverElectricMeter(), req.handoverWaterMeter()), actorId);
         c.setStartDate(start);
         c.setEndDate(end);
         c.setPaymentMethod(paymentMethod);
@@ -339,6 +340,9 @@ public class ContractWorkflowService {
                 Chu kỳ: %s tháng/lần
                 Hạn thanh toán: ngày %s
                 Phạt trễ hạn: %s đồng/ngày
+                Đơn giá điện: %s đồng/kWh
+                Đơn giá nước: %s đồng/m3
+                Báo trước khi tăng giá: %s ngày
                 Điều khoản điện: %s
                 Điều khoản nước: %s
                 Điều khoản dịch vụ: %s
@@ -348,6 +352,9 @@ public class ContractWorkflowService {
                 c.getTenant().getTenantId(), ContractText.date(c.getStartDate()), ContractText.date(c.getEndDate()),
                 ContractText.money(c.getMonthlyRentPrice(), 2), ContractText.money(c.getDepositAmount(), 2),
                 c.getPaymentCycleMonths(), c.getPaymentDueDay(), ContractText.money(c.getLateFeePerDay(), 2),
+                c.getElectricUnitPrice() == null ? "theo bảng giá khu" : ContractText.money(c.getElectricUnitPrice(), 2),
+                c.getWaterUnitPrice() == null ? "theo bảng giá khu" : ContractText.money(c.getWaterUnitPrice(), 2),
+                c.getRentIncreaseNoticeDays(),
                 orBlank(c.getElectricTerms()), orBlank(c.getWaterTerms()), orBlank(c.getServiceTerms()),
                 orBlank(c.getDepositRefundConditions()), ContractText.paymentMethod(c.getPaymentMethod(), "Chưa chọn"));
     }
@@ -381,7 +388,7 @@ public class ContractWorkflowService {
     private static void requireComplete(RentalContract c) {
         List<String> missing = ContractCompleteness.missing(c);
         if (!missing.isEmpty()) {
-            throw conflict("Hợp đồng còn thiếu: " + String.join("; ", missing));
+            throw conflict("Hợp đồng còn thiếu: " + String.join("; ", ContractCompleteness.withHints(missing)));
         }
     }
 

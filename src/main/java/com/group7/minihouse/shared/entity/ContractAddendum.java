@@ -33,6 +33,12 @@ public class ContractAddendum {
     @Column(name = "new_monthly_rent", precision = 18, scale = 2)
     private BigDecimal newMonthlyRent;
 
+    @Column(name = "new_electric_price", precision = 18, scale = 2)
+    private BigDecimal newElectricPrice;
+
+    @Column(name = "new_water_price", precision = 18, scale = 2)
+    private BigDecimal newWaterPrice;
+
     @Column(name = "effective_from")
     private LocalDate effectiveFrom;
 
@@ -65,6 +71,12 @@ public class ContractAddendum {
     public void setNewEndDate(LocalDate newEndDate) { this.newEndDate = newEndDate; }
     public BigDecimal getNewMonthlyRent() { return newMonthlyRent; }
     public void setNewMonthlyRent(BigDecimal newMonthlyRent) { this.newMonthlyRent = newMonthlyRent; }
+
+    public BigDecimal getNewElectricPrice() { return newElectricPrice; }
+    public void setNewElectricPrice(BigDecimal newElectricPrice) { this.newElectricPrice = newElectricPrice; }
+
+    public BigDecimal getNewWaterPrice() { return newWaterPrice; }
+    public void setNewWaterPrice(BigDecimal newWaterPrice) { this.newWaterPrice = newWaterPrice; }
     public LocalDate getEffectiveFrom() { return effectiveFrom; }
     public void setEffectiveFrom(LocalDate effectiveFrom) { this.effectiveFrom = effectiveFrom; }
     public String getNote() { return note; }

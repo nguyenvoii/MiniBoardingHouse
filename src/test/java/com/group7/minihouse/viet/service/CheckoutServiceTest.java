@@ -96,7 +96,8 @@ class CheckoutServiceTest {
     @BeforeEach
     void setUp() {
         service = new CheckoutService(checkoutRepo, inspectionRepo, voucherRepo, resolver, actorResolver, debtService,
-                new ContractEndService(publisher, em), meterService, billingService, chargeService);
+                new ContractEndService(publisher, em), meterService, billingService, chargeService,
+                new ContractPricing(addenda));
         ReflectionTestUtils.setField(service, "em", em);
         room = new Room();
         room.setRoomId(7);

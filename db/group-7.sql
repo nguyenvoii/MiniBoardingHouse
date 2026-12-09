@@ -231,6 +231,9 @@ CREATE TABLE [booking_requests] (
     [status] NVARCHAR(20) NOT NULL DEFAULT 'PENDING' 
         CHECK ([status] IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED')),
     [rejection_reason] NVARCHAR(255) NULL,
+    [deposit_outcome] VARCHAR(25) NULL, -- REFUNDED, FORFEITED, REFUNDED_WITH_PENALTY
+    [deposit_outcome_note] NVARCHAR(255) NULL,
+    [deposit_outcome_at] DATETIME2 NULL,
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
 
@@ -277,6 +280,11 @@ CREATE TABLE [rental_contracts] (
     [late_fee_per_day] DECIMAL(18,2) DEFAULT 0,
     [electric_terms] NVARCHAR(255) NULL,
     [water_terms] NVARCHAR(255) NULL,
+    [electric_unit_price] DECIMAL(18,2) NULL, -- trống = dùng bảng giá của khu
+    [water_unit_price] DECIMAL(18,2) NULL,
+    [rent_increase_notice_days] INT NOT NULL CONSTRAINT DF_rental_contracts_notice_days DEFAULT 30,
+    [handover_electric_meter] INT NULL,
+    [handover_water_meter] INT NULL,
     [service_terms] NVARCHAR(255) NULL,
     [deposit_refund_conditions] NVARCHAR(MAX) NULL,
     [digital_signature_url] NVARCHAR(500) NULL,
@@ -324,6 +332,8 @@ CREATE TABLE [contract_addenda] (
     [type] VARCHAR(10) NOT NULL CONSTRAINT CK_contract_addenda_type CHECK ([type] IN ('EXTENSION', 'PRICE', 'OTHER')),
     [new_end_date] DATE NULL,
     [new_monthly_rent] DECIMAL(18,2) NULL,
+    [new_electric_price] DECIMAL(18,2) NULL,
+    [new_water_price] DECIMAL(18,2) NULL,
     [effective_from] DATE NULL,
     [note] NVARCHAR(500) NULL,
     [status] VARCHAR(25) NOT NULL CONSTRAINT CK_contract_addenda_status CHECK ([status] IN (
@@ -535,7 +545,8 @@ CREATE TABLE [monthly_billing_periods] (
         CONSTRAINT CK_monthly_billing_periods_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
     [creation_date] DATETIME2 NOT NULL DEFAULT GETDATE(),
     [status] NVARCHAR(20) NOT NULL DEFAULT 'DRAFT' 
-        CHECK ([status] IN ('DRAFT', 'APPROVED', 'PUBLISHED', 'CLOSED'))
+        CHECK ([status] IN ('DRAFT', 'APPROVED', 'PUBLISHED', 'CLOSED')),
+    [utility_provider_bill] DECIMAL(18,2) NULL -- tổng hóa đơn điện lực của kỳ (tùy chọn)
 );
 
 -- 31. Bảng tính tiền tổng hợp từng phòng trong kỳ

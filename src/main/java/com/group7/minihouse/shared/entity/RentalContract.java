@@ -97,6 +97,22 @@ public class RentalContract {
     @Column(name = "water_terms", length = 255)
     private String waterTerms;
 
+    /** Đơn giá điện/nước ghi trong hợp đồng; null = dùng bảng giá của khu (hợp đồng lập trước patch 32). */
+    @Column(name = "electric_unit_price", precision = 18, scale = 2)
+    private BigDecimal electricUnitPrice;
+
+    @Column(name = "water_unit_price", precision = 18, scale = 2)
+    private BigDecimal waterUnitPrice;
+
+    @Column(name = "rent_increase_notice_days", nullable = false)
+    private Integer rentIncreaseNoticeDays = 30;
+
+    @Column(name = "handover_electric_meter")
+    private Integer handoverElectricMeter;
+
+    @Column(name = "handover_water_meter")
+    private Integer handoverWaterMeter;
+
     @Column(name = "service_terms", length = 255)
     private String serviceTerms;
 
@@ -165,6 +181,21 @@ public class RentalContract {
 
     public String getWaterTerms() { return waterTerms; }
     public void setWaterTerms(String waterTerms) { this.waterTerms = waterTerms; }
+
+    public BigDecimal getElectricUnitPrice() { return electricUnitPrice; }
+    public void setElectricUnitPrice(BigDecimal electricUnitPrice) { this.electricUnitPrice = electricUnitPrice; }
+
+    public BigDecimal getWaterUnitPrice() { return waterUnitPrice; }
+    public void setWaterUnitPrice(BigDecimal waterUnitPrice) { this.waterUnitPrice = waterUnitPrice; }
+
+    public Integer getRentIncreaseNoticeDays() { return rentIncreaseNoticeDays; }
+    public void setRentIncreaseNoticeDays(Integer rentIncreaseNoticeDays) { this.rentIncreaseNoticeDays = rentIncreaseNoticeDays; }
+
+    public Integer getHandoverElectricMeter() { return handoverElectricMeter; }
+    public void setHandoverElectricMeter(Integer handoverElectricMeter) { this.handoverElectricMeter = handoverElectricMeter; }
+
+    public Integer getHandoverWaterMeter() { return handoverWaterMeter; }
+    public void setHandoverWaterMeter(Integer handoverWaterMeter) { this.handoverWaterMeter = handoverWaterMeter; }
 
     public String getServiceTerms() { return serviceTerms; }
     public void setServiceTerms(String serviceTerms) { this.serviceTerms = serviceTerms; }

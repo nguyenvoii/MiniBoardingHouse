@@ -60,8 +60,37 @@ public final class ContractCompleteness {
             missing.add("Thời hạn thuê");
         }
         if (c.getDepositAmount() == null || c.getDepositAmount().signum() < 0) missing.add("Tiền cọc");
-        if (blank(c.getElectricTerms())) missing.add("Điều khoản điện");
-        if (blank(c.getWaterTerms())) missing.add("Điều khoản nước");
+        if (c.getElectricUnitPrice() == null || c.getElectricUnitPrice().signum() <= 0) missing.add("Đơn giá điện");
+        if (c.getWaterUnitPrice() == null || c.getWaterUnitPrice().signum() <= 0) missing.add("Đơn giá nước");
+    }
+
+    private static final String PROPERTY = "sửa ở Cài đặt, mục Khu trọ và tầng";
+    private static final String ROOM = "sửa ở màn Phòng";
+    private static final java.util.Map<String, String> HINTS = java.util.Map.ofEntries(
+            java.util.Map.entry("Họ tên bên cho thuê", PROPERTY),
+            java.util.Map.entry("Địa chỉ bên cho thuê", PROPERTY),
+            java.util.Map.entry("CCCD bên cho thuê", PROPERTY),
+            java.util.Map.entry("Họ tên bên thuê", "sửa ở màn Khách hàng"),
+            java.util.Map.entry("CCCD bên thuê", "đúng 9 hoặc 12 chữ số, sửa ở màn Khách hàng"),
+            java.util.Map.entry("Địa chỉ nhà", PROPERTY),
+            java.util.Map.entry("Số phòng", ROOM),
+            java.util.Map.entry("Diện tích phòng", ROOM),
+            java.util.Map.entry("Thiết bị đi kèm (cần ít nhất một)", "thêm ở màn Phòng, mục Thiết bị và nội thất"),
+            java.util.Map.entry("Số người ở tối đa", ROOM),
+            java.util.Map.entry("Nội quy", PROPERTY),
+            java.util.Map.entry("Quyền, nghĩa vụ và cam kết của các bên (mẫu hợp đồng)",
+                    "nhập nội dung ở nút Mẫu hợp đồng trên màn Hợp đồng"),
+            java.util.Map.entry("Giá thuê", "nhập ở ô Giá thuê của hợp đồng"),
+            java.util.Map.entry("Ngày đóng tiền hằng tháng", "chọn một ngày từ 1 đến 28"),
+            java.util.Map.entry("Phương thức thanh toán", "chọn tiền mặt, chuyển khoản hoặc cả hai"),
+            java.util.Map.entry("Thời hạn thuê", "ngày kết thúc phải sau ngày bắt đầu"),
+            java.util.Map.entry("Tiền cọc", "nhập 0 nếu không thu cọc"),
+            java.util.Map.entry("Đơn giá điện", "nhập số đồng/kWh ở ô Đơn giá điện, ví dụ 3.800"),
+            java.util.Map.entry("Đơn giá nước", "nhập số đồng/m³ ở ô Đơn giá nước, ví dụ 16.000"));
+
+    /** Mỗi mục thiếu kèm cách khắc phục, để người dùng biết bấm vào đâu mà sửa. */
+    public static List<String> withHints(List<String> missing) {
+        return missing.stream().map(m -> HINTS.containsKey(m) ? m + " (" + HINTS.get(m) + ")" : m).toList();
     }
 
     private static boolean blank(String value) {
