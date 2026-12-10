@@ -239,39 +239,38 @@ public class RoomService {
         return updateRoomStatus(roomId, "VACANT");
     }
 
-    private static final java.util.regex.Pattern CODE_PATTERN = java.util.regex.Pattern.compile("^(\\D*)(\\d+)$");
+    /** Mã chuẩn: chữ cái liền số (P101, H208). Mã tự đặt kiểu "test - 307" hay "Phòng A 5" không tính khi gợi ý. */
+    private static final java.util.regex.Pattern CODE_PATTERN = java.util.regex.Pattern.compile("^([A-Za-z]{0,3})([0-9]{1,6})$");
 
     /**
-     * Mã phòng gợi ý cho tầng: tiếp số lớn nhất đang có ở tầng (101..108 thì ra 109); tầng chưa có phòng bắt đầu từ
-     * số tầng x 100 + 1 (tầng 2 -> 201). Giữ tiền tố đang dùng của khu (P, H...), khu trống thì dùng P.
+     * Mã phòng gợi ý cho tầng: tiếp số lớn nhất đang có trong dải của tầng (tầng 1 là 100..199, 101..108 thì ra 109);
+     * tầng chưa có phòng chuẩn bắt đầu từ số tầng x 100 + 1 (tầng 2 -> 201). Tiền tố là tiền tố mã chuẩn phổ biến nhất
+     * của khu (P, H...), khu chưa có thì dùng P.
      * shortcut: không khóa, hai người thêm cùng lúc có thể trùng gợi ý, lúc lưu DB vẫn chặn trùng bằng UQ_property_room_code.
      */
     @Transactional(readOnly = true)
     public String suggestCode(Integer floorId) {
         PropertyFloor floor = findFloor(floorId, null);
         Integer propertyId = floor.getProperty().getPropertyId();
-        String prefix = null;
-        long next = -1;
+        java.util.Map<String, Integer> prefixes = new java.util.HashMap<>();
+        for (Room r : roomRepository.findByProperty_PropertyId(propertyId)) {
+            var m = CODE_PATTERN.matcher(r.getRoomCode());
+            if (m.matches()) {
+                prefixes.merge(m.group(1), 1, Integer::sum);
+            }
+        }
+        String prefix = prefixes.entrySet().stream().max(java.util.Map.Entry.comparingByValue())
+                .map(java.util.Map.Entry::getKey).orElse("P");
+        long base = Math.max(floor.getFloorNumber() == null ? 0 : floor.getFloorNumber(), 0) * 100L;
+        long next = base + 1;
         for (Room r : roomRepository.findByFloor_FloorId(floorId)) {
             var m = CODE_PATTERN.matcher(r.getRoomCode());
-            if (m.matches() && m.group(2).length() <= 9) {
-                prefix = m.group(1);
-                next = Math.max(next, Long.parseLong(m.group(2)) + 1);
-            }
-        }
-        if (prefix == null) {
-            for (Room r : roomRepository.findByProperty_PropertyId(propertyId)) {
-                var m = CODE_PATTERN.matcher(r.getRoomCode());
-                if (m.matches()) {
-                    prefix = m.group(1);
-                    break;
+            if (m.matches() && m.group(1).equals(prefix)) {
+                long n = Long.parseLong(m.group(2));
+                if (n >= base && n < base + 100) {
+                    next = Math.max(next, n + 1);
                 }
             }
-            long level = floor.getFloorNumber() == null ? 0 : floor.getFloorNumber();
-            next = Math.max(level, 0) * 100 + 1;
-        }
-        if (prefix == null) {
-            prefix = "P";
         }
         while (roomRepository.existsByProperty_PropertyIdAndRoomCode(propertyId, prefix + next)) {
             next++;

@@ -271,12 +271,14 @@ class ChiServicesTest {
         r101.setRoomCode("H101");
         Room r108 = new Room();
         r108.setRoomCode("H108");
-        when(rooms.findByFloor_FloorId(1)).thenReturn(List.of(r101, r108));
-        when(rooms.findByFloor_FloorId(2)).thenReturn(List.of());
-        when(rooms.findByProperty_PropertyId(1)).thenReturn(List.of(r101, r108));
+        Room junk = new Room();
+        junk.setRoomCode("test - 307");
+        when(rooms.findByFloor_FloorId(1)).thenReturn(List.of(r101, r108, junk));
+        when(rooms.findByFloor_FloorId(2)).thenReturn(List.of(junk));
+        when(rooms.findByProperty_PropertyId(1)).thenReturn(List.of(r101, r108, junk));
         RoomService service = new RoomService(rooms, floors, mock(EntityManager.class), mock(RoomFurnishingService.class), mock(ActivityLogService.class));
 
-        assertEquals("H109", service.suggestCode(1));   // tiếp số lớn nhất của tầng, giữ tiền tố khu
+        assertEquals("H109", service.suggestCode(1));   // tiếp số lớn nhất của tầng, giữ tiền tố khu, bỏ qua mã lạ "test - 307"
         assertEquals("H201", service.suggestCode(2));   // tầng trống: số tầng x 100 + 1
         when(rooms.existsByProperty_PropertyIdAndRoomCode(1, "H201")).thenReturn(true);
         assertEquals("H202", service.suggestCode(2));   // mã đã bị tầng khác dùng thì bỏ qua
