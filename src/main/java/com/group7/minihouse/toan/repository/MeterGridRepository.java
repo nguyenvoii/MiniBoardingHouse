@@ -123,10 +123,6 @@ public class MeterGridRepository {
             """;
 
     private static final String UNVERIFIED = "m.period_id = ? AND (m.is_verified = 0 OR m.is_verified IS NULL)";
-    private static final String HAS_ALERT = """
-            EXISTS (SELECT 1 FROM dbo.meter_anomaly_alerts a
-                    WHERE a.reading_id = m.reading_id AND a.is_resolved = 0)
-            """;
 
     private final JdbcTemplate jdbc;
 
@@ -172,16 +168,10 @@ public class MeterGridRepository {
         }, java.sql.Date.valueOf(day), java.sql.Date.valueOf(day), periodId);
     }
 
+    /** Xác nhận cả những dòng còn cảnh báo bất thường: cảnh báo chỉ để người kiểm tra xem lại, không chặn tính tiền. */
     public ConfirmAllResult confirmAll(int periodId) {
-        int count = jdbc.update("UPDATE m SET is_verified = 1 FROM dbo.meter_readings m WHERE "
-                + UNVERIFIED + " AND NOT " + HAS_ALERT, periodId);
-        var skipped = jdbc.query("""
-                SELECT m.reading_id, m.room_id, r.room_code FROM dbo.meter_readings m
-                JOIN dbo.rooms r ON r.room_id = m.room_id WHERE
-                """ + UNVERIFIED + " AND " + HAS_ALERT + " ORDER BY r.room_code, m.reading_id",
-                (rs, n) -> new ConfirmSkipped(rs.getInt("reading_id"), rs.getInt("room_id"),
-                        rs.getString("room_code"), "Còn cảnh báo bất thường chưa xử lý"), periodId);
-        return new ConfirmAllResult(count, skipped);
+        int count = jdbc.update("UPDATE m SET is_verified = 1 FROM dbo.meter_readings m WHERE " + UNVERIFIED, periodId);
+        return new ConfirmAllResult(count, java.util.List.of());
     }
 
     private static Integer integer(ResultSet rs, String column) throws SQLException {

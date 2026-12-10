@@ -364,7 +364,7 @@ export function meterGrid({ periodId, onChange, onLoad, showTitle = true }: {
       if (!root.isConnected) return;
       let result: Confirmation | undefined;
       if (!await confirmDialog('Xác nhận chỉ số điện nước',
-        `Kỳ ${latest.periodName} có ${latest.confirmableCount} bản ghi đủ điều kiện và ${latest.flaggedCount} bản ghi còn cảnh báo. Các bản ghi đủ điều kiện sẽ được đánh dấu đã kiểm tra để tính tiền.`,
+        `Kỳ ${latest.periodName} có ${latest.confirmableCount + latest.flaggedCount} bản ghi chưa xác nhận${latest.flaggedCount ? `, trong đó ${latest.flaggedCount} bản ghi có cảnh báo bất thường (chỉ để bạn xem lại số, không chặn tính tiền)` : ''}. Xác nhận tất cả để tính tiền.`,
         'Xác nhận tất cả', false, async () => {
           if (!root.isConnected || drafts.size) throw new Error('Mở lại kỳ và lưu chỉ số trước khi xác nhận.');
           result = await api.post<Confirmation>(`${path}/readings/confirm-all`);

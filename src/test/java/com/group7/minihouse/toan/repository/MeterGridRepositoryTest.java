@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.group7.minihouse.toan.dto.MeterDtos.ConfirmSkipped;
 import com.group7.minihouse.toan.dto.MeterDtos.GridResponse;
 import java.math.BigDecimal;
 import java.sql.Date;
@@ -53,19 +52,12 @@ class MeterGridRepositoryTest {
     }
 
     @Test
-    void confirmationUpdatesOnlyRowsWithoutAlertsAndReportsThoseSkipped() throws Exception {
-        var result = mock(ResultSet.class);
-        when(result.getInt("reading_id")).thenReturn(45);
-        when(result.getInt("room_id")).thenReturn(11);
-        when(result.getString("room_code")).thenReturn("P101");
-        when(jdbc.update(anyString(), eq(5))).thenReturn(2);
-        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<ConfirmSkipped>>any(), eq(5)))
-                .thenAnswer(call -> List.of(call.<RowMapper<ConfirmSkipped>>getArgument(1).mapRow(result, 0)));
+    void confirmationAlsoConfirmsRowsWithAlertsBecauseAlertsOnlyWarn() {
+        when(jdbc.update(anyString(), eq(5))).thenReturn(3);
 
         var confirmation = repository.confirmAll(5);
-        assertEquals(2, confirmation.confirmedCount());
-        assertEquals(List.of(new ConfirmSkipped(45, 11, "P101", "Còn cảnh báo bất thường chưa xử lý")), confirmation.skipped());
-        verify(jdbc).update(argThat(sql -> sql.contains("m.is_verified = 0") && sql.contains("AND NOT EXISTS")
-                && sql.contains("a.is_resolved = 0")), eq(5));
+        assertEquals(3, confirmation.confirmedCount());
+        assertEquals(List.of(), confirmation.skipped());
+        verify(jdbc).update(argThat(sql -> sql.contains("m.is_verified = 0") && !sql.contains("meter_anomaly_alerts")), eq(5));
     }
 }
