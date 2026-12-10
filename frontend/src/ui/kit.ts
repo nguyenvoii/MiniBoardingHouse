@@ -5,6 +5,28 @@ import { reducedMotion } from '../lib/motion';
 
 // ---------- Thông báo nổi ----------
 let toastHost: HTMLElement | null = null;
+/** Mật khẩu tạm: mặc định ẩn (••••), bấm vào mật khẩu để chép, bấm con mắt để hiện hoặc ẩn. */
+export function secretText(value: string): HTMLElement {
+  let shown = false;
+  const text = h('button', { class: 'plate lg', type: 'button', title: 'Bấm để chép mật khẩu',
+    style: 'font-size:20px;letter-spacing:0.08em;cursor:pointer;font-family:inherit' });
+  const eye = h('button', { class: 'btn secondary sm', type: 'button' });
+  const paint = () => {
+    text.textContent = shown ? value : '•'.repeat(Math.max(value.length, 8));
+    text.setAttribute('aria-label', 'Chép mật khẩu');
+    eye.replaceChildren(icon(shown ? 'eyeOff' : 'eye', 16));
+    eye.setAttribute('aria-label', shown ? 'Ẩn mật khẩu' : 'Hiện mật khẩu');
+    eye.setAttribute('aria-pressed', String(shown));
+  };
+  text.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(value); toast('Đã chép mật khẩu'); }
+    catch { shown = true; paint(); toast('Không chép được, mật khẩu đã hiện để bạn chép tay', 'err'); }
+  });
+  eye.addEventListener('click', () => { shown = !shown; paint(); });
+  paint();
+  return h('span', { style: 'display:inline-flex;gap:8px;align-items:center' }, text, eye);
+}
+
 export function toast(message: string, kind: 'ok' | 'err' = 'ok'): void {
   if (!toastHost) {
     toastHost = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });

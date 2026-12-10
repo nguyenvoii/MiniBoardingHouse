@@ -5,7 +5,7 @@ import { date } from '../lib/format';
 import { liveContracts, mapTenants, LiveTenant, ApiTenant } from '../data/live';
 import { vehiclesBox } from '../ui/occupancy';
 import { qrImage } from '../ui/qr';
-import { confirmDialog, dl, field, formError, input, openDialog, pageHead, panel, plate, select, statusBadge, table, toast } from '../ui/kit';
+import { confirmDialog, secretText, dl, field, formError, input, openDialog, pageHead, panel, plate, select, statusBadge, table, toast } from '../ui/kit';
 
 interface StayHistory { roomCode: string; startDate: string; endDate: string | null; checkoutReason: string | null }
 interface AccountInfo { exists: boolean; userId: number | null; phoneNumber: string | null; status: string | null }
@@ -253,7 +253,7 @@ export function showPassword(phone: string, password: string, tenantId: number):
   const quick = h('div', { class: 'stack', style: 'gap:6px' });
   d.body.append(
     h('p', null, 'Gửi thông tin này cho khách. Mật khẩu tạm chỉ hiện một lần, khách nên đổi sau khi đăng nhập.'),
-    dl([['Đăng nhập bằng', phone], ['Mật khẩu tạm', h('span', { class: 'plate lg', style: 'font-size:20px;letter-spacing:0.08em' }, password)]]),
+    dl([['Đăng nhập bằng', phone], ['Mật khẩu tạm', secretText(password)]]),
     quick,
   );
   const create = h('button', { class: 'btn secondary sm' }, 'Tạo mã QR đăng nhập');

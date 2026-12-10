@@ -3,7 +3,7 @@ import { icon } from '../lib/icons';
 import { api, can, errText, Page } from '../lib/api';
 import { dateTime } from '../lib/format';
 import type { ActivityLog, Staff } from '../data/types';
-import { confirmDialog, emptyState, field, formError, input, openDialog, pageHead, panel, select, statusBadge, table, toast } from '../ui/kit';
+import { confirmDialog, emptyState, field, formError, input, openDialog, pageHead, panel, secretText, select, statusBadge, table, toast } from '../ui/kit';
 import { ROLE_NAMES } from '../ui/shell';
 
 const STAFF_ROLES: Array<[string, string]> = [['MANAGER', 'Quản lý'], ['CASHIER', 'Thu ngân'], ['METER_READER', 'Ghi chỉ số']];
@@ -54,7 +54,7 @@ function add(done: () => void): void {
     try {
       const r = await api.post<{ staff: Staff; temporaryPassword: string }>('/api/staff', { fullName: name.value.trim(), email: email.value.trim() || null, phoneNumber: phone.value.trim() || null, roles: roles.get() });
       d.body.replaceChildren(h('p', null, `Đã tạo tài khoản cho ${r.staff.fullName}. Gửi mật khẩu tạm này cho nhân viên, hệ thống không hiện lại.`),
-        h('div', { class: 'qr-box' }, h('span', { class: 'plate lg', style: 'font-size:22px;letter-spacing:0.08em' }, r.temporaryPassword)));
+        h('div', { class: 'qr-box' }, secretText(r.temporaryPassword)));
       d.foot.replaceChildren(h('button', { class: 'btn', onclick: () => { d.close(); done(); } }, 'Xong'));
     } catch (e) { err.replaceChildren(formError(errText(e))); }
   }));

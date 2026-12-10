@@ -2,7 +2,7 @@ import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, errText, loadSession } from '../lib/api';
 import type { Staff } from '../data/types';
-import { confirmDialog, emptyState, field, formError, input, openDialog, statusBadge, table, toast } from '../ui/kit';
+import { confirmDialog, emptyState, field, formError, input, openDialog, secretText, statusBadge, table, toast } from '../ui/kit';
 
 /** Cài đặt > Chủ trọ > Đồng chủ trọ: người có quyền LANDLORD đầy đủ. Chỉ chủ trọ thấy (OWNER_ONLY ở settings.ts). */
 export async function ownersTab(reload: () => void): Promise<HTMLElement> {
@@ -34,7 +34,7 @@ function add(done: () => void): void {
     try {
       const r = await api.post<{ staff: Staff; temporaryPassword: string }>('/api/owners', { fullName: name.value.trim(), email: email.value.trim() || null, phoneNumber: phone.value.trim() || null });
       d.body.replaceChildren(h('p', null, `Đã tạo tài khoản cho ${r.staff.fullName}. Gửi mật khẩu tạm này cho người đó, hệ thống không hiện lại.`),
-        h('div', { class: 'qr-box' }, h('span', { class: 'plate lg', style: 'font-size:22px;letter-spacing:0.08em' }, r.temporaryPassword)));
+        h('div', { class: 'qr-box' }, secretText(r.temporaryPassword)));
       d.foot.replaceChildren(h('button', { class: 'btn', onclick: () => { d.close(); done(); } }, 'Xong'));
     } catch (e) { err.replaceChildren(formError(errText(e))); }
   }));

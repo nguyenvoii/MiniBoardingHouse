@@ -15,7 +15,7 @@ import { loadLive } from '../data/live';
 import type { Adjustment, Contract, ContractAddendum, ContractDetail, ContractSignature, ContractSubmit, ContractVersion } from '../data/types';
 import { tenantPicker } from '../ui/tenantPicker';
 import { residentsBox } from '../ui/occupancy';
-import { addendumStatusBadge, confirmDialog, dl, emptyState, errorState, field, formError, input, openDialog, pageHead, plate, select, skeletonRows, statusBadge, statusLabel, table, toast } from '../ui/kit';
+import { addendumStatusBadge, confirmDialog, dl, emptyState, errorState, field, formError, input, openDialog, pageHead, plate, secretText, select, skeletonRows, statusBadge, statusLabel, table, toast } from '../ui/kit';
 import { residenceReminderLine } from './shortStays';
 import { PAGE_SIZES, pager } from '../ui/pager';
 import { tenantLink } from './tenants';
@@ -392,7 +392,7 @@ async function openContract(id: number, reload: () => void): Promise<void> {
     if (submitted?.temporaryPassword) {
       const account = openDialog('Đã cấp tài khoản cho khách', { onClose: refresh });
       account.body.append(h('p', null, 'Khách đăng nhập bằng số điện thoại đã đăng ký. Mật khẩu tạm chỉ hiện một lần.'),
-        dl([['Mật khẩu tạm', submitted.temporaryPassword]]));
+        dl([['Mật khẩu tạm', secretText(submitted.temporaryPassword)]]));
       account.foot.append(h('button', { class: 'btn', onclick: account.close }, 'Xong'));
     } else refresh();
   });
