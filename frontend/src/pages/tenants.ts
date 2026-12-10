@@ -122,19 +122,9 @@ function accountBadge(a: AccountInfo | null | undefined): HTMLElement {
   return statusBadge(a.status === 'LOCKED' ? 'LOCKED' : 'ACTIVE');
 }
 
-function open(t: LiveTenant, accounts: Accounts, refresh: () => void): void {
-  const d = openDialog(t.name, { drawer: true });
-  const history = h('div', null, 'Đang tải lịch sử thuê…');
-  void loadStayHistory(t.tenantId, history);
+/** Khung tài khoản đăng nhập của khách: xem trạng thái, cấp tài khoản, cấp lại mật khẩu tạm, khóa/mở khóa. Không bao giờ hiện mật khẩu của khách. */
+export function accountBox(t: { tenantId: number; name: string; phone: string }, accounts: Accounts, refresh: () => void): HTMLElement {
   const acct = h('div', { class: 'stack', style: 'gap:12px' });
-  d.body.append(
-    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, t.roomCode ? plate(t.roomCode, 'lg') : null),
-    dl([['Điện thoại', t.phone], ['Email', t.email ?? '–'], ['CCCD', t.idNumber], ['Nghề nghiệp', t.job], ['Ở từ', date(t.since)], ['Hợp đồng', t.contract ? t.contract.contractCode : 'Chưa có']]),
-    h('section', null, h('h3', { style: 'margin-bottom:10px' }, 'Hồ sơ và CCCD'), idCardBox(t.tenantId, t.name)),
-    h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Xe đăng ký (tính tiền gửi xe)'), vehiclesBox(t.tenantId)),
-    h('section', null, h('h3', null, 'Lịch sử thuê phòng'), history),
-    h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Tài khoản đăng nhập'), acct),
-  );
   const paint = (a: AccountInfo | null | undefined) => {
     acct.replaceChildren();
     if (a === undefined) {
@@ -195,6 +185,22 @@ function open(t: LiveTenant, accounts: Accounts, refresh: () => void): void {
       .then((a) => { accounts.set(t.tenantId, a); paint(a); })
       .catch(() => { accounts.set(t.tenantId, null); paint(null); });
   }
+  return acct;
+}
+
+function open(t: LiveTenant, accounts: Accounts, refresh: () => void): void {
+  const d = openDialog(t.name, { drawer: true });
+  const history = h('div', null, 'Đang tải lịch sử thuê…');
+  void loadStayHistory(t.tenantId, history);
+  const acct = accountBox(t, accounts, refresh);
+  d.body.append(
+    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, t.roomCode ? plate(t.roomCode, 'lg') : null),
+    dl([['Điện thoại', t.phone], ['Email', t.email ?? '–'], ['CCCD', t.idNumber], ['Nghề nghiệp', t.job], ['Ở từ', date(t.since)], ['Hợp đồng', t.contract ? t.contract.contractCode : 'Chưa có']]),
+    h('section', null, h('h3', { style: 'margin-bottom:10px' }, 'Hồ sơ và CCCD'), idCardBox(t.tenantId, t.name)),
+    h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Xe đăng ký (tính tiền gửi xe)'), vehiclesBox(t.tenantId)),
+    h('section', null, h('h3', null, 'Lịch sử thuê phòng'), history),
+    h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Tài khoản đăng nhập'), acct),
+  );
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'),
     h('button', { class: 'btn secondary', onclick: () => { d.close(); editTenant(t, refresh); } }, icon('edit', 16), 'Sửa hồ sơ'));
   if (!t.roomCode) d.foot.append(h('a', { class: 'btn', href: `#/checkin?tenant=${t.tenantId}`, onclick: d.close }, icon('key', 16), 'Cho khách thuê phòng'));
@@ -304,4 +310,19 @@ export function addTenant(done: (created?: { tenantId: number }) => void): void 
       done(created);
     } catch (e) { err.replaceChildren(formError(errText(e))); }
   }));
+}
+
+/** Mở hồ sơ khách theo mã: dùng khi bấm tên người thuê ở màn khác. */
+export async function openTenantById(tenantId: number): Promise<void> {
+  try {
+    const [tenant, contracts] = await Promise.all([api.get<ApiTenant>(`/api/chi/tenants/${tenantId}`), liveContracts()]);
+    open(mapTenants([tenant], contracts)[0], new Map(), () => {});
+  } catch (e) { toast(`Không mở được hồ sơ khách. ${errText(e)}`, 'err'); }
+}
+
+/** Tên người thuê bấm được: mở hồ sơ khách đó. Không có mã khách thì chỉ hiện tên. */
+export function tenantLink(name: string, tenantId: number | null | undefined): Node {
+  if (!tenantId) return document.createTextNode(name);
+  return h('button', { class: 'link-btn', type: 'button', title: 'Xem hồ sơ khách',
+    onclick: (e: Event) => { e.stopPropagation(); void openTenantById(tenantId); } }, name);
 }

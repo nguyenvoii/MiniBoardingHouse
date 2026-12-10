@@ -4,6 +4,7 @@ import { api, can, errText, Page } from '../lib/api';
 import { date, dateTime, money } from '../lib/format';
 import { confirmDialog, dl, emptyState, field, formError, input, openDialog, pageHead, panel, plate, select, table, toast } from '../ui/kit';
 import { invoiceAmount, invoiceBreakdown, invoiceMoney, invoicePeriod, type InvoiceBreakdown } from './invoices';
+import { tenantLink } from './tenants';
 
 interface Debt {
   debtId: number; tenantId: number; tenantName: string; roomId: number; roomCode: string; invoiceId: number | null;
@@ -44,7 +45,7 @@ export async function debtsPage(view: HTMLElement): Promise<void> {
       .filter((d) => !k || `${d.roomCode} ${d.tenantName}`.toLocaleLowerCase('vi').includes(k));
     holder.replaceChildren(table<Debt>([
       { key: 'r', label: 'Phòng', render: (d) => plate(d.roomCode), sort: (a, b) => a.roomCode.localeCompare(b.roomCode) },
-      { key: 't', label: 'Người thuê', render: (d) => d.tenantName },
+      { key: 't', label: 'Người thuê', render: (d) => tenantLink(d.tenantName, d.tenantId) },
       { key: 'o', label: 'Nợ kỳ trước (₫)', num: true, render: (d) => h('span', { title: 'Tổng dư nợ các hóa đơn trước kỳ này' }, invoiceAmount(d.openingDebtBalance)) },
       { key: 'c', label: 'Kỳ này (₫)', num: true, render: (d) => h('span', { title: 'Dư nợ của hóa đơn mới nhất còn nợ' }, invoiceAmount(d.currentPeriodDebt)) },
       { key: 'x', label: 'Tổng nợ (₫)', num: true, render: (d) => h('b', null, invoiceAmount(d.totalOutstandingDebt)), sort: (a, b) => a.totalOutstandingDebt - b.totalOutstandingDebt },

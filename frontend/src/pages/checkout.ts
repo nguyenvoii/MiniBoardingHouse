@@ -7,6 +7,7 @@ import { api, ApiError, errText, Page } from '../lib/api';
 import { date, dateTime, money, isoDay } from '../lib/format';
 import { liveContracts } from '../data/live';
 import { confirmDialog, dl, emptyState, field, formError, input, openDialog, pageHead, card, plate, searchablePicker, select, statusBadge, table, toast } from '../ui/kit';
+import { tenantLink } from './tenants';
 
 // Trả phòng, quyết toán, hoàn cọc, thanh lý hợp đồng (UC101 đến 107).
 // Luồng: Chờ xác nhận → Kiểm tra phòng → Quyết toán → Hoàn cọc → Thanh lý.
@@ -51,7 +52,7 @@ export async function checkoutPage(view: HTMLElement, _p: Record<string, string>
     const r = await api.get<Page<Checkout>>(`/api/checkout-requests?status=${state.status}&size=100`);
     holder.replaceChildren(table<Checkout>([
       { key: 'r', label: 'Phòng', render: (c) => plate(c.roomCode) },
-      { key: 't', label: 'Khách hàng', render: (c) => h('span', { class: 'cell-main' }, c.tenantName), sort: (a, b) => a.tenantName.localeCompare(b.tenantName, 'vi') },
+      { key: 't', label: 'Khách hàng', render: (c) => h('span', { class: 'cell-main' }, tenantLink(c.tenantName, c.tenantId)), sort: (a, b) => a.tenantName.localeCompare(b.tenantName, 'vi') },
       { key: 'h', label: 'Hợp đồng', render: (c) => c.contractCode },
       { key: 'e', label: 'Ngày trả dự kiến', render: (c) => date(c.expectedCheckoutDate), sort: (a, b) => a.expectedCheckoutDate.localeCompare(b.expectedCheckoutDate) },
       { key: 'a', label: 'Ngày trả thực tế', render: (c) => date(c.actualCheckoutDate) },

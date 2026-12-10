@@ -8,6 +8,7 @@ import { confirmDialog, emptyState, field, formError, input, openDialog, pageHea
 import { openPaymentDialog } from './payments';
 import { PROPERTY_ID } from '../lib/api';
 import { invoiceAmount, invoiceMoney, invoiceStatementView, printInvoiceButton, type InvoiceStatement } from './invoiceStatementView';
+import { accountBox, tenantLink } from './tenants';
 
 export { invoiceAmount, invoiceMoney } from './invoiceStatementView';
 
@@ -63,7 +64,7 @@ export async function invoicesPage(view: HTMLElement, _p: Record<string, string>
     holder.replaceChildren(table<Invoice>([
       { key: 'c', label: 'Mã hóa đơn', render: (i) => h('span', { class: 'cell-main' }, i.invoiceCode), sort: (a, b) => a.invoiceCode.localeCompare(b.invoiceCode) },
       { key: 'r', label: 'Phòng', render: (i) => plate(i.roomCode), sort: (a, b) => a.roomCode.localeCompare(b.roomCode) },
-      { key: 't', label: 'Người thuê', render: (i) => i.tenantName },
+      { key: 't', label: 'Người thuê', render: (i) => tenantLink(i.tenantName, i.tenantId) },
       { key: 'd', label: 'Hạn trả', render: (i) => date(i.dueDate), sort: (a, b) => a.dueDate.localeCompare(b.dueDate) },
       { key: 'a', label: 'Tổng (₫)', num: true, render: (i) => money(i.totalAmount), sort: (a, b) => a.totalAmount - b.totalAmount },
       { key: 'l', label: 'Còn lại (₫)', num: true, render: (i) => h('b', null, money(i.remainingAmount)), sort: (a, b) => a.remainingAmount - b.remainingAmount },
@@ -98,7 +99,12 @@ async function openInvoice(row: Invoice, reload: () => void): Promise<void> {
   const inv = { ...row, totalAmount: statement.totalAmount, paidAmount: statement.paidAmount,
     remainingAmount: statement.remainingAmount, paymentStatus: statement.paymentStatus };
   const d = openDialog(`Hóa đơn ${inv.invoiceCode}`, { drawer: true });
-  d.body.append(invoiceStatementView(statement, false));
+  // Người thuê và tài khoản: bấm tên để xem hồ sơ khách; chỉ chủ trọ/quản lý thấy phần cấp mật khẩu tạm (không bao giờ hiện mật khẩu của khách)
+  d.body.append(h('section', { class: 'stack', style: 'gap:10px' }, h('h3', null, 'Người thuê và tài khoản'),
+    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(inv.roomCode), h('b', null, tenantLink(inv.tenantName, inv.tenantId)),
+      statement.tenantPhone ? h('span', { class: 'muted' }, statement.tenantPhone) : null),
+    can('LANDLORD', 'MANAGER') ? accountBox({ tenantId: inv.tenantId, name: inv.tenantName, phone: statement.tenantPhone ?? '' }, new Map(), () => {}) : null),
+    invoiceStatementView(statement, false));
   const subject = `hóa đơn ${inv.invoiceCode}, phòng ${inv.roomCode}, khách ${inv.tenantName}, ${monthLabel(inv.monthYear)}`;
   const pay = h('button', { class: 'btn', disabled: inv.paymentStatus === 'PAID' || inv.paymentStatus === 'CANCELLED' }, icon('wallet', 16), 'Thu tiền');
   pay.addEventListener('click', () => { d.close(); openPaymentDialog(inv, reload); });

@@ -9,6 +9,7 @@ import type { Contract, Dashboard, Invoice, MonthSummary, Period, RevenueReport 
 import { emptyState, errorState, pageHead, panel, plate, statusBadge, table } from '../ui/kit';
 import { routeLine, Stop } from '../ui/route';
 import { overstayText } from './contracts';
+import { tenantLink } from './tenants';
 
 export async function dashboardPage(view: HTMLElement): Promise<void> {
   const month = getMonth();
@@ -121,7 +122,7 @@ function attentionPanel(invoices: Invoice[], overdueAll: Invoice[]): HTMLElement
   const rows = [...byId.values()].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   return panel('Hóa đơn cần theo dõi', table<Invoice>([
     { key: 'room', label: 'Phòng', render: (i) => plate(i.roomCode), sort: (a, b) => a.roomCode.localeCompare(b.roomCode) },
-    { key: 'tenant', label: 'Người thuê', render: (i) => i.tenantName },
+    { key: 'tenant', label: 'Người thuê', render: (i) => tenantLink(i.tenantName, i.tenantId) },
     { key: 'm', label: 'Tháng', render: (i) => monthLabel(i.monthYear).replace('Tháng ', 'T') },
     { key: 'due', label: 'Hạn', render: (i) => date(i.dueDate), sort: (a, b) => a.dueDate.localeCompare(b.dueDate) },
     { key: 'left', label: 'Còn lại (₫)', num: true, render: (i) => money(i.remainingAmount), sort: (a, b) => a.remainingAmount - b.remainingAmount },

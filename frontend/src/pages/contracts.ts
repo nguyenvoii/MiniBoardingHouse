@@ -18,6 +18,7 @@ import { residentsBox } from '../ui/occupancy';
 import { addendumStatusBadge, confirmDialog, dl, emptyState, errorState, field, formError, input, openDialog, pageHead, plate, select, skeletonRows, statusBadge, statusLabel, table, toast } from '../ui/kit';
 import { residenceReminderLine } from './shortStays';
 import { PAGE_SIZES, pager } from '../ui/pager';
+import { tenantLink } from './tenants';
 
 export const ADJ: Record<string, string> = {
   PRICE_CHANGE: 'Đổi giá thuê', DEPOSIT_CHANGE: 'Đổi tiền cọc', PAYMENT_SCHEDULE: 'Đổi chu kỳ và hạn trả', PAYMENT_TERMS: 'Sửa điều khoản thanh toán',
@@ -173,7 +174,7 @@ export async function contractsPage(view: HTMLElement, _p: Record<string, string
       holder.replaceChildren(table<Contract>([
         { key: 'c', label: 'Mã hợp đồng', render: (c) => h('span', { class: 'cell-main' }, c.contractCode) },
         { key: 'r', label: 'Phòng', render: (c) => plate(c.roomCode) },
-        { key: 't', label: 'Người thuê', render: (c) => c.tenantName },
+        { key: 't', label: 'Người thuê', render: (c) => tenantLink(c.tenantName, c.tenantId) },
         { key: 'p', label: 'Thời hạn', render: (c) => `${date(c.startDate)} – ${date(c.endDate)}` },
         { key: 'm', label: 'Giá thuê (₫)', num: true, render: (c) => money(c.monthlyRentPrice) },
         { key: 's', label: 'Trạng thái', render: (c) => statusBadge(c.status) },
@@ -334,7 +335,7 @@ async function openContract(id: number, reload: () => void): Promise<void> {
   if (occupying) void fillStatus(status, c, live, refresh, d.close);
 
   d.body.append(
-    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(c.roomCode, 'lg'), h('b', { style: 'font-size:16px' }, c.tenantName), statusBadge(c.status)),
+    h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(c.roomCode, 'lg'), h('b', { style: 'font-size:16px' }, tenantLink(c.tenantName, c.tenantId)), statusBadge(c.status)),
     dl([
       ['Thời hạn', `${date(c.startDate)} – ${date(c.endDate)}`], ['Giá thuê', `${money(c.monthlyRentPrice)} ₫/tháng`], ['Tiền cọc', `${money(c.depositAmount)} ₫`],
       ['Thanh toán', `${c.paymentCycleMonths} tháng một lần, hạn ngày ${c.paymentDueDay}`], ['Phạt trễ hạn', `${money(c.lateFeePerDay ?? 0)} ₫/ngày`],

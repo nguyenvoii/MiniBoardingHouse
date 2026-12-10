@@ -10,6 +10,7 @@ import { openMeterGrid } from './meterGrid';
 import { createMeterPeriod } from './meters';
 import { CHARGE_TYPES } from './contractCharges';
 import { invoiceAmount, invoiceMoney } from './invoiceStatementView';
+import { tenantLink } from './tenants';
 
 void ({} as Page<unknown>);
 
@@ -224,7 +225,7 @@ function reissuePanel(cancelled: Invoice[], fees: Fee[], reload: () => void): HT
   return panel('Hóa đơn đã hủy, có thể phát hành lại', table<Invoice>([
     { key: 'r', label: 'Phòng', render: (i) => plate(i.roomCode) },
     { key: 'c', label: 'Mã hóa đơn', render: (i) => i.invoiceCode },
-    { key: 't', label: 'Người thuê', render: (i) => i.tenantName },
+    { key: 't', label: 'Người thuê', render: (i) => tenantLink(i.tenantName, i.tenantId) },
     { key: 'a', label: 'Tổng (₫)', num: true, render: (i) => money(i.totalAmount) },
     { key: 'x', label: '', render: (i) => {
       const b = h('button', { class: 'btn secondary sm' }, icon('send', 14), 'Phát hành lại');
