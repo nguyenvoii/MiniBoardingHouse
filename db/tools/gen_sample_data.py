@@ -20,6 +20,8 @@ import uuid
 
 sys.stdout.reconfigure(encoding="utf-8")
 R = random.Random(20261127)
+# SAMPLE_NO_STAFF=1: bản không có tài khoản nhân viên (chỉ chủ nhà + tài khoản khách thuê); ghi ra file riêng, không đụng bản chuẩn.
+NO_STAFF = os.environ.get("SAMPLE_NO_STAFF") == "1"
 TODAY = dt.date(2026, 11, 27)
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.dirname(HERE)
@@ -185,7 +187,7 @@ logs = T("user_activity_logs", "log_id", ["user_id", "action_type", "description
 
 # ================================================================== dữ liệu gốc
 PWD_HASH_SQL = Raw("@pwd")  # băm mật khẩu Admin@123 lấy từ tài khoản admin lúc chạy (mọi tài khoản mẫu dùng chung mật khẩu này)
-ADMIN, MANAGER, CASHIER, READER = 1, 2, 3, 4  # user_id (admin là dòng đầu do seed.sql nạp)
+ADMIN, MANAGER, CASHIER, READER = (1, 1, 1, 1) if NO_STAFF else (1, 2, 3, 4)  # user_id (admin là dòng đầu do seed.sql nạp)
 
 MONTHS = [D(2026, m, 1) for m in range(6, 12)]  # 06..11/2026
 YM = lambda d: d.strftime("%Y-%m")
@@ -252,7 +254,7 @@ STAFF = [
     (6, "nvcu@minihouse.local", "0903000006", "Võ Thị Kim Ngân", "INACTIVE", "CASHIER"),
 ]
 role_rows = []
-for uid, em, ph, nm, st, role in STAFF:
+for uid, em, ph, nm, st, role in ([] if NO_STAFF else STAFF):
     users.add(user_id=uid, email=em, phone_number=ph, password_hash=PWD_HASH_SQL, full_name=nm, status=st, must_change_password=False,
               created_at=at(D(2026, 5, 20)), updated_at=at(D(2026, 5, 20)))
     role_rows.append((uid, role))
@@ -1024,6 +1026,9 @@ for c in CT:
 for cols in CO_INSP_ROWS:
     co_insp.add(**cols)
 
+STAFF_NOTE = ("--   (bản không có nhân viên: chủ nhà tự làm mọi việc; việc ghi chỉ số, thu tiền... đều mang tên chủ nhà)\n" if NO_STAFF else
+              "--   quanly@minihouse.local  Quản lý        thungan@minihouse.local  Thu ngân        ghidien@minihouse.local  Ghi điện nước\n"
+              "--   quanly2@minihouse.local bị KHÓA        nvcu@minihouse.local     chưa kích hoạt\n")
 header = f"""-- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
 -- Chạy SAU group-7.sql, patch {PATCH_RANGE} và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
@@ -1038,9 +1043,7 @@ header = f"""-- ================================================================
 --
 -- TÀI KHOẢN (mật khẩu chung Admin@123):
 --   admin@minihouse.local   Chủ nhà (toàn quyền)
---   quanly@minihouse.local  Quản lý        thungan@minihouse.local  Thu ngân        ghidien@minihouse.local  Ghi điện nước
---   quanly2@minihouse.local bị KHÓA        nvcu@minihouse.local     chưa kích hoạt
---   Người thuê đăng nhập bằng SĐT: {', '.join(tenants.rows[CUR_CT[r]['tenant'] - 1]['phone_number'] + ' (' + r + ')' for r in ('H102', 'H106', 'H304', 'B106'))}
+{STAFF_NOTE}--   Người thuê đăng nhập bằng SĐT: {', '.join(tenants.rows[CUR_CT[r]['tenant'] - 1]['phone_number'] + ' (' + r + ')' for r in ('H102', 'H106', 'H304', 'B106'))}
 --   (còn 8 khách khác có tài khoản, và 1 tài khoản người thuê cũ bị khóa; SĐT {tenants.rows[CUR_CT['H302']['tenant'] - 1]['phone_number']} (H302) và {tenants.rows[CUR_CT['H107']['tenant'] - 1]['phone_number']} (H107) đang dùng mật khẩu tạm, bắt đổi lần đầu)
 --
 -- TÌNH HUỐNG ĐÁNG CHÚ Ý:
@@ -1088,7 +1091,9 @@ END
 GO
 """
 sample = header + "\n".join(body) + footer
-open(os.path.join(DB, "sample-data-test.sql"), "w", encoding="utf-8-sig", newline="\n").write(sample.replace("\n", "\r\n"))
+SAMPLE_FILE = "sample-data-khong-nhan-vien.sql" if NO_STAFF else "sample-data-test.sql"
+FULL_FILE = "minihouse-full-khong-nhan-vien.sql" if NO_STAFF else "minihouse-full.sql"
+open(os.path.join(DB, SAMPLE_FILE), "w", encoding="utf-8-sig", newline="\n").write(sample.replace("\n", "\r\n"))
 
 # ------------------------------------------------------------------ ghép minihouse-full.sql
 SEP = "-- ============================================================================\n"
@@ -1111,6 +1116,6 @@ part2 = ("-- ###################################################################
 part3 = ("\n-- ############################################################################\n-- PHẦN 3: DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (chỉ nạp khi database còn trống)\n"
          "-- ############################################################################\n\n" + sample.replace("\r\n", "\n"))
 full = FULL_HEAD + schema + "\n" + part1b + "\n" + part2 + part3
-open(os.path.join(DB, "minihouse-full.sql"), "w", encoding="utf-8-sig", newline="").write(full.replace("\n", "\r\n"))
+open(os.path.join(DB, FULL_FILE), "w", encoding="utf-8-sig", newline="").write(full.replace("\n", "\r\n"))
 
 print("OK", {t.name: len(t.rows) for t in ORDER})
