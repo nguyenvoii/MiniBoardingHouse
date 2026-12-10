@@ -19,7 +19,7 @@
 @keyframes plate-arrive-y { 0% { opacity: 0; transform: translateY(calc(-1 * var(--arrive, 60px))) scale(0.92); } 70% { opacity: 1; } 100% { transform: none; } }
 @keyframes fade { from { opacity: 0; } }
 .stop a .name { transition: color 150ms; }
-.stop a:hover .node { transform: translateY(-2px); }
+.stop a:hover .node, .stop .stop-btn:hover .node { transform: translateY(-2px); }
 .stop .node { transition: transform 200ms var(--ease-out), box-shadow 200ms; }
 .stop.current .node { will-change: transform; }
 

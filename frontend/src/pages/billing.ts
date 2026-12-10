@@ -152,11 +152,12 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
   const cur = flags.findIndex((f) => !f);
   const st = (i: number): Stop['state'] => (cur === -1 || i < cur ? 'done' : i === cur ? 'current' : 'todo');
   const stuckAt = [0, 0, p.roomCount, Math.max(p.roomCount - live.length, 0), live.length - paidCount];
+  const fees = feesPanel(calc.fees, draft, reload, p.rentBillingMode === 'ADVANCE');
   const stops: Stop[] = [
     { name: 'Chỉ số và kỳ', sub: 'Đã tạo', state: st(0), href: '#/meters' },
-    { name: 'Tính tiền', sub: p.roomCount ? `${p.roomCount} phòng` : 'Chưa tính', state: st(1) },
-    { name: 'Duyệt kỳ', sub: draft ? 'Chờ duyệt' : 'Đã duyệt', state: st(2) },
-    { name: 'Phát hành', sub: live.length ? `${live.length} hóa đơn${cancelledInvoices ? `, ${cancelledInvoices} đã hủy` : ''}` : 'Chưa phát hành', state: st(3) },
+    { name: 'Tính tiền', sub: p.roomCount ? `${p.roomCount} phòng` : 'Chưa tính', state: st(1), onClick: () => fees.scrollIntoView({ behavior: 'smooth', block: 'start' }) },
+    { name: 'Duyệt kỳ', sub: draft ? 'Chờ duyệt' : 'Đã duyệt', state: st(2), onClick: () => window.scrollTo({ top: 0, behavior: 'smooth' }) },
+    { name: 'Phát hành', sub: live.length ? `${live.length} hóa đơn${cancelledInvoices ? `, ${cancelledInvoices} đã hủy` : ''}` : 'Chưa phát hành', state: st(3), href: '#/invoices' },
     { name: 'Thu tiền', sub: live.length ? `${paidCount}/${live.length} đã trả` : '–', state: st(4), href: '#/payments' },
   ];
   if (cur >= 0) stops[cur].stuck = stuckAt[cur];
@@ -173,7 +174,7 @@ export async function billingDetailPage(view: HTMLElement, params: Record<string
       changeTenantPanel(calc.fees, calc.warnings),
       issues.length || calc.warnings.length ? issuesPanel(issues, calc.warnings) : null,
       cancelledInvoices && !draft && can('LANDLORD', 'MANAGER') ? reissuePanel(invoices.filter((i) => i.paymentStatus === 'CANCELLED'), calc.fees, reload) : null,
-      feesPanel(calc.fees, draft, reload, p.rentBillingMode === 'ADVANCE'),
+      fees,
       anomalies.length ? panel('Phòng có tiền cao bất thường', table<Anomaly>([
         { key: 'r', label: 'Phòng', render: (a) => plate(a.roomCode) },
         { key: 't', label: 'Kỳ này (₫)', num: true, render: (a) => money(a.total) },
