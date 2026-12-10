@@ -280,7 +280,24 @@ async function addRoom(types: RoomType[], done: () => void): Promise<void> {
   const rent = input({ type: 'number', min: '0', step: '0.01', required: true, value: '3000000', class: 'input num-in' });
   const dep = input({ type: 'number', min: '0', step: '0.01', required: true, value: '3000000', class: 'input num-in' });
   const type = select([['', types.length ? 'Chọn loại phòng' : 'Chưa phân loại'], ...roomTypeOptions(types)], '', { required: types.length > 0 });
-  const standard = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
+  // Nội thất: nạp sẵn bộ chuẩn thành danh sách sửa được (đổi tên, số lượng, tình trạng; bớt hoặc thêm thiết bị)
+  const furn = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Đang tải bộ nội thất chuẩn…'));
+  const furnRows: Array<{ row: HTMLElement; name: HTMLInputElement; qty: HTMLInputElement; cond: HTMLInputElement }> = [];
+  const addFurn = (name = '', qty = 1, cond = 'Hoạt động tốt') => {
+    const n = input({ maxlength: '100', value: name, placeholder: 'Tên thiết bị', 'aria-label': 'Tên thiết bị' });
+    const q = input({ type: 'number', min: '1', step: '1', value: String(qty), class: 'input num-in', 'aria-label': 'Số lượng' });
+    const c = input({ maxlength: '100', value: cond, placeholder: 'Tình trạng', 'aria-label': 'Tình trạng' });
+    const rm = h('button', { class: 'btn secondary sm', type: 'button', 'aria-label': 'Bỏ thiết bị này' }, 'Bỏ');
+    const row = h('div', { style: 'display:grid;grid-template-columns:minmax(0,2fr) 76px minmax(0,1.5fr) auto;gap:8px;align-items:center' }, n, q, c, rm);
+    const entry = { row, name: n, qty: q, cond: c };
+    furnRows.push(entry);
+    rm.addEventListener('click', () => { furnRows.splice(furnRows.indexOf(entry), 1); row.remove(); });
+    furn.append(row);
+  };
+  void api.get<Array<{ itemName: string; quantity: number; conditionStatus: string }>>('/api/chi/furnishings/standard-catalog').then((items) => {
+    furn.replaceChildren();
+    items.forEach((i) => addFurn(i.itemName, i.quantity, i.conditionStatus));
+  }).catch(() => furn.replaceChildren(h('p', { class: 'muted' }, 'Không tải được bộ nội thất chuẩn. Bạn vẫn có thể bấm Thêm thiết bị để tự nhập.')));
   type.addEventListener('change', () => {
     const selected = types.find((t) => t.roomTypeId === Number(type.value));
     if (!selected) return;
@@ -290,8 +307,9 @@ async function addRoom(types: RoomType[], done: () => void): Promise<void> {
   d.body.append(err, h('div', { class: 'form-grid' }, field('Tầng', floor), field('Loại phòng', type, types.length ? undefined : 'Thêm loại phòng trong Cài đặt.'), field('Mã phòng', code),
     field('Diện tích (m²)', area), field('Số người tối đa', people),
     field('Giá thuê niêm yết (₫/tháng)', rent), field('Tiền cọc (₫)', dep)),
-    h('section', { class: 'stack' }, h('h3', null, 'Thêm nhanh nội thất'),
-      h('label', { style: 'display:flex;align-items:center;gap:8px' }, standard, 'Áp dụng bộ nội thất chuẩn')));
+    h('section', { class: 'stack' }, h('h3', null, 'Nội thất trong phòng'),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Nạp sẵn từ bộ nội thất chuẩn. Sửa tên, số lượng, tình trạng hoặc bấm Bỏ nếu phòng này không có.'),
+      furn, h('div', null, h('button', { class: 'btn secondary sm', type: 'button', onclick: () => addFurn() }, 'Thêm thiết bị'))));
   const ok = h('button', { class: 'btn' }, 'Thêm phòng');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
@@ -299,12 +317,22 @@ async function addRoom(types: RoomType[], done: () => void): Promise<void> {
     if (!type.checkValidity()) { err.replaceChildren(formError('Chọn loại phòng.')); return; }
     const invalid = roomNumberError(area, people, rent, dep);
     if (invalid) { err.replaceChildren(formError(invalid)); return; }
+    const items = furnRows.map((r) => ({ itemName: r.name.value.trim(), quantity: r.qty.valueAsNumber, conditionStatus: r.cond.value.trim() }));
+    const bad = items.findIndex((i) => !i.itemName || !(i.quantity >= 1) || !Number.isInteger(i.quantity) || !i.conditionStatus);
+    if (bad >= 0) { err.replaceChildren(formError(`Thiết bị thứ ${bad + 1} chưa đủ: nhập tên, số lượng nguyên từ 1 và tình trạng, hoặc bấm Bỏ để xóa dòng này.`)); return; }
     try {
-      await api.post('/api/chi/rooms', {
+      const created = await api.post<{ roomId: number }>('/api/chi/rooms', {
         propertyId: PROPERTY_ID, floorId: Number(floor.value), roomCode: code.value.trim(), areaSqm: Number(area.value), maxOccupants: Number(people.value),
         baseRentPrice: Number(rent.value), depositAmount: Number(dep.value), roomTypeId: type.value ? Number(type.value) : null, status: 'VACANT',
-        applyStandardFurnishings: standard.checked,
+        applyStandardFurnishings: false,
       });
+      try {
+        for (const i of items) await api.post('/api/chi/furnishings', { roomId: created.roomId, ...i });
+      } catch (e) {
+        d.close(); done();
+        toast(`Phòng đã tạo nhưng chưa ghi hết nội thất (${errText(e)}). Mở phòng, mục Thiết bị và nội thất để bổ sung.`, 'err');
+        return;
+      }
       d.close();
       toast(`Đã thêm phòng ${code.value.trim() || ''}`.trim());
       done();
