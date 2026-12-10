@@ -231,9 +231,7 @@ public class BillingService {
             MeterReading m = reading(c.getRoom().getRoomId(), readingPeriod.getPeriodId());
             if (!readingAppliesTo(m, c, mode)) {
                 issues.add(new Issue(c.getRoom().getRoomCode(), missingReading(mode, utilityMonth)));
-            } else if (!Boolean.TRUE.equals(m.getIsVerified())) {
-                issues.add(new Issue(c.getRoom().getRoomCode(), "Chỉ số chưa xác nhận"));
-            }
+            } // chỉ số chưa xác nhận chỉ hiện làm cảnh báo lúc tính (addMeter), không chặn
         }
         addUtilityBillWarning(p, issues);
         return issues;
