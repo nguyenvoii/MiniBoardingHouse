@@ -2,7 +2,7 @@ import './contracts.css';
 import { optionPicker, roomOption } from '../ui/roomPicker';
 import { closingMeters } from '../ui/closingMeters';
 import { signedImageError, signedImagePicker, viewSignedImage } from '../ui/signedImage';
-import { contractTemplateField, manageContractTemplates } from './contractTemplates';
+import { manageContractTemplates } from './contractTemplates';
 import { contractForm } from '../ui/contractForm';
 import { contractCharges } from './contractCharges';
 import { invoiceMoney } from './invoiceStatementView';
@@ -251,13 +251,12 @@ async function createContract(roomId: number | null, done: () => void): Promise<
     .map((r) => roomOption(r, money(r.price) + ' ₫/tháng'));
   const room = optionPicker(options, 'Tìm phòng', options().find(([id]) => Number(id) === roomId));
   const bookingError = bookings ? null : formError('Không tải được danh sách giữ chỗ. Mở lại hộp thoại để thử lại.');
-  const template = contractTemplateField();
   const booking = select([['', 'Không gắn giữ chỗ']], '');
   const roomInfo = () => liveRooms.find((r) => r.roomId === Number(room.value())) ?? null;
   const form = contractForm({
     roomId: () => (room.value() ? Number(room.value()) : null),
     tenantId: () => (tenant.value() ? Number(tenant.value()) : null),
-    templateId: () => template.value(),
+    templateId: () => null, // hợp đồng mới luôn dùng mẫu mặc định
     bookingId: () => (booking.value ? Number(booking.value) : null),
     room: roomInfo() ? { price: roomInfo()!.price, deposit: roomInfo()!.deposit } : null,
   });
@@ -286,7 +285,7 @@ async function createContract(roomId: number | null, done: () => void): Promise<
   syncBooking();
   form.top.append(...(bookingError ? [bookingError] : []), missingBox,
     h('div', { class: 'cf-row' }, field('Phòng', room.root), field('Người thuê', tenant.root)),
-    h('div', { class: 'cf-row' }, template.root, field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc')));
+    field('Giữ chỗ đã duyệt', booking, 'Tiền giữ chỗ được tính vào tiền cọc'));
   d.body.append(err, form.root);
   const ok = h('button', { class: 'btn' }, 'Lập hợp đồng');
   d.foot.append(form.summary, h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
@@ -294,7 +293,6 @@ async function createContract(roomId: number | null, done: () => void): Promise<
     err.replaceChildren();
     if (!room.value()) { err.replaceChildren(formError('Chưa chọn phòng. Chọn một phòng trống ở ô Phòng.')); return; }
     if (!tenant.value()) { err.replaceChildren(formError('Chưa chọn người thuê. Gõ tên hoặc số điện thoại để tìm; khách mới thì thêm ở màn Khách hàng trước.')); return; }
-    if (!template.value()) { err.replaceChildren(formError('Chưa chọn mẫu hợp đồng. Chọn một mẫu ở ô Mẫu hợp đồng; nếu danh sách trống, thêm mẫu ở nút Mẫu hợp đồng trên màn Hợp đồng.')); return; }
     const result = form.collect();
     if ('error' in result) { err.replaceChildren(formError(result.error)); result.focus?.focus(); return; }
     try {
@@ -460,7 +458,6 @@ export function editTerms(c: Contract, done: (result: Contract) => void): void {
   const start = input({ type: 'date', value: c.startDate, required: true });
   const end = input({ type: 'date', value: c.endDate, required: true });
   const reason = input({ maxlength: '255' });
-  const template = !revise && !c.templateId ? contractTemplateField() : null;
   const method = select(PAYMENT_METHODS, c.paymentMethod ?? '');
   if (c.paymentMethod) method.options[0].disabled = true;
   const late = input({ type: 'number', min: '0', step: '0.01', required: true, value: String(c.lateFeePerDay ?? 0), class: 'input num-in' });
@@ -477,7 +474,6 @@ export function editTerms(c: Contract, done: (result: Contract) => void): void {
     revise ? field('Ngày bắt đầu', start) : null, revise ? field('Ngày kết thúc', end) : null,
     field('Giá thuê (₫)', rent), field('Tiền cọc (₫)', dep), field('Chu kỳ thanh toán', cycle), field('Hạn trả (ngày)', due), field('Phạt trễ hạn (₫/ngày)', late),
     field('Phương thức thanh toán', method),
-    template?.root,
     revise ? field('Lý do sửa hợp đồng', reason) : null,
     field('Đơn giá điện (₫/kWh)', ePrice, c.electricUnitPrice == null ? 'Hợp đồng này chưa ghi giá điện. Nhập giá để có thể gửi khách ký.' : undefined),
     field('Đơn giá nước (₫/m³)', wPrice, c.waterUnitPrice == null ? 'Hợp đồng này chưa ghi giá nước. Nhập giá để có thể gửi khách ký.' : undefined),
@@ -505,7 +501,7 @@ export function editTerms(c: Contract, done: (result: Contract) => void): void {
           startDate: start.value, endDate: end.value, reason: reason.value.trim() || null });
       } else {
         await api.put(`${path}/pricing`, pricing);
-        await api.put(`${path}/payment-terms`, { ...payment, templateId: template?.value() ?? null });
+        await api.put(`${path}/payment-terms`, { ...payment, templateId: null });
         updated = await api.put<Contract>(`${path}/utility-terms`, utilities);
       }
       d.close(); toast(revise ? 'Đã lưu phiên bản mới, chờ khách ký' : 'Đã lưu điều khoản'); done(updated);

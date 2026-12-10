@@ -252,6 +252,37 @@ class ChiServicesTest {
     }
 
     @Test
+    void suggestCodeContinuesFloorNumberingAndStartsNewFloorAtHundreds() {
+        RoomRepository rooms = mock(RoomRepository.class);
+        PropertyFloorRepository floors = mock(PropertyFloorRepository.class);
+        Property property = new Property();
+        property.setPropertyId(1);
+        PropertyFloor f1 = new PropertyFloor();
+        f1.setFloorId(1);
+        f1.setFloorNumber(1);
+        f1.setProperty(property);
+        PropertyFloor f2 = new PropertyFloor();
+        f2.setFloorId(2);
+        f2.setFloorNumber(2);
+        f2.setProperty(property);
+        when(floors.findById(1)).thenReturn(Optional.of(f1));
+        when(floors.findById(2)).thenReturn(Optional.of(f2));
+        Room r101 = new Room();
+        r101.setRoomCode("H101");
+        Room r108 = new Room();
+        r108.setRoomCode("H108");
+        when(rooms.findByFloor_FloorId(1)).thenReturn(List.of(r101, r108));
+        when(rooms.findByFloor_FloorId(2)).thenReturn(List.of());
+        when(rooms.findByProperty_PropertyId(1)).thenReturn(List.of(r101, r108));
+        RoomService service = new RoomService(rooms, floors, mock(EntityManager.class), mock(RoomFurnishingService.class), mock(ActivityLogService.class));
+
+        assertEquals("H109", service.suggestCode(1));   // tiếp số lớn nhất của tầng, giữ tiền tố khu
+        assertEquals("H201", service.suggestCode(2));   // tầng trống: số tầng x 100 + 1
+        when(rooms.existsByProperty_PropertyIdAndRoomCode(1, "H201")).thenReturn(true);
+        assertEquals("H202", service.suggestCode(2));   // mã đã bị tầng khác dùng thì bỏ qua
+    }
+
+    @Test
     void updateRoomRejectsInvalidNumbersBeforeSaving() {
         RoomRepository rooms = mock(RoomRepository.class);
         when(rooms.findById(1)).thenReturn(Optional.of(room(1)));

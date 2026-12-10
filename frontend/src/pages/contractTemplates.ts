@@ -1,6 +1,6 @@
 import { busy, h } from '../lib/dom';
 import { api, errText } from '../lib/api';
-import { confirmDialog, emptyState, field, formError, input, openDialog, select, table, toast } from '../ui/kit';
+import { confirmDialog, emptyState, field, formError, input, openDialog, table, toast } from '../ui/kit';
 
 interface ContractTemplate {
   templateId: number;
@@ -10,17 +10,6 @@ interface ContractTemplate {
 }
 
 const endpoint = '/api/chi/contract-templates';
-
-export function contractTemplateField(): { root: HTMLElement; value: () => number | null } {
-  const picker = select([['', 'Chọn mẫu hợp đồng']]);
-  const status = h('p', { class: 'muted', role: 'status' }, 'Đang tải danh sách mẫu…');
-  void api.get<ContractTemplate[]>(endpoint).then((templates) => {
-    picker.append(...templates.map((t) => h('option', { value: String(t.templateId) }, t.templateName)));
-    picker.value = String(templates.find((t) => t.isDefault)?.templateId ?? '');
-    status.textContent = '';
-  }).catch((e) => status.replaceChildren(formError(errText(e))));
-  return { root: h('div', null, field('Mẫu hợp đồng *', picker), status), value: () => picker.value ? Number(picker.value) : null };
-}
 
 export function manageContractTemplates(): void {
   const dialog = openDialog('Mẫu hợp đồng', { width: 760 });

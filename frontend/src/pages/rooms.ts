@@ -263,7 +263,18 @@ async function addRoom(types: RoomType[], done: () => void): Promise<void> {
   }
   const err = h('div');
   const floor = select(prop.floors.map((f) => [String(f.floorId), f.floorName] as [string, string]));
-  const code = input({ placeholder: 'Ví dụ P105', maxlength: '50' });
+  const code = input({ placeholder: 'Tự đặt theo tầng, có thể sửa', maxlength: '50' });
+  // Gợi ý mã kế tiếp của tầng (101..108 thì 109; tầng 2 bắt đầu 201); người dùng đã tự gõ thì không ghi đè
+  let codeEdited = false;
+  code.addEventListener('input', () => { codeEdited = true; });
+  const suggestCode = async () => {
+    try {
+      const s = await api.get<string>('/api/chi/rooms/next-code?floorId=' + floor.value);
+      if (!codeEdited) code.value = s;
+    } catch { /* không lấy được gợi ý thì để trống, bấm Thêm phòng hệ thống vẫn tự đặt */ }
+  };
+  floor.addEventListener('change', suggestCode);
+  void suggestCode();
   const area = input({ type: 'number', min: '0.01', max: '999.99', step: '0.01', required: true, value: '20', class: 'input num-in' });
   const people = input({ type: 'number', min: '1', max: '2147483647', step: '1', required: true, value: '2', class: 'input num-in' });
   const rent = input({ type: 'number', min: '0', step: '0.01', required: true, value: '3000000', class: 'input num-in' });
@@ -285,7 +296,6 @@ async function addRoom(types: RoomType[], done: () => void): Promise<void> {
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
   ok.addEventListener('click', () => busy(ok, async () => {
     err.replaceChildren();
-    if (!code.value.trim()) { err.replaceChildren(formError('Nhập mã phòng.')); return; }
     if (!type.checkValidity()) { err.replaceChildren(formError('Chọn loại phòng.')); return; }
     const invalid = roomNumberError(area, people, rent, dep);
     if (invalid) { err.replaceChildren(formError(invalid)); return; }
@@ -296,7 +306,7 @@ async function addRoom(types: RoomType[], done: () => void): Promise<void> {
         applyStandardFurnishings: standard.checked,
       });
       d.close();
-      toast(`Đã thêm phòng ${code.value.trim()}`);
+      toast(`Đã thêm phòng ${code.value.trim() || ''}`.trim());
       done();
     } catch (e) { err.replaceChildren(formError(errText(e))); }
   }));

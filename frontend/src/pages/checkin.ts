@@ -1,5 +1,4 @@
 import { optionPicker, roomOption } from '../ui/roomPicker';
-import { contractTemplateField } from './contractTemplates';
 import { contractForm } from '../ui/contractForm';
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
@@ -258,23 +257,21 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
     if (st.contract) return signingStep(st.contract);
     const err = h('div');
     const room = live.rooms.find((r) => r.roomId === st.roomId)!;
-    const template = contractTemplateField();
     const fit = roomChoices?.bookings.filter((b) => b.roomId === room.roomId && b.tenantId === st.tenantId) ?? [];
     const booking = select([['', fit.length ? 'Không gắn giữ chỗ' : 'Không có giữ chỗ đã duyệt'],
       ...fit.map((b): [string, string] => [String(b.bookingId), `Giữ chỗ #${b.bookingId}${b.depositPaid ? ` · đã giữ ${money(b.depositPaid)} ₫` : ''}`])]);
     const form = contractForm({
-      roomId: () => room.roomId, tenantId: () => st.tenantId, templateId: () => template.value(),
+      roomId: () => room.roomId, tenantId: () => st.tenantId, templateId: () => null, // luôn dùng mẫu mặc định
       bookingId: () => (booking.value ? Number(booking.value) : null),
       room: { price: room.price, deposit: room.deposit }, layout: 'stack',
     });
-    form.top.append(template.root,
+    form.top.append(
       ...(fit.length || room.holdUntil ? [field('Khách đã đặt giữ chỗ phòng này', booking, 'Chọn để tiền khách đã đặt giữ chỗ được tính vào tiền cọc')] : []));
     const ok = h('button', { class: 'btn' }, 'Lập hợp đồng và tiếp tục');
     const back = h('button', { class: 'btn secondary', onclick: () => go(0) }, icon('left', 16), 'Quay lại');
     ok.addEventListener('click', () => busy(ok, async () => {
       err.replaceChildren();
       if (room.holdUntil && !booking.value) { err.replaceChildren(formError('Phòng này đang được giữ chỗ. Chọn giữ chỗ đã duyệt của khách ở ô Khách đã đặt giữ chỗ phòng này.')); return; }
-      if (!template.value()) { err.replaceChildren(formError('Chưa chọn mẫu hợp đồng. Chọn một mẫu ở ô Mẫu hợp đồng; nếu danh sách trống, thêm mẫu ở nút Mẫu hợp đồng trên màn Hợp đồng.')); return; }
       const result = form.collect();
       if ('error' in result) { err.replaceChildren(formError(result.error)); result.focus?.focus(); return; }
       back.setAttribute('disabled', '');

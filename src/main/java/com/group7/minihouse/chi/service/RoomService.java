@@ -101,7 +101,9 @@ public class RoomService {
         if (dto == null || dto.getFloorId() == null) {
             throw new BusinessException("Chưa chọn tầng");
         }
-        String code = validateCode(dto.getRoomCode());
+        // Để trống mã phòng thì hệ thống tự đặt theo tầng (101..108 -> 109; tầng 2 bắt đầu 201)
+        String code = validateCode(dto.getRoomCode() == null || dto.getRoomCode().isBlank()
+                ? suggestCode(dto.getFloorId()) : dto.getRoomCode());
         validateArea(dto.getAreaSqm());
         validateOccupants(dto.getMaxOccupants());
         validateMeters(dto);
@@ -235,6 +237,46 @@ public class RoomService {
             throw new BusinessException("Chỉ xác nhận vệ sinh cho phòng đang chờ vệ sinh");
         }
         return updateRoomStatus(roomId, "VACANT");
+    }
+
+    private static final java.util.regex.Pattern CODE_PATTERN = java.util.regex.Pattern.compile("^(\\D*)(\\d+)$");
+
+    /**
+     * Mã phòng gợi ý cho tầng: tiếp số lớn nhất đang có ở tầng (101..108 thì ra 109); tầng chưa có phòng bắt đầu từ
+     * số tầng x 100 + 1 (tầng 2 -> 201). Giữ tiền tố đang dùng của khu (P, H...), khu trống thì dùng P.
+     * shortcut: không khóa, hai người thêm cùng lúc có thể trùng gợi ý, lúc lưu DB vẫn chặn trùng bằng UQ_property_room_code.
+     */
+    @Transactional(readOnly = true)
+    public String suggestCode(Integer floorId) {
+        PropertyFloor floor = findFloor(floorId, null);
+        Integer propertyId = floor.getProperty().getPropertyId();
+        String prefix = null;
+        long next = -1;
+        for (Room r : roomRepository.findByFloor_FloorId(floorId)) {
+            var m = CODE_PATTERN.matcher(r.getRoomCode());
+            if (m.matches() && m.group(2).length() <= 9) {
+                prefix = m.group(1);
+                next = Math.max(next, Long.parseLong(m.group(2)) + 1);
+            }
+        }
+        if (prefix == null) {
+            for (Room r : roomRepository.findByProperty_PropertyId(propertyId)) {
+                var m = CODE_PATTERN.matcher(r.getRoomCode());
+                if (m.matches()) {
+                    prefix = m.group(1);
+                    break;
+                }
+            }
+            long level = floor.getFloorNumber() == null ? 0 : floor.getFloorNumber();
+            next = Math.max(level, 0) * 100 + 1;
+        }
+        if (prefix == null) {
+            prefix = "P";
+        }
+        while (roomRepository.existsByProperty_PropertyIdAndRoomCode(propertyId, prefix + next)) {
+            next++;
+        }
+        return prefix + next;
     }
 
     private static String validateCode(String value) {

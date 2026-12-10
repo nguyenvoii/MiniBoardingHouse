@@ -54,6 +54,11 @@ public class RoomController {
         return ApiResponse.ok(roomService.getRoomsByFloor(floorId));
     }
 
+    @GetMapping("/next-code")
+    public ApiResponse<String> nextCode(@RequestParam Integer floorId) {
+        return ApiResponse.ok(roomService.suggestCode(floorId));
+    }
+
     @PostMapping
     public ApiResponse<RoomDTO> createRoom(@RequestBody RoomDTO dto, @AuthenticationPrincipal AuthUser user,
                                            HttpServletRequest request) {
