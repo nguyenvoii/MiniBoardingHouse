@@ -8,6 +8,7 @@ import com.group7.minihouse.phi.dto.PaymentDtos.InvoiceMatch;
 import com.group7.minihouse.phi.dto.PaymentDtos.MatchResult;
 import com.group7.minihouse.phi.dto.PaymentDtos.PaymentRequest;
 import com.group7.minihouse.phi.dto.PaymentDtos.PaymentResponse;
+import com.group7.minihouse.phi.dto.PaymentDtos;
 import com.group7.minihouse.phi.dto.PaymentDtos.QrInfo;
 import com.group7.minihouse.phi.dto.PaymentDtos.QrRequest;
 import com.group7.minihouse.phi.repository.PaymentTransactionRepository;
@@ -134,14 +135,14 @@ public class PaymentService {
             if (PaymentStatuses.PENDING.equals(pending.getStatus()) && method.equals(pending.getPaymentMethod())
                     && pending.getAmountPaid().compareTo(amount) == 0) {
                 return new QrInfo(toResponse(pending), bank.bankName(), bank.accountNumber(), bank.accountHolder(),
-                        qrImage(bank, amount, inv.getInvoiceCode()), inv.getInvoiceCode());
+                        qrImage(bank, amount, inv.getInvoiceCode()), inv.getInvoiceCode(), sepayEnabled);
             }
         }
         String code = (method.equals("QR_CODE") ? "QR-" : "GW-") + UUID.randomUUID();
         PaymentTransaction t = newTransaction(inv, method, code, amount, user(receiverId), PaymentStatuses.PENDING);
         audit(actorId, "CREATE_QR_PAYMENT", "Tao giao dich " + code + " cho hoa don " + inv.getInvoiceCode(), ip);
         return new QrInfo(toResponse(t), bank.bankName(), bank.accountNumber(), bank.accountHolder(),
-                qrImage(bank, amount, inv.getInvoiceCode()), inv.getInvoiceCode());
+                qrImage(bank, amount, inv.getInvoiceCode()), inv.getInvoiceCode(), sepayEnabled);
     }
 
     /**
@@ -179,6 +180,41 @@ public class PaymentService {
             throw BusinessException.notFound("Hóa đơn " + req.invoiceId());
         }
         return createQr(req, firstActiveLandlordId(), tenantUserId, ip);
+    }
+
+    /** Các giao dịch QR của người thuê đang chờ tiền về: để hóa đơn hiện "đang chờ chuyển khoản" và mở lại mã QR. */
+    @Transactional(readOnly = true)
+    public List<PaymentResponse> pendingQrForTenant(Integer tenantId) {
+        return repo.findPendingQrOfTenant(tenantId).stream().map(PaymentService::toResponse).toList();
+    }
+
+    /** Người thuê báo chuyển nhầm hoặc chưa được ghi nhận: gửi thông báo cho chủ trọ và ghi nhật ký, không tự sửa tiền. */
+    @Transactional
+    public void reportPaymentProblem(PaymentDtos.PaymentReportRequest req, Integer tenantId, String ip) {
+        String message = req == null || req.message() == null ? "" : req.message().trim();
+        if (req == null || req.invoiceId() == null) {
+            throw bad("Cần invoiceId");
+        }
+        if (message.length() < 5 || message.length() > 500) {
+            throw bad("Hãy mô tả vấn đề trong 5 đến 500 ký tự (ví dụ: chuyển lúc mấy giờ, số tiền, ngân hàng nào)");
+        }
+        Invoice inv = invoiceRepo.findById(req.invoiceId())
+                .orElseThrow(() -> BusinessException.notFound("Hóa đơn " + req.invoiceId()));
+        if (!inv.getTenant().getTenantId().equals(tenantId)) {
+            throw BusinessException.notFound("Hóa đơn " + req.invoiceId());
+        }
+        Integer landlordId = firstActiveLandlordId();
+        String text = "Khách " + inv.getTenant().getFullName() + " báo về chuyển khoản hóa đơn " + inv.getInvoiceCode() + ": " + message;
+        com.group7.minihouse.shared.entity.UserNotification n = new com.group7.minihouse.shared.entity.UserNotification();
+        n.setUser(em.getReference(User.class, landlordId));
+        n.setTitle("Khách báo chuyển khoản sai hoặc chưa được ghi nhận");
+        n.setContent(text);
+        n.setReferenceType("INVOICE");
+        n.setReferenceId(inv.getInvoiceId());
+        n.setIsRead(false);
+        n.setCreatedAt(LocalDateTime.now(clock));
+        em.persist(n);
+        audit(landlordId, "TENANT_PAYMENT_REPORT", text, ip);
     }
 
     private Integer firstActiveLandlordId() {

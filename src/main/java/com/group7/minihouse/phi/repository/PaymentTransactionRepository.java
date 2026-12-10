@@ -24,6 +24,11 @@ public interface PaymentTransactionRepository extends JpaRepository<PaymentTrans
     Page<PaymentTransaction> search(@Param("invoiceId") Integer invoiceId, @Param("kw") String kw,
                                     @Param("status") String status, Pageable pageable);
 
+    /** Giao dịch QR đang chờ tiền về của mọi hóa đơn của một người thuê. */
+    @Query("select t from PaymentTransaction t where t.invoice.tenant.tenantId = :tenantId and t.status = '"
+            + PaymentStatuses.PENDING + "' and t.paymentMethod = 'QR_CODE' order by t.transactionId")
+    List<PaymentTransaction> findPendingQrOfTenant(@Param("tenantId") Integer tenantId);
+
     /** Giao dịch đang chờ xác nhận của một hóa đơn. */
     @Query("select t from PaymentTransaction t where t.invoice.invoiceId = :invoiceId and t.status = '"
             + PaymentStatuses.PENDING + "' "

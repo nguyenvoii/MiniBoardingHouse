@@ -49,7 +49,7 @@ export interface Payment {
   transactionId: number; invoiceId: number; invoiceCode: string; method: string; transactionCode: string | null; amountPaid: number;
   paymentDate: string; receivedByUserId: number | null; receivedByName: string | null; status: string;
 }
-export interface QrInfo { payment: Payment; bankName: string; accountNumber: string; accountHolder: string; qrImageUrl: string | null; transferContent: string }
+export interface QrInfo { payment: Payment; bankName: string; accountNumber: string; accountHolder: string; qrImageUrl: string | null; transferContent: string; autoConfirm: boolean }
 
 export interface Contract {
   contractId: number; contractCode: string; roomId: number; roomCode: string; tenantId: number; tenantName: string; templateId: number | null;

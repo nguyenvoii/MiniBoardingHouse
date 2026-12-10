@@ -10,6 +10,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
 
 import com.group7.minihouse.phi.dto.BankAccountResponse;
 import com.group7.minihouse.phi.dto.PaymentDtos.CallbackRequest;
@@ -340,6 +342,19 @@ class PaymentServiceTest {
     void tenantCannotCreateQrForSomeoneElsesInvoice() {
         assertThrows(BusinessException.class,
                 () -> service.createQrForTenant(new QrRequest(50, null, null), 999, 30, "ip"));
+    }
+
+    @Test
+    void tenantReportsPaymentProblemToLandlordOnlyForOwnInvoice() {
+        landlordExists();
+        var wrongTenant = new com.group7.minihouse.phi.dto.PaymentDtos.PaymentReportRequest(50, "chuyển nhầm 3.000.000 lúc 9h");
+        assertThrows(BusinessException.class, () -> service.reportPaymentProblem(wrongTenant, 999, "ip")); // hóa đơn của người khác
+        var tooShort = new com.group7.minihouse.phi.dto.PaymentDtos.PaymentReportRequest(50, "sai");
+        assertThrows(BusinessException.class, () -> service.reportPaymentProblem(tooShort, 7, "ip"));
+        service.reportPaymentProblem(wrongTenant, 7, "ip");
+        verify(em).persist(argThat((Object o) -> o instanceof com.group7.minihouse.shared.entity.UserNotification n
+                && n.getContent().contains("HD202611-P101") && n.getContent().contains("chuyển nhầm")));
+        verify(activityLogService).log(eq(5), eq("TENANT_PAYMENT_REPORT"), contains("HD202611-P101"), eq("ip"));
     }
 
     // ---------- SePay: tien chuyen khoan ve tu dong ----------

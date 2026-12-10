@@ -1,5 +1,6 @@
 package com.group7.minihouse.phi.controller;
 
+import com.group7.minihouse.phi.dto.PaymentDtos;
 import com.group7.minihouse.phi.dto.PaymentDtos.CallbackRequest;
 import com.group7.minihouse.phi.dto.PaymentDtos.ConfirmRequest;
 import com.group7.minihouse.phi.dto.PaymentDtos.ConfirmResult;
@@ -121,6 +122,20 @@ public class CashierPaymentController {
                                     HttpServletRequest http) {
         return ApiResponse.ok(service.createQrForTenant(req, CurrentUser.requireTenantId(user),
                 CurrentUser.requireUserId(user), http.getRemoteAddr()));
+    }
+
+    /** Người thuê xem các giao dịch QR đang chờ tiền về của mình. */
+    @GetMapping("/api/me/payments/pending")
+    public ApiResponse<java.util.List<PaymentDtos.PaymentResponse>> myPending(@AuthenticationPrincipal AuthUser user) {
+        return ApiResponse.ok(service.pendingQrForTenant(CurrentUser.requireTenantId(user)));
+    }
+
+    /** Người thuê báo chuyển nhầm hoặc chưa được ghi nhận: chủ trọ nhận thông báo. */
+    @PostMapping("/api/me/payments/report")
+    public ApiResponse<Void> myReport(@RequestBody PaymentDtos.PaymentReportRequest req, @AuthenticationPrincipal AuthUser user,
+                                      HttpServletRequest http) {
+        service.reportPaymentProblem(req, CurrentUser.requireTenantId(user), http.getRemoteAddr());
+        return ApiResponse.ok("Đã gửi cho chủ trọ", null);
     }
 
     /** Ghi nhan thanh toan can biet ai nhan tien: khi tat bao mat (khong co nguoi dung) service bao ro. */

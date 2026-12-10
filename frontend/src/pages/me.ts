@@ -2,7 +2,7 @@ import { requestBooking } from './bookings';
 import { tenantGuestsSection } from './shortStays';
 import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
-import { ApiError, api, errText, loadSession, Page } from '../lib/api';
+import { api, errText, loadSession, Page } from '../lib/api';
 import { date, dateTime, money, monthLabel, isoDay } from '../lib/format';
 import type { Contract, ContractDetail, ContractVersion, MaintenanceCharge, Notification, QrInfo } from '../data/types';
 import { confirmDialog, dl, emptyState, field, formError, maintenanceStatusBadge, openDialog, plate, select, statusBadge, toast } from '../ui/kit';
@@ -67,7 +67,7 @@ export async function meHomePage(view: HTMLElement): Promise<void> {
         h('div', { class: 'amount' }, money(next.remainingAmount), h('small', null, '₫')),
         h('p', { class: 'muted' }, `Hóa đơn ${next.invoiceCode} · hạn ${date(next.dueDate)}`),
         due.length > 1 ? h('p', { class: 'muted' }, `Còn ${due.length - 1} hóa đơn khác chưa trả, tổng cộng ${money(total)} ₫`) : null,
-        h('button', { class: 'btn lg block', onclick: (e: Event) => payQr(next, e.currentTarget as HTMLElement) }, icon('qr', 20), 'Trả bằng mã QR'),
+        h('button', { class: 'btn lg block', onclick: (e: Event) => payQr(next, e.currentTarget as HTMLElement, () => void meHomePage(view)) }, icon('qr', 20), 'Trả bằng mã QR'),
         h('p', { class: 'muted', style: 'font-size:13px' }, 'Mở ứng dụng ngân hàng, quét mã, giữ nguyên nội dung chuyển khoản. Hóa đơn tự cập nhật sau khi chủ trọ nhận được tiền.'))
     : h('section', { class: 'panel bill-card' }, h('span', { class: 'st ok', style: 'align-self:flex-start' }, icon('check', 14), 'Không còn khoản nợ'),
         h('div', { class: 'amount' }, '0', h('small', null, '₫')), h('p', { class: 'muted' }, 'Hóa đơn tháng sau sẽ hiện ở đây khi chủ trọ phát hành.'));
@@ -165,26 +165,94 @@ function openHistory(code: string, d0: ContractDetail): void {
   d.foot.append(h('button', { class: 'btn', onclick: d.close }, 'Đóng'));
 }
 
-async function payQr(inv: MyInvoice, btn: HTMLElement): Promise<void> {
+/** Trả bằng QR: mở thẳng màn "đang chờ chuyển khoản"; tiền về thì SePay tự gạch hóa đơn và màn này chuyển xanh. */
+async function payQr(inv: MyInvoice, btn: HTMLElement, reload: () => void): Promise<void> {
   await busy(btn, async () => {
-    let q: QrInfo | undefined;
-    if (!await confirmDialog('Tạo mã QR thanh toán',
-      `Tạo giao dịch chờ ${invoiceMoney(inv.remainingAmount)} cho hóa đơn ${inv.invoiceCode}. Hóa đơn chỉ được cập nhật sau khi chủ trọ xác nhận đã nhận tiền.`,
-      'Tạo mã QR thanh toán', false, async () => {
-        q = await api.post<QrInfo>('/api/me/payments/qr', { invoiceId: inv.invoiceId, method: 'QR_CODE' });
-      }) || !q) return;
-    const d = openDialog('Quét mã để trả tiền', { width: 420 });
-    d.body.append(
-      h('div', { class: 'qr-box' }, q.qrImageUrl ? h('img', { src: q.qrImageUrl, alt: 'Mã QR ngân hàng' }) : h('p', { class: 'muted' }, 'Chủ trọ chưa tải ảnh QR. Hãy chuyển khoản theo thông tin bên dưới.')),
-      dl([['Số tiền', `${money(q.payment.amountPaid)} ₫`], ['Ngân hàng', q.bankName], ['Số tài khoản', q.accountNumber], ['Chủ tài khoản', q.accountHolder], ['Nội dung', h('span', { class: 'plate' }, q.transferContent)]]),
-      h('p', { class: 'muted' }, 'Giữ nguyên nội dung chuyển khoản để chủ trọ đối chiếu. Hóa đơn được cập nhật sau khi chủ trọ xác nhận đã nhận tiền.'),
-    );
-    d.foot.append(h('button', { class: 'btn', onclick: d.close }, 'Đã chuyển xong'));
+    let q: QrInfo;
+    try { q = await api.post<QrInfo>('/api/me/payments/qr', { invoiceId: inv.invoiceId, method: 'QR_CODE' }); }
+    catch (e) { toast(errText(e), 'err'); return; }
+    waitingDialog(inv, q, reload);
   });
 }
 
+function copyButton(text: string, label: string): HTMLElement {
+  const b = h('button', { class: 'btn secondary sm', type: 'button', 'aria-label': `Chép ${label}` }, icon('check', 14), 'Chép');
+  b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(text); toast(`Đã chép ${label}`); } catch { toast('Không chép được, hãy chép tay', 'err'); }
+  });
+  return b;
+}
+
+function waitingDialog(inv: MyInvoice, q: QrInfo, reload: () => void): void {
+  let timer: number | undefined;
+  const d = openDialog('Chờ chuyển khoản', { width: 440, onClose: () => { window.clearInterval(timer); reload(); } });
+  const state = h('div', { role: 'status', 'aria-live': 'polite', style: 'padding:10px 12px;border-radius:10px;background:var(--primary-faint);display:flex;gap:10px;align-items:center' },
+    icon('clock', 18), h('span', null, q.autoConfirm
+      ? 'Đang chờ chuyển khoản. Tiền về là hóa đơn tự chuyển sang đã trả, bạn không cần làm gì thêm.'
+      : 'Đang chờ chuyển khoản. Chủ trọ sẽ xác nhận khi nhận được tiền, hóa đơn sẽ tự cập nhật.'));
+  const row = (...nodes: Array<Node | string>) => h('span', { style: 'display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap' }, ...nodes);
+  const pay = h('div', { class: 'stack' },
+    h('div', { class: 'qr-box' }, q.qrImageUrl ? h('img', { src: q.qrImageUrl, alt: 'Mã QR chuyển khoản' }) : h('p', { class: 'muted' }, 'Chủ trọ chưa tải ảnh QR. Hãy chuyển khoản theo thông tin bên dưới.')),
+    dl([['Số tiền', row(h('b', null, `${money(q.payment.amountPaid)} ₫`), copyButton(String(q.payment.amountPaid), 'số tiền'))],
+      ['Ngân hàng', q.bankName], ['Chủ tài khoản', q.accountHolder],
+      ['Số tài khoản', row(q.accountNumber, copyButton(q.accountNumber, 'số tài khoản'))],
+      ['Nội dung', row(h('span', { class: 'plate' }, q.transferContent), copyButton(q.transferContent, 'nội dung'))]]),
+    h('p', { class: 'muted' }, 'Chuyển đúng số tiền và giữ nguyên nội dung để hệ thống tự nhận. Bạn có thể đóng cửa sổ này: hóa đơn vẫn báo "Đang chờ chuyển khoản" và bạn mở lại mã QR được.'));
+  d.body.append(state, pay,
+    h('button', { class: 'link-btn', type: 'button', onclick: () => supportDialog(inv) }, 'Chuyển nhầm hoặc chưa được ghi nhận? Báo hỗ trợ'));
+
+  const paidNow = async (): Promise<boolean> => {
+    const fresh = (await api.get<MyInvoice[]>('/api/me/debts/invoices')).find((i) => i.invoiceId === inv.invoiceId);
+    return !!fresh && (fresh.paymentStatus === 'PAID' || fresh.paidAmount > (inv.paidAmount ?? 0));
+  };
+  const success = () => {
+    window.clearInterval(timer);
+    d.body.replaceChildren(h('div', { class: 'stack', style: 'align-items:center;text-align:center;padding:18px 0' },
+      h('span', { style: 'color:var(--primary)' }, icon('check', 44)),
+      h('h3', null, 'Đã nhận tiền'),
+      h('p', null, `Hóa đơn ${inv.invoiceCode} đã được ghi nhận thanh toán. Cảm ơn bạn!`)));
+    d.foot.replaceChildren(h('button', { class: 'btn', onclick: d.close }, 'Xong'));
+  };
+  const done = h('button', { class: 'btn' }, icon('check', 16), 'Tôi đã chuyển xong');
+  done.addEventListener('click', () => busy(done, async () => {
+    try {
+      if (await paidNow()) { success(); return; }
+      if (q.autoConfirm) { toast('Chưa thấy tiền về. Ngân hàng thường báo trong vài chục giây, bạn đợi chút rồi bấm lại.', 'err'); return; }
+      toast('Đã ghi nhận. Hóa đơn sẽ chuyển sang đã trả khi chủ trọ xác nhận.');
+      d.close();
+    } catch (e) { toast(errText(e), 'err'); }
+  }));
+  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Để sau'), done);
+  if (q.autoConfirm) timer = window.setInterval(() => { void paidNow().then((ok) => { if (ok) success(); }).catch(() => undefined); }, 4000);
+}
+
+/** Chuyển nhầm số tiền, nhầm nội dung hoặc chuyển rồi mà hóa đơn chưa đổi: báo cho chủ trọ, không tự chuyển lại. */
+function supportDialog(inv: MyInvoice): void {
+  const d = openDialog('Hỗ trợ chuyển khoản', { width: 440 });
+  const err = h('div');
+  const msg = h('textarea', { class: 'textarea', maxlength: '500', placeholder: 'Ví dụ: Em chuyển 3.000.000 lúc 9h20 từ Vietcombank nhưng nhập nhầm nội dung', 'aria-label': 'Mô tả vấn đề' }) as HTMLTextAreaElement;
+  d.body.append(err,
+    h('p', null, `Hóa đơn ${inv.invoiceCode}. Nếu đã chuyển nhầm số tiền, nhầm nội dung hoặc chuyển rồi mà hóa đơn chưa đổi sau vài phút, hãy mô tả để chủ trọ đối chiếu sao kê.`),
+    h('p', { class: 'muted' }, 'Đừng chuyển lại lần nữa khi chưa hỏi chủ trọ. Giữ ảnh chụp màn hình chuyển khoản để chủ trọ kiểm tra.'),
+    field('Mô tả (thời gian, số tiền, ngân hàng)', msg));
+  const send = h('button', { class: 'btn' }, 'Gửi cho chủ trọ');
+  d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'), send);
+  send.addEventListener('click', () => busy(send, async () => {
+    err.replaceChildren();
+    if (msg.value.trim().length < 5) { err.replaceChildren(formError('Hãy mô tả vấn đề (ít nhất 5 ký tự): chuyển lúc mấy giờ, số tiền, ngân hàng nào.')); msg.focus(); return; }
+    try {
+      await api.post('/api/me/payments/report', { invoiceId: inv.invoiceId, message: msg.value.trim() });
+      d.close(); toast('Đã gửi cho chủ trọ. Chủ trọ sẽ đối chiếu và liên hệ bạn.');
+    } catch (e) { err.replaceChildren(formError(errText(e))); }
+  }));
+}
+
 export async function meInvoicesPage(view: HTMLElement): Promise<void> {
-  const list = (await api.get<MyInvoice[]>('/api/me/debts/invoices')).filter((i) => i.paymentStatus !== 'CANCELLED');
+  const [all, pendingList] = await Promise.all([api.get<MyInvoice[]>('/api/me/debts/invoices'),
+    api.get<Array<{ invoiceId: number }>>('/api/me/payments/pending').catch(() => [])]);
+  const list = all.filter((i) => i.paymentStatus !== 'CANCELLED');
+  const waiting = new Set(pendingList.map((p) => p.invoiceId));
+  const reload = () => void meInvoicesPage(view);
   const due = list.filter(owed);
   mount(view,
     h('h2', null, 'Hóa đơn của tôi'),
@@ -196,8 +264,9 @@ export async function meInvoicesPage(view: HTMLElement): Promise<void> {
           h('span', { class: 'muted' }, `${i.invoiceCode} · hạn ${date(i.dueDate)}`),
           h('button', { class: 'btn secondary', onclick: () => void openMyInvoice(i) }, icon('receipt', 16), 'Xem chi tiết các khoản'),
           owed(i) ? h('span', { class: 'muted' }, `Đã thanh toán ${invoiceMoney(i.paidAmount ?? 0)} · Còn nợ ${invoiceMoney(i.remainingAmount)}`) : null,
-          owed(i) ? h('button', { class: 'btn block', onclick: (e: Event) => payQr(i, e.currentTarget as HTMLElement) }, icon('qr', 16), `Trả ${invoiceMoney(i.remainingAmount)} bằng QR`) : null,
-          owed(i) ? h('button', { class: 'btn secondary block', onclick: (e: Event) => payOnline(i, e.currentTarget as HTMLElement) }, icon('card', 16), 'Thanh toán online (payOS)') : null)))
+          owed(i) && waiting.has(i.invoiceId) ? h('span', { class: 'st wait' }, icon('clock', 14), 'Đang chờ chuyển khoản') : null,
+          owed(i) ? h('button', { class: 'btn block', onclick: (e: Event) => payQr(i, e.currentTarget as HTMLElement, reload) }, icon('qr', 16),
+            waiting.has(i.invoiceId) ? 'Mở lại mã QR và nội dung chuyển khoản' : `Trả ${invoiceMoney(i.remainingAmount)} bằng QR`) : null)))
       : h('section', { class: 'panel' }, emptyState('Chưa có hóa đơn', 'Hóa đơn hàng tháng sẽ hiện ở đây khi chủ trọ phát hành.')),
     receiptsBox(),
   );
@@ -392,41 +461,6 @@ function newEquipment(done: () => void): void {
     try { await api.post('/api/me/equipment-requests', { requestType: kind.value, categoryId: cat.value ? Number(cat.value) : null, equipmentName: name.value.trim(), estimatedMonthlyFee: fee.value ? Number(fee.value) : null }); d.close(); toast('Đã gửi yêu cầu, chờ chủ trọ duyệt'); done(); }
     catch (e) { err.replaceChildren(formError(errText(e))); }
   }));
-}
-
-// ------------------------------------------------------------------ UC86: thanh toán online qua payOS (cần chủ trọ cấu hình khóa payOS)
-async function payOnline(inv: MyInvoice, btn: HTMLElement): Promise<void> {
-  await busy(btn, async () => {
-    let checkout: { transactionId: number; url: string } | undefined;
-    if (!await confirmDialog('Mở thanh toán qua payOS',
-      `Tạo giao dịch chờ ${invoiceMoney(inv.remainingAmount)} cho hóa đơn ${inv.invoiceCode} và mở payOS để bạn kiểm tra trước khi trả tiền.`,
-      'Mở payOS', false, async () => {
-        try {
-          const q = await api.post<QrInfo>('/api/me/payments/qr', { invoiceId: inv.invoiceId, method: 'GATEWAY' });
-          const id = q.payment.transactionId;
-          const c = await api.post<{ checkoutUrl: string }>(`/api/me/payments/${id}/payos/checkout`);
-          checkout = { transactionId: id, url: c.checkoutUrl };
-        } catch (e) {
-          if (e instanceof ApiError && e.status === 404) {
-            throw new Error(`${e.message} Cổng thanh toán online chưa được bật. Hãy trả bằng mã QR hoặc liên hệ chủ trọ.`);
-          }
-          throw e;
-        }
-      }) || !checkout) return;
-    const { transactionId, url } = checkout;
-    window.open(url, '_blank', 'noopener');
-    const d = openDialog('Thanh toán online', { width: 420 });
-    d.body.append(h('p', null, 'Trang thanh toán payOS đã mở ở tab mới. Thanh toán xong, quay lại đây bấm Kiểm tra để cập nhật hóa đơn.'));
-    const check = h('button', { class: 'btn' }, 'Kiểm tra đã thanh toán');
-    check.addEventListener('click', () => busy(check, async () => {
-      try {
-        const r = await api.post<{ confirmed: boolean; message: string }>(`/api/me/payments/${transactionId}/payos/reconcile`);
-        toast(r.confirmed ? 'Đã ghi nhận thanh toán' : 'payOS chưa xác nhận đã nhận tiền, thử lại sau ít phút', r.confirmed ? 'ok' : 'err');
-        if (r.confirmed) { d.close(); location.reload(); }
-      } catch (e) { toast(errText(e), 'err'); }
-    }));
-    d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'), check);
-  });
 }
 
 // ------------------------------------------------------------------ UC90: biên nhận của tôi
