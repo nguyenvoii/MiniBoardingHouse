@@ -22,12 +22,15 @@ const categoryIcon: Record<string, IconName> = {
 };
 const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd');
 
-export function repairEstimate(items: PricedItem[] | undefined, estimate?: number | null): HTMLElement | null {
+/** tenantView: người thuê chỉ thấy phần mình chịu; hạng mục chủ trọ chịu hiện 0 ₫ và không cộng vào chi phí dự kiến. */
+export function repairEstimate(items: PricedItem[] | undefined, estimate?: number | null, tenantView = false): HTMLElement | null {
   if (!items?.length || estimate == null) return null;
+  const total = tenantView ? items.filter((p) => p.payer === 'TENANT').reduce((sum, p) => sum + p.subtotal, 0) : estimate;
   return h('div', { class: 'repair-estimate' },
-    h('strong', null, `Chi phí dự kiến ${vnd(estimate)}`),
-    h('ul', null, ...items.map((p) => h('li', null,
-      `${p.name} · ${p.quantity.toLocaleString('vi-VN')} ${p.unit} × ${vnd(p.unitPrice)} · ${payerLabel(p.payer)} mặc định`))));
+    h('strong', null, tenantView ? `Phần bạn chịu dự kiến ${vnd(total)}` : `Chi phí dự kiến ${vnd(total)}`),
+    h('ul', null, ...items.map((p) => h('li', null, tenantView && p.payer !== 'TENANT'
+      ? `${p.name} · ${p.quantity.toLocaleString('vi-VN')} ${p.unit} · Chủ trọ chịu: ${vnd(0)}`
+      : `${p.name} · ${p.quantity.toLocaleString('vi-VN')} ${p.unit} × ${vnd(p.unitPrice)} · ${payerLabel(p.payer)} mặc định`))));
 }
 
 interface RoomChoice { roomId: number; roomCode: string; tenantId?: number; tenantName?: string }
@@ -85,7 +88,8 @@ export function openRepairForm(tenant: boolean, done: () => void): void {
       countField.hidden = true;
       const b = h('button', { type: 'button', class: 'btn secondary repair-card', 'aria-pressed': 'false' },
         icon(categoryIcon[p.categoryCode] ?? 'wrench', 20),
-        h('span', null, h('strong', null, p.name), h('span', null, `${vnd(p.unitPrice)}/${p.unit}`),
+        h('span', null, h('strong', null, p.name),
+          h('span', null, tenant && p.payer !== 'TENANT' ? `${vnd(0)}/${p.unit}` : `${vnd(p.unitPrice)}/${p.unit}`),
           h('small', { class: 'muted' }, `Mặc định: ${payerLabel(p.payer).toLowerCase()}`)));
       b.addEventListener('click', () => {
         error.replaceChildren();
@@ -119,10 +123,11 @@ export function openRepairForm(tenant: boolean, done: () => void): void {
       const chosen = selected();
       const valid = [...quantities.values()].every((q) => q.value !== '' && q.checkValidity());
       const total = chosen.reduce((sum, p) => {
+        if (tenant && p.payer !== 'TENANT') return sum; // chủ trọ chịu thì người thuê thấy 0 ₫
         const hundredths = Math.round(Number(quantities.get(p.priceId)!.value) * 100);
         return sum + Math.round(p.unitPrice * hundredths / 100);
       }, 0);
-      estimate.replaceChildren(h('strong', null, 'Chi phí dự kiến'), h('strong', null,
+      estimate.replaceChildren(h('strong', null, tenant ? 'Phần bạn chịu dự kiến' : 'Chi phí dự kiến'), h('strong', null,
         valid && chosen.length ? vnd(total) : 'Chưa xác định'));
     }
     function sync() {

@@ -422,7 +422,7 @@ export async function meSupportPage(view: HTMLElement): Promise<void> {
           h('div', { class: 'inv-top' }, h('b', null, SUPPORT_CATEGORIES.find((c) => c[0] === t.category)?.[1] ?? t.category), maintenanceStatusBadge(t.status)),
           h('span', null, t.description),
           h('span', { class: 'muted' }, `Phòng ${t.roomCode} · ${dateTime(t.createdAt)}`),
-          t.status === 'REJECTED' ? null : repairEstimate(t.pricedItems, t.estimatedCost),
+          t.status === 'REJECTED' ? null : repairEstimate(t.pricedItems, t.estimatedCost, true),
           t.repairCost != null ? h('span', null, `Chi phí thực tế ${invoiceMoney(t.repairCost)}`) : null,
           chargeNote ? h('span', null, chargeNote) : null,
           t.log?.resolutionNotes ? h('span', { class: 'muted' }, `Kết quả: ${t.log.resolutionNotes}`) : null,
