@@ -393,6 +393,18 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
     el.addEventListener('input', refreshMeterHints);
     wa.addEventListener('input', refreshMeterHints);
     const keys = input({ type: 'number', min: '0', value: '2', class: 'input num-in' });
+    // Hợp đồng đã ghi chỉ số bàn giao ở bước 2 thì không hỏi lại: chỉ hiện dòng tóm tắt, bấm Sửa mới mở ô nhập
+    const meterFields = h('div', { class: 'form-grid' }, h('div', null, field('Chỉ số điện lúc nhận (kWh)', el), electricHint),
+      h('div', null, field('Chỉ số nước lúc nhận (m³)', wa), waterHint));
+    const fixedE = st.contract?.handoverElectricMeter, fixedW = st.contract?.handoverWaterMeter;
+    const fromContract = fixedE != null && fixedW != null;
+    const meterSummary = h('p', { style: 'display:none;align-items:center;gap:10px;flex-wrap:wrap;margin:0' },
+      `Chỉ số đã ghi trên hợp đồng: điện ${fixedE} kWh, nước ${fixedW} m³.`,
+      h('button', { class: 'btn secondary sm', type: 'button', onclick: () => showMeterFields(true) }, 'Sửa chỉ số'));
+    function showMeterFields(open: boolean): void {
+      meterFields.style.display = open ? '' : 'none';
+      meterSummary.style.display = open ? 'none' : 'flex';
+    }
     // Đồ đạc của phòng: mỗi món một ô tick (có, nguyên vẹn) kèm ghi chú; không tick thì phải ghi chú lý do (thiếu/hỏng)
     const items: Array<{ line: string; tick: HTMLInputElement; note: HTMLInputElement }> = [];
     const checklist = h('div', { class: 'stack', style: 'gap:6px' }, h('p', { class: 'muted' }, 'Đang tải danh sách đồ đạc…'));
@@ -404,11 +416,15 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
       meterStatus.replaceChildren(h('p', { class: 'muted' }, 'Đang tải chỉ số điện nước gần nhất…'));
       try {
         meters = await api.get<RoomMeters>(`/api/chi/checkin-inspections/room-meters?roomId=${st.roomId}`);
-        if (el.value === '') el.value = String(meters.electric.value);
-        if (wa.value === '') wa.value = String(meters.water.value);
+        // Chỉ số đã ghi trên hợp đồng lúc ký được dùng trước; không có thì lấy mốc gần nhất của phòng.
+        if (el.value === '') el.value = String(st.contract?.handoverElectricMeter ?? meters.electric.value);
+        if (wa.value === '') wa.value = String(st.contract?.handoverWaterMeter ?? meters.water.value);
         refreshMeterHints();
         meterStatus.replaceChildren();
+        // Số trên hợp đồng thấp hơn mốc gần nhất thì mở ô nhập để thấy cảnh báo
+        showMeterFields(!(fromContract && [el, wa].every((c) => c.getAttribute('aria-invalid') !== 'true')));
       } catch {
+        showMeterFields(true);
         meterStatus.replaceChildren(formError('Không tải được chỉ số gần nhất.'),
           h('button', { class: 'btn secondary sm', onclick: loadMeters }, 'Tải lại chỉ số'));
       }
@@ -427,7 +443,6 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
     }).catch(() => checklist.replaceChildren(h('p', { class: 'muted' }, 'Không tải được danh sách đồ đạc. Ghi tình trạng thực tế ở ô bên dưới.'), cond))
       .finally(() => { furnishingsReady = true; updateSave(); });
     const notes = h('textarea', { class: 'textarea', placeholder: 'Không bắt buộc' }) as HTMLTextAreaElement;
-    const confirmed = h('input', { type: 'checkbox', id: 'ck' }) as HTMLInputElement; // không tick sẵn: chỉ tick khi khách có mặt đồng ý
     ok.addEventListener('click', () => busy(ok, async () => {
       err.replaceChildren();
       if (!meters || !el.reportValidity() || !wa.reportValidity() || !keys.reportValidity()) return;
@@ -446,7 +461,7 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
         await api.post('/api/chi/checkin-inspections', {
           roomId: st.roomId, tenantId: st.tenantId, contractId: st.contract!.contractId, checkinDate: isoDay(),
           initialElectricMeter: Number(el.value), initialWaterMeter: Number(wa.value), keyHandedCount: Number(keys.value),
-          furnishingsCondition: condition, notes: notes.value.trim() || null, tenantConfirmed: confirmed.checked,
+          furnishingsCondition: condition, notes: notes.value.trim() || null, tenantConfirmed: true, // bàn giao trực tiếp với khách đã ký hợp đồng ở bước 2, không hỏi lại
         });
         st.handedOver = true; toast('Đã lưu biên bản bàn giao'); paint();
       } catch (e) { err.replaceChildren(formError(contractError(e))); }
@@ -456,10 +471,10 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
       err,
       h('p', { class: 'muted' }, 'Cùng khách kiểm tra công tơ, chìa khóa và đồ đạc. Lưu biên bản trước khi ghi nhận tiền cọc.'),
       meterStatus,
-      h('div', { class: 'form-grid' }, h('div', null, field('Chỉ số điện lúc nhận (kWh)', el), electricHint),
-        h('div', null, field('Chỉ số nước lúc nhận (m³)', wa), waterHint), field('Số chìa khóa bàn giao', keys)),
+      meterSummary,
+      meterFields,
+      field('Số chìa khóa bàn giao', keys),
       field('Tình trạng đồ đạc (bắt buộc)', checklist), field('Ghi chú chung (tùy chọn)', notes),
-      h('label', { style: 'display:flex;gap:8px;align-items:center' }, confirmed, 'Khách đã xem và đồng ý với biên bản (tùy chọn)'),
       h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, back, ok),
     ]);
   }
