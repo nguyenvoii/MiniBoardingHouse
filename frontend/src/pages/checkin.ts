@@ -9,7 +9,7 @@ import { tenantPicker } from '../ui/tenantPicker';
 import type { Contract, ContractDetail, ContractSubmit } from '../data/types';
 import { card, dl, field, formError, input, pageHead, plate, select, searchablePicker, statusBadge, toast, confirmDialog } from '../ui/kit';
 import { addTenant, showPassword } from './tenants';
-import { contractError, editTerms, PRE_EFFECTIVE, signPad } from './contracts';
+import { contractError, editTerms, PRE_EFFECTIVE, signAtCounter } from './contracts';
 import { residentsBox, vehiclesBox } from '../ui/occupancy';
 import { roomFurnishings } from './roomFurnishings';
 
@@ -317,7 +317,6 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
   }
 
   function signingStep(c: Contract): HTMLElement {
-    const path = `/api/contracts/${c.contractId}`;
     const canSignLandlord = can('LANDLORD', 'MANAGER');
     const blocked = c.status !== 'ACTIVE';
     const explanation = c.status === 'PENDING_LANDLORD_SIGN'
@@ -353,12 +352,9 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
         canSignLandlord && ['DRAFT', 'CHANGE_REQUESTED'].includes(c.status) ? h('button', { class: 'btn secondary',
           onclick: () => editTerms(c, (updated) => { st.contract = updated; workflowError = ''; paint(); }) },
           c.status === 'DRAFT' ? 'Sửa điều khoản' : 'Sửa theo yêu cầu') : null,
-        c.status === 'PENDING_TENANT_SIGN' ? h('button', { class: 'btn',
-          onclick: () => signPad<Contract>(`${path}/sign-in-person`, 'Ký tại quầy', (signed) => void acceptSigned(signed),
-            { paperContractId: c.contractId, versionNo: c.version ?? undefined }) }, 'Ký tại quầy') : null,
-        c.status === 'PENDING_LANDLORD_SIGN' && canSignLandlord ? h('button', { class: 'btn',
-          onclick: () => signPad<Contract>(`${path}/landlord-sign`, 'Chủ trọ ký', (signed) => void acceptSigned(signed),
-            { paperContractId: c.contractId, versionNo: c.version ?? undefined }) }, 'Chủ trọ ký') : null,
+        c.status === 'PENDING_TENANT_SIGN' || (c.status === 'PENDING_LANDLORD_SIGN' && canSignLandlord) ? h('button', { class: 'btn',
+          onclick: () => signAtCounter(c, canSignLandlord, (signed) => void acceptSigned(signed)) },
+          c.status === 'PENDING_TENANT_SIGN' ? (canSignLandlord ? 'Ký hợp đồng tại quầy (hai bên)' : 'Người thuê ký tại quầy') : 'Chủ trọ ký') : null,
         blocked ? action('Tải lại trạng thái', async () => { await restoreContract(c.contractId); if (body.isConnected) paint(); }) : null,
         h('button', { class: 'btn', disabled: blocked, title: explanation || null, onclick: () => go(2) }, 'Bàn giao phòng')),
     ]);

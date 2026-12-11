@@ -14,8 +14,8 @@ export interface Stop {
 }
 
 /** Tuyến tháng: các trạm nối bằng đường tuyến, trạm hiện tại là biển vàng. */
-export function routeLine(stops: Stop[]): HTMLElement {
-  const line = h('ol', { class: 'route-line', style: `--stops:${stops.length}`, 'aria-label': 'Các bước chốt tiền tháng' });
+export function routeLine(stops: Stop[], label = 'Các bước chốt tiền tháng'): HTMLElement {
+  const line = h('ol', { class: 'route-line', style: `--stops:${stops.length}`, 'aria-label': label });
   stops.forEach((s, i) => {
     const node = h('span', { class: 'node' }, s.state === 'done' ? icon('check', 17) : s.state === 'current' && s.stuck ? h('span', { class: 'stuck' }, String(s.stuck), h('small', null, s.stuckLabel ?? 'phòng kẹt')) : String(i + 1));
     const inner = [node, h('span', { class: 'name' }, s.name), h('span', { class: 'sub' }, s.sub)];
