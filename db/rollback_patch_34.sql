@@ -1,5 +1,5 @@
 -- Hoàn tác patch 34 (chỉ dùng khi cần quay lại; mất dữ liệu cách tính điện nước, ngày vào ở thực tế, xe của người ở cùng).
--- Chạy bằng: sqlcmd -S localhost -E -C -f 65001 -b -I -d <tên DB> -i patch_34_rollback.sql
+-- Chạy bằng: sqlcmd -S localhost -E -C -f 65001 -b -I -d <tên DB> -i rollback_patch_34.sql
 SET XACT_ABORT ON;
 SET QUOTED_IDENTIFIER ON;
 GO

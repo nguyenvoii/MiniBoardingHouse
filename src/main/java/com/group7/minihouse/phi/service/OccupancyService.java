@@ -332,8 +332,12 @@ public class OccupancyService {
 
     private static TempResidence residence(LocalDate start, LocalDate registeredOn, Boolean exempt, String note, LocalDate today) {
         LocalDate due = start == null ? null : start.plusDays(TEMP_RESIDENCE_DAYS);
-        String status = registeredOn != null ? "REGISTERED" : Boolean.TRUE.equals(exempt) ? "EXEMPT" : "PENDING";
+        String status = tempResidenceStatus(registeredOn, exempt);
         return new TempResidence(status, due, due == null ? null : ChronoUnit.DAYS.between(today, due), registeredOn, note);
+    }
+
+    static String tempResidenceStatus(LocalDate registeredOn, Boolean exempt) {
+        return registeredOn != null ? "REGISTERED" : Boolean.TRUE.equals(exempt) ? "EXEMPT" : "PENDING";
     }
 
     // ------------------------------------------------------------------ noi bo
