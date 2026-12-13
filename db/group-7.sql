@@ -103,6 +103,13 @@ CREATE TABLE [properties] (
     [rent_billing_mode] VARCHAR(10) NOT NULL CONSTRAINT DF_properties_rent_billing_mode DEFAULT 'ARREARS'
         CONSTRAINT CK_properties_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
     [refund_unused_rent] BIT NOT NULL CONSTRAINT DF_properties_refund_unused_rent DEFAULT 1,
+    [electric_mode] VARCHAR(12) NOT NULL CONSTRAINT DF_properties_electric_mode DEFAULT 'BY_METER'
+        CONSTRAINT CK_properties_electric_mode CHECK ([electric_mode] IN ('BY_METER','SHARED')),
+    [water_mode] VARCHAR(12) NOT NULL CONSTRAINT DF_properties_water_mode DEFAULT 'BY_METER'
+        CONSTRAINT CK_properties_water_mode CHECK ([water_mode] IN ('BY_METER','FIXED_ROOM','PER_PERSON','SHARED')),
+    [water_fixed_price] DECIMAL(18,2) NULL,
+    [shared_allocation] VARCHAR(12) NOT NULL CONSTRAINT DF_properties_shared_allocation DEFAULT 'PER_RESIDENT'
+        CONSTRAINT CK_properties_shared_allocation CHECK ([shared_allocation] IN ('PER_RESIDENT','PER_ROOM')),
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
 
@@ -127,6 +134,9 @@ CREATE TABLE [rooms] (
     [deposit_amount] DECIMAL(18,2) NOT NULL,
     [initial_electric_meter] INT NOT NULL DEFAULT 0,
     [initial_water_meter] INT NOT NULL DEFAULT 0,
+    [electric_mode] VARCHAR(12) NULL CONSTRAINT CK_rooms_electric_mode CHECK ([electric_mode] IN ('BY_METER','SHARED')),
+    [water_mode] VARCHAR(12) NULL CONSTRAINT CK_rooms_water_mode CHECK ([water_mode] IN ('BY_METER','FIXED_ROOM','PER_PERSON','SHARED')),
+    [water_fixed_price] DECIMAL(18,2) NULL,
     [status] NVARCHAR(30) NOT NULL DEFAULT 'VACANT' 
         CONSTRAINT CK_rooms_status CHECK ([status] IN ('VACANT', 'RENTED', 'REPAIRING', 'CLEANING', 'SUSPENDED')),
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
@@ -282,6 +292,12 @@ CREATE TABLE [rental_contracts] (
     [water_terms] NVARCHAR(255) NULL,
     [electric_unit_price] DECIMAL(18,2) NULL, -- trống = dùng bảng giá của khu
     [water_unit_price] DECIMAL(18,2) NULL,
+    [moved_in_on] DATE NULL, -- ngày khách thực tế vào ở (khác handover_date là ngày lập biên bản bàn giao)
+    [electric_mode] VARCHAR(12) NOT NULL CONSTRAINT DF_rental_contracts_electric_mode DEFAULT 'BY_METER'
+        CONSTRAINT CK_rental_contracts_electric_mode CHECK ([electric_mode] IN ('BY_METER','SHARED')),
+    [water_mode] VARCHAR(12) NOT NULL CONSTRAINT DF_rental_contracts_water_mode DEFAULT 'BY_METER'
+        CONSTRAINT CK_rental_contracts_water_mode CHECK ([water_mode] IN ('BY_METER','FIXED_ROOM','PER_PERSON','SHARED')),
+    [water_fixed_price] DECIMAL(18,2) NULL,
     [rent_increase_notice_days] INT NOT NULL CONSTRAINT DF_rental_contracts_notice_days DEFAULT 30,
     [handover_electric_meter] INT NULL,
     [handover_water_meter] INT NULL,
@@ -813,6 +829,8 @@ CREATE TABLE [tenant_vehicles] (
     [vehicle_id] INT IDENTITY(1,1) PRIMARY KEY,
     [tenant_id] INT NOT NULL FOREIGN KEY REFERENCES [tenants]([tenant_id]) ON DELETE CASCADE,
     [license_plate] VARCHAR(20) NOT NULL,
+    [plate_normalized] VARCHAR(20) NULL, -- chữ hoa, chỉ chữ và số; duy nhất khi có giá trị
+    [resident_id] INT NULL, -- xe của người ở cùng (tenant_id vẫn là người đứng tên hợp đồng)
     [vehicle_type] NVARCHAR(20) NOT NULL CHECK ([vehicle_type] IN ('MOTORBIKE', 'BICYCLE', 'ELECTRIC_BIKE', 'CAR', 'OTHER')),
     [brand] NVARCHAR(50) NULL,
     [color] NVARCHAR(30) NULL,
@@ -820,6 +838,8 @@ CREATE TABLE [tenant_vehicles] (
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
     CONSTRAINT [UQ_vehicle_plate] UNIQUE([license_plate])
 );
+ALTER TABLE [tenant_vehicles] ADD CONSTRAINT [FK_tenant_vehicles_resident]
+    FOREIGN KEY ([resident_id]) REFERENCES [room_residents]([resident_id]);
 
 -- 50. Danh mục nhóm sự cố & nhóm thiết bị (Usecase 113)
 CREATE TABLE [incident_categories] (
@@ -997,6 +1017,7 @@ CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_numb
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
 CREATE UNIQUE INDEX UX_fee_item_source_request ON [fee_item_details] ([source_request_id]) WHERE [source_request_id] IS NOT NULL;
 CREATE UNIQUE INDEX UX_fee_item_source_charge ON [fee_item_details] ([source_charge_id]) WHERE [source_charge_id] IS NOT NULL;
+CREATE UNIQUE INDEX UX_tenant_vehicles_plate_norm ON [tenant_vehicles] ([plate_normalized]) WHERE [plate_normalized] IS NOT NULL;
 CREATE INDEX IX_contract_charges_contract ON [contract_charges] ([contract_id], [status], [charge_id]);
 -- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
 CREATE UNIQUE INDEX UX_rental_contracts_room_occupying

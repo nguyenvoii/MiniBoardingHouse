@@ -9,10 +9,11 @@ public final class OccupancyDtos {
     private OccupancyDtos() {}
 
     /** vehicleType: MOTORBIKE, BICYCLE, ELECTRIC_BIKE, CAR, OTHER. */
-    public record VehicleRequest(String licensePlate, String vehicleType, String brand, String color) {}
+    public record VehicleRequest(String licensePlate, String vehicleType, String brand, String color,
+                                 Integer residentId) {}
 
     public record VehicleResponse(Integer vehicleId, Integer tenantId, String licensePlate, String vehicleType,
-                                  String brand, String color) {}
+                                  String brand, String color, Integer residentId, String ownerName) {}
 
     public record ResidentRequest(String fullName, String phoneNumber, String identityNumber, String relationship,
                                   LocalDate startDate, LocalDate dateOfBirth, String permanentAddress,

@@ -1,5 +1,6 @@
 package com.group7.minihouse.shared.entity;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import jakarta.persistence.*;
 import org.hibernate.annotations.DynamicInsert;
@@ -58,10 +59,34 @@ public class Property {
     @Column(name = "default_water_terms", length = 255)
     private String defaultWaterTerms;
 
+    @Column(name = "electric_mode", nullable = false, length = 12)
+    private String electricMode = "BY_METER";
+
+    @Column(name = "water_mode", nullable = false, length = 12)
+    private String waterMode = "BY_METER";
+
+    @Column(name = "water_fixed_price", precision = 18, scale = 2)
+    private BigDecimal waterFixedPrice;
+
+    @Column(name = "shared_allocation", nullable = false, length = 12)
+    private String sharedAllocation = "PER_RESIDENT";
+
     public String getDefaultElectricTerms() { return defaultElectricTerms; }
     public void setDefaultElectricTerms(String v) { this.defaultElectricTerms = v; }
     public String getDefaultWaterTerms() { return defaultWaterTerms; }
     public void setDefaultWaterTerms(String v) { this.defaultWaterTerms = v; }
+
+    public String getElectricMode() { return electricMode; }
+    public void setElectricMode(String electricMode) { this.electricMode = electricMode; }
+
+    public String getWaterMode() { return waterMode; }
+    public void setWaterMode(String waterMode) { this.waterMode = waterMode; }
+
+    public BigDecimal getWaterFixedPrice() { return waterFixedPrice; }
+    public void setWaterFixedPrice(BigDecimal waterFixedPrice) { this.waterFixedPrice = waterFixedPrice; }
+
+    public String getSharedAllocation() { return sharedAllocation; }
+    public void setSharedAllocation(String sharedAllocation) { this.sharedAllocation = sharedAllocation; }
 
     @Enumerated(EnumType.STRING)
     @Column(name = "rent_billing_mode", nullable = false, length = 10)

@@ -70,6 +70,9 @@ public class RentalContract {
     @Column(name = "handover_date")
     private LocalDate handoverDate;
 
+    @Column(name = "moved_in_on")
+    private LocalDate movedInOn;
+
     @Column(name = "actual_end_date")
     private LocalDate actualEndDate;
 
@@ -103,6 +106,15 @@ public class RentalContract {
 
     @Column(name = "water_unit_price", precision = 18, scale = 2)
     private BigDecimal waterUnitPrice;
+
+    @Column(name = "electric_mode", nullable = false, length = 12)
+    private String electricMode = "BY_METER";
+
+    @Column(name = "water_mode", nullable = false, length = 12)
+    private String waterMode = "BY_METER";
+
+    @Column(name = "water_fixed_price", precision = 18, scale = 2)
+    private BigDecimal waterFixedPrice;
 
     @Column(name = "rent_increase_notice_days", nullable = false)
     private Integer rentIncreaseNoticeDays = 30;
@@ -156,6 +168,8 @@ public class RentalContract {
     public void setEndDate(LocalDate endDate) { this.endDate = endDate; }
     public LocalDate getHandoverDate() { return handoverDate; }
     public void setHandoverDate(LocalDate handoverDate) { this.handoverDate = handoverDate; }
+    public LocalDate getMovedInOn() { return movedInOn; }
+    public void setMovedInOn(LocalDate movedInOn) { this.movedInOn = movedInOn; }
     public LocalDate getActualEndDate() { return actualEndDate; }
     public void setActualEndDate(LocalDate actualEndDate) { this.actualEndDate = actualEndDate; }
 
@@ -187,6 +201,15 @@ public class RentalContract {
 
     public BigDecimal getWaterUnitPrice() { return waterUnitPrice; }
     public void setWaterUnitPrice(BigDecimal waterUnitPrice) { this.waterUnitPrice = waterUnitPrice; }
+
+    public String getElectricMode() { return electricMode; }
+    public void setElectricMode(String electricMode) { this.electricMode = electricMode; }
+
+    public String getWaterMode() { return waterMode; }
+    public void setWaterMode(String waterMode) { this.waterMode = waterMode; }
+
+    public BigDecimal getWaterFixedPrice() { return waterFixedPrice; }
+    public void setWaterFixedPrice(BigDecimal waterFixedPrice) { this.waterFixedPrice = waterFixedPrice; }
 
     public Integer getRentIncreaseNoticeDays() { return rentIncreaseNoticeDays; }
     public void setRentIncreaseNoticeDays(Integer rentIncreaseNoticeDays) { this.rentIncreaseNoticeDays = rentIncreaseNoticeDays; }

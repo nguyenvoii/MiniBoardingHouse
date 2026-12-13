@@ -13,6 +13,7 @@ import com.group7.minihouse.shared.entity.RoomResident;
 import com.group7.minihouse.shared.entity.Tenant;
 import com.group7.minihouse.shared.entity.TenantVehicle;
 import com.group7.minihouse.shared.exception.BusinessException;
+import com.group7.minihouse.shared.util.PlateNormalizer;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -39,6 +40,7 @@ public class OccupancyService {
     public static final int TEMP_RESIDENCE_DAYS = 30;
 
     static final Set<String> VEHICLE_TYPES = Set.of("MOTORBIKE", "BICYCLE", "ELECTRIC_BIKE", "CAR", "OTHER");
+    private static final Set<String> LIVE_CONTRACT_STATUSES = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     private final EntityManager em;
@@ -56,8 +58,9 @@ public class OccupancyService {
     @Transactional(readOnly = true)
     public List<VehicleResponse> vehicles(Integer tenantId) {
         tenant(tenantId);
-        return em.createQuery("select v from TenantVehicle v where v.tenant.tenantId = :t and v.isActive = true "
-                + "order by v.vehicleId", TenantVehicle.class).setParameter("t", tenantId).getResultList().stream()
+        return em.createQuery("select v from TenantVehicle v left join fetch v.resident "
+                + "where v.tenant.tenantId = :t and v.isActive = true order by v.vehicleId", TenantVehicle.class)
+                .setParameter("t", tenantId).getResultList().stream()
                 .map(OccupancyService::toResponse).toList();
     }
 
@@ -65,31 +68,33 @@ public class OccupancyService {
     public VehicleResponse addVehicle(Integer tenantId, VehicleRequest req, Integer actorId, String ip) {
         Tenant tenant = tenant(tenantId);
         String plate = plate(req);
+        String normalizedPlate = normalizedVehiclePlate(plate);
         String type = type(req);
-        List<TenantVehicle> same = em.createQuery("select v from TenantVehicle v where v.licensePlate = :p",
-                TenantVehicle.class).setParameter("p", plate).getResultList();
+        RoomResident owner = req.residentId() == null ? null : vehicleResident(tenantId, req.residentId());
+        List<TenantVehicle> same = em.createQuery("select v from TenantVehicle v where v.plateNormalized = :p",
+                TenantVehicle.class).setParameter("p", normalizedPlate).getResultList();
         TenantVehicle v;
         boolean isNew = same.isEmpty();
         if (isNew) {
             v = new TenantVehicle();
-            v.setTenant(tenant);
-            v.setLicensePlate(plate);
         } else {
             v = same.get(0);
             if (Boolean.TRUE.equals(v.getIsActive())) {
                 throw new BusinessException(HttpStatus.CONFLICT, "Biển số " + plate + " đã được đăng ký"
                         + (v.getTenant().getTenantId().equals(tenantId) ? " cho khách này" : " cho khách khác"));
             }
-            v.setTenant(tenant); // xe cu da ngung dung: dang ky lai (co the cho khach khac)
         }
+        v.setTenant(tenant);
+        v.setResident(owner);
+        v.setLicensePlate(plate);
         v.setVehicleType(type);
         v.setBrand(blank(req.brand()));
         v.setColor(blank(req.color()));
         v.setIsActive(true);
         if (isNew) {
-            em.persist(v); // sau khi da gan du cot bat buoc (khoa tu tang chen ngay khi persist)
+            em.persist(v);
         }
-        audit(actorId, "ADD_VEHICLE", "Dang ky xe " + plate + " cho khach thue " + tenantId, ip);
+        audit(actorId, "ADD_VEHICLE", "Đăng ký xe " + plate + " cho khách thuê " + tenantId, ip);
         return toResponse(v);
     }
 
@@ -97,18 +102,23 @@ public class OccupancyService {
     public VehicleResponse updateVehicle(Integer vehicleId, VehicleRequest req, Integer actorId, String ip) {
         TenantVehicle v = vehicle(vehicleId);
         String plate = plate(req);
-        if (!plate.equals(v.getLicensePlate())) {
-            long dup = em.createQuery("select count(x) from TenantVehicle x where x.licensePlate = :p and x.vehicleId <> :id",
-                    Long.class).setParameter("p", plate).setParameter("id", vehicleId).getSingleResult();
+        String normalizedPlate = normalizedVehiclePlate(plate);
+        String type = type(req);
+        RoomResident owner = req.residentId() == null ? v.getResident()
+                : vehicleResident(v.getTenant().getTenantId(), req.residentId());
+        if (!normalizedPlate.equals(v.getPlateNormalized())) {
+            long dup = em.createQuery("select count(x) from TenantVehicle x where x.plateNormalized = :p and x.vehicleId <> :id",
+                    Long.class).setParameter("p", normalizedPlate).setParameter("id", vehicleId).getSingleResult();
             if (dup > 0) {
                 throw new BusinessException(HttpStatus.CONFLICT, "Biển số " + plate + " đã tồn tại");
             }
-            v.setLicensePlate(plate);
         }
-        v.setVehicleType(type(req));
+        v.setResident(owner);
+        v.setLicensePlate(plate);
+        v.setVehicleType(type);
         v.setBrand(blank(req.brand()));
         v.setColor(blank(req.color()));
-        audit(actorId, "UPDATE_VEHICLE", "Sua xe " + vehicleId, ip);
+        audit(actorId, "UPDATE_VEHICLE", "Sửa xe " + vehicleId, ip);
         return toResponse(v);
     }
 
@@ -116,7 +126,7 @@ public class OccupancyService {
     public void removeVehicle(Integer vehicleId, Integer actorId, String ip) {
         TenantVehicle v = vehicle(vehicleId);
         v.setIsActive(false);
-        audit(actorId, "REMOVE_VEHICLE", "Ngung dung xe " + v.getLicensePlate(), ip);
+        audit(actorId, "REMOVE_VEHICLE", "Ngừng dùng xe " + v.getLicensePlate(), ip);
     }
 
     // ------------------------------------------------------------------ nguoi o cung
@@ -360,6 +370,25 @@ public class OccupancyService {
         return r;
     }
 
+    private RoomResident vehicleResident(Integer tenantId, Integer residentId) {
+        RoomResident owner = em.find(RoomResident.class, residentId);
+        if (owner == null) {
+            throw bad("Không tìm thấy người ở cùng");
+        }
+        long contracts = em.createQuery("""
+                select count(c) from RentalContract c
+                where c.tenant.tenantId = :tenantId and c.room.roomId = :roomId and c.status in :statuses
+                """, Long.class)
+                .setParameter("tenantId", tenantId)
+                .setParameter("roomId", owner.getRoom().getRoomId())
+                .setParameter("statuses", LIVE_CONTRACT_STATUSES)
+                .getSingleResult();
+        if (contracts == 0) {
+            throw bad("Người ở cùng phải thuộc phòng mà khách thuê đang ở theo hợp đồng");
+        }
+        return owner;
+    }
+
     static String plate(VehicleRequest req) {
         if (req == null || req.licensePlate() == null || req.licensePlate().isBlank()) {
             throw bad("Cần biển số xe");
@@ -369,6 +398,14 @@ public class OccupancyService {
             throw bad("Biển số tối đa 20 ký tự");
         }
         return p;
+    }
+
+    private static String normalizedVehiclePlate(String plate) {
+        String normalized = PlateNormalizer.normalize(plate);
+        if (normalized == null) {
+            throw bad("Biển số phải có ít nhất một chữ cái từ A đến Z hoặc một chữ số từ 0 đến 9");
+        }
+        return normalized;
     }
 
     static String type(VehicleRequest req) {
@@ -454,8 +491,11 @@ public class OccupancyService {
     }
 
     private static VehicleResponse toResponse(TenantVehicle v) {
-        return new VehicleResponse(v.getVehicleId(), v.getTenant().getTenantId(), v.getLicensePlate(), v.getVehicleType(),
-                v.getBrand(), v.getColor());
+        Tenant tenant = v.getTenant();
+        RoomResident owner = v.getResident();
+        return new VehicleResponse(v.getVehicleId(), tenant.getTenantId(), v.getLicensePlate(), v.getVehicleType(),
+                v.getBrand(), v.getColor(), owner == null ? null : owner.getResidentId(),
+                owner == null ? tenant.getFullName() : owner.getFullName());
     }
 
     public ResidentResponse residentResponse(RoomResident r) {

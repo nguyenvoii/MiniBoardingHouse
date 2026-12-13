@@ -55,6 +55,15 @@ public class Room {
     @Column(name = "initial_water_meter", nullable = false)
     private Integer initialWaterMeter;
 
+    @Column(name = "electric_mode", length = 12)
+    private String electricMode;
+
+    @Column(name = "water_mode", length = 12)
+    private String waterMode;
+
+    @Column(name = "water_fixed_price", precision = 18, scale = 2)
+    private BigDecimal waterFixedPrice;
+
     @Column(name = "status", nullable = false, length = 30)
     private String status;
 
@@ -109,6 +118,15 @@ public class Room {
 
     public Integer getInitialWaterMeter() { return initialWaterMeter; }
     public void setInitialWaterMeter(Integer initialWaterMeter) { this.initialWaterMeter = initialWaterMeter; }
+
+    public String getElectricMode() { return electricMode; }
+    public void setElectricMode(String electricMode) { this.electricMode = electricMode; }
+
+    public String getWaterMode() { return waterMode; }
+    public void setWaterMode(String waterMode) { this.waterMode = waterMode; }
+
+    public BigDecimal getWaterFixedPrice() { return waterFixedPrice; }
+    public void setWaterFixedPrice(BigDecimal waterFixedPrice) { this.waterFixedPrice = waterFixedPrice; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

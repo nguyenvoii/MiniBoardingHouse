@@ -41,6 +41,7 @@ GO
 :r patch_31_default_utility_terms.sql
 :r patch_32_contract_utility_prices.sql
 :r patch_33_contract_template_9_dieu.sql
+:r patch_34_utility_modes_moved_in_plate.sql
 GO
 USE [MiniBoardingHouseDB];
 GO
@@ -302,7 +303,24 @@ WHERE NOT EXISTS (
 )
 UNION ALL
 SELECT '28', 'fee_item_details', 'item_name ngan hon nvarchar(220)'
-WHERE ISNULL(COL_LENGTH(N'dbo.fee_item_details', N'item_name'), 0) < 440;
+WHERE ISNULL(COL_LENGTH(N'dbo.fee_item_details', N'item_name'), 0) < 440
+UNION ALL
+SELECT '34', t.tbl, 'thieu cot ' + t.col
+FROM (VALUES
+    ('rental_contracts', 'moved_in_on'), ('rental_contracts', 'electric_mode'), ('rental_contracts', 'water_mode'),
+    ('rental_contracts', 'water_fixed_price'), ('properties', 'electric_mode'), ('properties', 'water_mode'),
+    ('properties', 'water_fixed_price'), ('properties', 'shared_allocation'), ('rooms', 'electric_mode'),
+    ('rooms', 'water_mode'), ('rooms', 'water_fixed_price'), ('tenant_vehicles', 'plate_normalized'),
+    ('tenant_vehicles', 'resident_id')
+) AS t(tbl, col)
+WHERE COL_LENGTH('dbo.' + t.tbl, t.col) IS NULL
+UNION ALL
+SELECT '34', 'tenant_vehicles', 'thieu UX_tenant_vehicles_plate_norm'
+WHERE NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.tenant_vehicles') AND name = N'UX_tenant_vehicles_plate_norm'
+        AND is_unique = 1 AND has_filter = 1 AND is_disabled = 0
+);
 
 IF @@ROWCOUNT = 0 PRINT N'DU: DB da co day du doi tuong cua cac patch.';
 ELSE PRINT N'THIEU: xem cac dong o tren, roi bao Phi.';

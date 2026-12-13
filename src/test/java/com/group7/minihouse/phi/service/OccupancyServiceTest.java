@@ -3,7 +3,9 @@ package com.group7.minihouse.phi.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -27,6 +29,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -63,6 +66,7 @@ class OccupancyServiceTest {
         service = new OccupancyService(em, activityLogService, clock);
         tenant = new Tenant();
         tenant.setTenantId(7);
+        tenant.setFullName("Nguyễn Bình");
         room = new Room();
         room.setRoomId(1);
         room.setRoomCode("P101");
@@ -81,40 +85,47 @@ class OccupancyServiceTest {
 
     @Test
     void plateIsTrimmedUppercasedAndValidated() {
-        assertEquals("59A1-123.45", OccupancyService.plate(new VehicleRequest("  59a1-123.45 ", null, null, null)));
-        assertThrows(BusinessException.class, () -> OccupancyService.plate(new VehicleRequest("  ", null, null, null)));
-        assertThrows(BusinessException.class, () -> OccupancyService.plate(new VehicleRequest("x".repeat(21), null, null, null)));
+        assertEquals("59A1-123.45", OccupancyService.plate(new VehicleRequest("  59a1-123.45 ", null, null, null, null)));
+        assertThrows(BusinessException.class, () -> OccupancyService.plate(new VehicleRequest("  ", null, null, null, null)));
+        assertThrows(BusinessException.class, () -> OccupancyService.plate(new VehicleRequest("x".repeat(21), null, null, null, null)));
     }
 
     @Test
     void vehicleTypeDefaultsToMotorbikeAndRejectsUnknown() {
-        assertEquals("MOTORBIKE", OccupancyService.type(new VehicleRequest("a", null, null, null)));
-        assertEquals("CAR", OccupancyService.type(new VehicleRequest("a", "car", null, null)));
-        assertThrows(BusinessException.class, () -> OccupancyService.type(new VehicleRequest("a", "ROCKET", null, null)));
+        assertEquals("MOTORBIKE", OccupancyService.type(new VehicleRequest("a", null, null, null, null)));
+        assertEquals("CAR", OccupancyService.type(new VehicleRequest("a", "car", null, null, null)));
+        assertThrows(BusinessException.class, () -> OccupancyService.type(new VehicleRequest("a", "ROCKET", null, null, null)));
     }
 
     @Test
     void addingNewVehiclePersistsItActive() {
         when(vehicleQuery.getResultList()).thenReturn(List.of());
-        var r = service.addVehicle(7, new VehicleRequest("59a1-111", "MOTORBIKE", "Honda", "Do"), 5, "ip");
+        var r = service.addVehicle(7, new VehicleRequest("59a1-111", "MOTORBIKE", "Honda", "Do", null), 5, "ip");
         assertEquals("59A1-111", r.licensePlate());
-        verify(em).persist(any(TenantVehicle.class));
+        assertNull(r.residentId());
+        assertEquals("Nguyễn Bình", r.ownerName());
+        var persisted = ArgumentCaptor.forClass(TenantVehicle.class);
+        verify(em).persist(persisted.capture());
+        assertEquals("59A1111", persisted.getValue().getPlateNormalized());
     }
 
     @Test
-    void duplicateActivePlateIsRejected() {
+    void sameVehicleDifferentWritingIsDuplicate() {
         TenantVehicle existing = new TenantVehicle();
-        existing.setLicensePlate("59A1-111");
+        existing.setLicensePlate("59A1-123.45");
+        existing.setPlateNormalized("59A112345");
         existing.setIsActive(true);
         existing.setTenant(tenant);
         when(vehicleQuery.getResultList()).thenReturn(List.of(existing));
         assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
-                () -> service.addVehicle(7, new VehicleRequest("59A1-111", null, null, null), 5, "ip")).getStatus());
+                () -> service.addVehicle(7, new VehicleRequest("59a1 12345", null, null, null, null), 5, "ip")).getStatus());
+        verify(em).createQuery(contains("v.plateNormalized = :p"), eq(TenantVehicle.class));
+        verify(vehicleQuery).setParameter("p", "59A112345");
         verify(em, never()).persist(any());
     }
 
     @Test
-    void inactivePlateIsReactivatedForTheNewOwner() {
+    void reRegisterInactivePlate() {
         Tenant other = new Tenant();
         other.setTenantId(9);
         TenantVehicle old = new TenantVehicle();
@@ -122,11 +133,71 @@ class OccupancyServiceTest {
         old.setLicensePlate("59A1-111");
         old.setIsActive(false);
         old.setTenant(other);
+        old.setResident(new RoomResident());
         when(vehicleQuery.getResultList()).thenReturn(List.of(old));
-        var r = service.addVehicle(7, new VehicleRequest("59A1-111", null, null, null), 5, "ip");
+        var r = service.addVehicle(7, new VehicleRequest("59a1 111", null, null, null, null), 5, "ip");
+        assertEquals(3, r.vehicleId());
         assertEquals(7, r.tenantId());
-        assertEquals(true, old.getIsActive());
+        assertEquals("59A1 111", r.licensePlate());
+        assertEquals("Nguyễn Bình", r.ownerName());
+        assertTrue(old.getIsActive());
+        assertNull(old.getResident());
+        verify(vehicleQuery).setParameter("p", "59A1111");
         verify(em, never()).persist(any());
+    }
+
+    @Test
+    void vehicleForResidentKeepsTenantId() {
+        var resident = activeResident();
+        resident.setFullName("Nguyễn An");
+        when(countQuery.getSingleResult()).thenReturn(1L);
+        var persisted = ArgumentCaptor.forClass(TenantVehicle.class);
+
+        var response = service.addVehicle(7, new VehicleRequest("59A1-111", null, null, null, 5), 5, "ip");
+
+        assertEquals(7, response.tenantId());
+        assertEquals(5, response.residentId());
+        assertEquals("Nguyễn An", response.ownerName());
+        verify(countQuery).setParameter("tenantId", 7);
+        verify(countQuery).setParameter("roomId", 1);
+        verify(countQuery).setParameter("statuses", Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED"));
+        verify(em).persist(persisted.capture());
+        assertSame(tenant, persisted.getValue().getTenant());
+        assertSame(resident, persisted.getValue().getResident());
+    }
+
+    @Test
+    void residentOfOtherRoomRejected() {
+        var resident = activeResident();
+        var otherRoom = new Room();
+        otherRoom.setRoomId(2);
+        resident.setRoom(otherRoom);
+        when(countQuery.getSingleResult()).thenReturn(0L);
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.addVehicle(7, new VehicleRequest("59A1-111", null, null, null, 5), 5, "ip"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        verify(countQuery).setParameter("roomId", 2);
+        verify(em, never()).persist(any());
+    }
+
+    @Test
+    void updateVehicleRejectsDuplicateNormalizedPlate() {
+        var vehicle = new TenantVehicle();
+        vehicle.setLicensePlate("59A1-111");
+        vehicle.setTenant(tenant);
+        when(em.find(TenantVehicle.class, 3)).thenReturn(vehicle);
+        when(countQuery.getSingleResult()).thenReturn(1L);
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.updateVehicle(3, new VehicleRequest("59a1 12345", null, null, null, null), 5, "ip"));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        verify(em).createQuery(contains("x.plateNormalized = :p"), eq(Long.class));
+        verify(countQuery).setParameter("p", "59A112345");
+        verify(countQuery).setParameter("id", 3);
+        assertEquals("59A1-111", vehicle.getLicensePlate());
     }
 
     @Test
