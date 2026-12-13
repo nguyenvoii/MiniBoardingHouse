@@ -274,6 +274,11 @@ public class MeterReadingService {
      * vi tinh tien thang van tinh hop dong do) tru phong da co chi so. Moi phong 1 dong, lay khach cua hop dong sau cung.
      */
     @Transactional(readOnly = true)
+    static boolean needsMeters(com.group7.minihouse.shared.entity.RentalContract c) {
+        return (c.getElectricMode() == null || "BY_METER".equals(c.getElectricMode()))
+                || (c.getWaterMode() == null || "BY_METER".equals(c.getWaterMode()));
+    }
+
     public List<MissingRoom> missingRooms(Integer periodId) {
         UtilityReadingPeriod p = findPeriod(periodId);
         java.util.Set<Integer> done = new java.util.HashSet<>();
@@ -291,14 +296,17 @@ public class MeterReadingService {
                 .setParameter("start", p.getStartDate()).setParameter("st", LIVE_AT_PERIOD)
                 .setParameter("startTime", p.getStartDate().atStartOfDay()).getResultList();
         java.util.Map<Integer, MissingRoom> byRoom = new java.util.LinkedHashMap<>();
+        java.util.Map<Integer, Boolean> lastNeedsMeters = new java.util.HashMap<>();
         for (var c : contracts) {
             Integer roomId = c.getRoom().getRoomId();
             if (done.contains(roomId)) {
                 continue;
             }
+            lastNeedsMeters.put(roomId, needsMeters(c));
             byRoom.put(roomId, new MissingRoom(roomId, c.getRoom().getRoomCode(), c.getRoom().getFloor().getFloorNumber(),
                     c.getContractId(), c.getTenant().getFullName(), c.getStatus()));
         }
+        byRoom.keySet().removeIf(id -> !lastNeedsMeters.get(id)); // hợp đồng cuối không dùng công tơ nào thì khỏi ghi chỉ số
         return new java.util.ArrayList<>(byRoom.values());
     }
 
@@ -590,6 +598,16 @@ public class MeterReadingService {
         if (water < base[1]) {
             throw bad("Chỉ số nước cuối (" + water + ") nhỏ hơn chỉ số kỳ trước (" + base[1] + "), kiểm tra lại số vừa nhập");
         }
+    }
+
+    /** Mốc điện/nước gần nhất trước ngày chốt: điền thay cho loại công tơ mà hợp đồng không dùng (cố định/công tơ tổng). */
+    public int[] finalReadingBase(Integer roomId, LocalDate date) {
+        Room room = em.find(Room.class, roomId);
+        if (room == null) {
+            throw notFound("Phòng " + roomId);
+        }
+        UtilityReadingPeriod period = openPeriodAt(room, date);
+        return period == null ? baseBefore(room, date, date) : resolveOldValues(room, period, date, null, null);
     }
 
     public boolean hasMeterReplacement(Integer roomId, LocalDate from, LocalDate through) {

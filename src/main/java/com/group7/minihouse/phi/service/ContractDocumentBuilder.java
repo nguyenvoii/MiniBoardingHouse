@@ -206,7 +206,35 @@ final class ContractDocumentBuilder {
         return last;
     }
 
+    private static boolean metered(String mode) {
+        return mode == null || "BY_METER".equals(mode);
+    }
+
+    /** Điều khoản điện nước theo cách tính ĐÃ CHỤP của hợp đồng (không đọc cấu hình hiện tại của phòng/khu). */
     private static String utilityText(RentalContract c) {
+        if (metered(c.getElectricMode()) && metered(c.getWaterMode())) {
+            return meteredUtilityText(c);
+        }
+        String allocation = c.getRoom() != null && c.getRoom().getProperty() != null
+                && "PER_ROOM".equals(c.getRoom().getProperty().getSharedAllocation())
+                ? "theo số phòng" : "theo số người ở";
+        String electric = switch (c.getElectricMode() == null ? "BY_METER" : c.getElectricMode()) {
+            case "SHARED" -> "Tiền điện được chia theo công tơ tổng của khu trọ " + allocation
+                    + "; tổng tiền điện Bên A thu không vượt số tiền ghi trên hóa đơn của đơn vị bán điện.";
+            default -> "Tiền điện: " + price(c.getElectricUnitPrice(), "kWh") + ", tính theo chỉ số công tơ của phòng.";
+        };
+        String water = switch (c.getWaterMode() == null ? "BY_METER" : c.getWaterMode()) {
+            case "FIXED_ROOM" -> "Tiền nước tính cố định " + price(c.getWaterFixedPrice(), "phòng/tháng")
+                    + ", không theo chỉ số công tơ.";
+            case "PER_PERSON" -> "Tiền nước tính cố định " + price(c.getWaterFixedPrice(), "người/tháng")
+                    + ", không theo chỉ số công tơ.";
+            case "SHARED" -> "Tiền nước được chia theo công tơ tổng của khu trọ " + allocation + ".";
+            default -> "Tiền nước: " + price(c.getWaterUnitPrice(), "m³") + ", tính theo chỉ số công tơ của phòng.";
+        };
+        return electric + " " + water + " Đơn giá điện không vượt mức quy định của pháp luật.";
+    }
+
+    private static String meteredUtilityText(RentalContract c) {
         if (c.getElectricUnitPrice() == null && c.getWaterUnitPrice() == null) {
             return "Tiền điện, tiền nước tính theo chỉ số công tơ của phòng và bảng giá điện, nước của khu trọ tại "
                     + "thời điểm tính tiền. Giá điện không vượt mức quy định của pháp luật.";

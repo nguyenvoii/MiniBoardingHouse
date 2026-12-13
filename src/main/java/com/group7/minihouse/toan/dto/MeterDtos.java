@@ -78,7 +78,8 @@ public final class MeterDtos {
                           int oldElectric, Integer newElectric, Integer usedElectric,
                           int oldWater, Integer newWater, Integer usedWater,
                           Integer previousUsedElectric, Integer previousUsedWater, boolean verified,
-                          Integer recordedByUserId, LocalDateTime readingDate, List<AlertResponse> alerts) {}
+                          Integer recordedByUserId, LocalDateTime readingDate, List<AlertResponse> alerts,
+                          boolean needsElectric, boolean needsWater) {}
 
     public record ConfirmSkipped(Integer readingId, Integer roomId, String roomCode, String reason) {}
 

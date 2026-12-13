@@ -351,6 +351,50 @@ class CheckoutServiceTest {
         verify(inspectionRepo).save(any(CheckoutInspection.class));
     }
 
+    @Test
+    void checkoutNeedsOnlyMeteredUtilityReadings() {
+        contract.setWaterMode("FIXED_ROOM");
+        when(meterService.finalReadingBase(eq(7), any(LocalDate.class))).thenReturn(new int[] {100, 40});
+        InspectionResponse r = service.recordInspection(50, new InspectionRequest(120, null, List.of(), null), 5);
+        assertEquals(40, r.finalWaterMeter()); // phòng không dùng công tơ nước: lấy mốc gần nhất, không đòi nhập
+        verify(meterService).validateFinalReading(eq(7), any(LocalDate.class), eq(120), eq(40));
+    }
+
+    @Test
+    void meteredUtilityStillRequiresItsFinalReading() {
+        contract.setWaterMode("FIXED_ROOM");
+        assertTrue(assertThrows(BusinessException.class,
+                () -> service.recordInspection(50, new InspectionRequest(null, null, List.of(), null), 5))
+                .getMessage().contains("Thiếu chỉ số điện/nước cuối"));
+        contract.setWaterMode("BY_METER");
+        assertTrue(assertThrows(BusinessException.class,
+                () -> service.recordInspection(50, new InspectionRequest(120, null, List.of(), null), 5))
+                .getMessage().contains("Thiếu chỉ số điện/nước cuối"));
+    }
+
+    @Test
+    void advanceSettlementSkipsUtilityForNonMeteredModes() {
+        var inspection = advanceExample(14);
+        contract.setElectricMode("SHARED");
+        contract.setWaterMode("PER_PERSON");
+        inspection.setFinalElectricMeter(0);
+        inspection.setFinalWaterMeter(0);
+        when(billingService.billedRoomMeter(contract, YearMonth.of(2026, 11))).thenReturn(null); // không cần mốc chỉ số
+        var result = service.settlement(50);
+        money("0", result.finalElectricAmount());
+        money("0", result.finalWaterAmount());
+        verify(billingService, never()).ratePlan(any());
+    }
+
+    @Test
+    void advanceSettlementOnlyChargesTheMeteredUtility() {
+        advanceExample(14);
+        contract.setWaterMode("FIXED_ROOM"); // điện vẫn theo công tơ: 30 số x 3.500
+        var result = service.settlement(50);
+        money("105000", result.finalElectricAmount());
+        money("0", result.finalWaterAmount());
+    }
+
     // ---- duong ket thuc dung chung + F8
 
     private DepositRefundVoucher refundedVoucher() {

@@ -77,6 +77,49 @@ class ContractPdfTest {
     }
 
     @Test
+    void nuocCoDinhTheoPhongGhiRoTrongHopDong() {
+        var contract = ContractFixtures.completeContract();
+        contract.setWaterMode("FIXED_ROOM");
+        contract.setWaterFixedPrice(new BigDecimal("80000"));
+        var text = flat(ContractDocumentBuilder.build(contract, List.of(), DAY));
+        assertTrue(text.contains("Tiền nước tính cố định 80.000 đồng/phòng/tháng, không theo chỉ số công tơ"), text);
+        assertFalse(text.contains("đồng/m³"), text);
+    }
+
+    @Test
+    void nuocCoDinhTheoNguoiGhiRoTrongHopDong() {
+        var contract = ContractFixtures.completeContract();
+        contract.setWaterMode("PER_PERSON");
+        contract.setWaterFixedPrice(new BigDecimal("50000"));
+        var text = flat(ContractDocumentBuilder.build(contract, List.of(), DAY));
+        assertTrue(text.contains("Tiền nước tính cố định 50.000 đồng/người/tháng, không theo chỉ số công tơ"), text);
+    }
+
+    @Test
+    void congToTongGhiCachChiaTheoCauHinhKhu() {
+        var contract = ContractFixtures.completeContract();
+        contract.setElectricMode("SHARED");
+        contract.setWaterMode("SHARED");
+        contract.getRoom().getProperty().setSharedAllocation("PER_ROOM");
+        var perRoom = flat(ContractDocumentBuilder.build(contract, List.of(), DAY));
+        assertTrue(perRoom.contains("Tiền điện được chia theo công tơ tổng của khu trọ theo số phòng"), perRoom);
+        assertTrue(perRoom.contains("Tiền nước được chia theo công tơ tổng của khu trọ theo số phòng"), perRoom);
+        assertTrue(perRoom.contains("không vượt số tiền ghi trên hóa đơn của đơn vị bán điện"), perRoom);
+        contract.getRoom().getProperty().setSharedAllocation("PER_RESIDENT");
+        assertTrue(flat(ContractDocumentBuilder.build(contract, List.of(), DAY)).contains("theo số người ở"));
+    }
+
+    @Test
+    void hopDongTheoCongToGiuNguyenChuCu() {
+        var contract = ContractFixtures.completeContract();
+        contract.setElectricUnitPrice(new BigDecimal("3812"));
+        contract.setWaterUnitPrice(new BigDecimal("30000"));
+        var text = flat(ContractDocumentBuilder.build(contract, List.of(), DAY));
+        assertTrue(text.contains("Tiền điện: 3.812 đồng/kWh; tiền nước: 30.000 đồng/m³, tính theo chỉ số công tơ của phòng "
+                + "ghi vào cuối mỗi kỳ."), text);
+    }
+
+    @Test
     void mauMoiCoSanDieuSauBayDuocGiuSoDieu() {
         var contract = ContractFixtures.completeContract();
         var template = new ContractTemplate();

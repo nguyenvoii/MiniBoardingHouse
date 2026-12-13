@@ -23,7 +23,7 @@ public class MeterGridRepository {
                 JOIN dbo.properties pr ON pr.property_id = p.property_id WHERE p.period_id = ?
             ), occupants AS (
                 SELECT r.room_id, r.room_code, f.floor_number, t.full_name, c.contract_id, c.status,
-                       r.initial_electric_meter, r.initial_water_meter,
+                       c.electric_mode, c.water_mode, r.initial_electric_meter, r.initial_water_meter,
                        ROW_NUMBER() OVER (PARTITION BY r.room_id ORDER BY c.start_date DESC, c.contract_id DESC) AS position
                 FROM period p
                 JOIN dbo.rooms r ON r.property_id = p.property_id
@@ -50,7 +50,7 @@ public class MeterGridRepository {
             SELECT p.period_id, p.period_name, p.is_closed, rate_plan.electric_unit_price, rate_plan.water_unit_price,
                    totals.confirmable_count, totals.flagged_count,
                    o.room_id, o.room_code, o.floor_number, o.full_name, o.contract_id, o.status,
-                   m.reading_id, m.new_electric, m.used_electric, m.new_water, m.used_water,
+                   o.electric_mode, o.water_mode, m.reading_id, m.new_electric, m.used_electric, m.new_water, m.used_water,
                    m.is_verified, m.recorded_by_user_id, m.reading_date,
                    COALESCE(m.old_electric, e.installed_reading, handover.electric, last_close.new_electric,
                             prev.new_electric, o.initial_electric_meter, 0) AS old_electric,
@@ -153,7 +153,9 @@ public class MeterGridRepository {
                             integer(rs, "used_electric"), rs.getInt("old_water"), integer(rs, "new_water"),
                             integer(rs, "used_water"), integer(rs, "previous_electric"), integer(rs, "previous_water"),
                             rs.getBoolean("is_verified"), integer(rs, "recorded_by_user_id"),
-                            date == null ? null : date.toLocalDateTime(), new ArrayList<>());
+                            date == null ? null : date.toLocalDateTime(), new ArrayList<>(),
+                            !"SHARED".equals(rs.getString("electric_mode")),
+                            "BY_METER".equals(rs.getString("water_mode")) || rs.getString("water_mode") == null);
                     rows.put(roomId, row);
                 }
                 Integer alertId = integer(rs, "alert_id");

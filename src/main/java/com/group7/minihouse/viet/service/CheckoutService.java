@@ -229,10 +229,16 @@ public class CheckoutService {
         if (voucherRepository.findByCheckout_CheckoutId(id).isPresent()) {
             throw new BusinessException("Đã lập phiếu hoàn cọc, không thể sửa hiện trạng phòng");
         }
-        if (req == null || req.finalElectricMeter() == null || req.finalWaterMeter() == null) {
+        RentalContract contract = c.getContract();
+        // Chỉ loại công tơ hợp đồng dùng (BY_METER) mới bắt buộc chỉ số cuối; cố định/công tơ tổng đã nằm trong hóa đơn tháng.
+        boolean needElectric = isMetered(contract.getElectricMode());
+        boolean needWater = isMetered(contract.getWaterMode());
+        if (req == null || (needElectric && req.finalElectricMeter() == null)
+                || (needWater && req.finalWaterMeter() == null)) {
             throw new BusinessException("Thiếu chỉ số điện/nước cuối");
         }
-        if (req.finalElectricMeter() < 0 || req.finalWaterMeter() < 0) {
+        if ((req.finalElectricMeter() != null && req.finalElectricMeter() < 0)
+                || (req.finalWaterMeter() != null && req.finalWaterMeter() < 0)) {
             throw new BusinessException("Chỉ số điện/nước không được âm");
         }
         // F1: so cuoi phai >= so ky truoc, bao loi ngay luc nhap (khong de den luc thanh ly moi hong)
@@ -244,9 +250,13 @@ public class CheckoutService {
             }
             c.setActualCheckoutDate(date);
         }
+        // Loại không dùng công tơ: điền mốc gần nhất (kỳ trả sau) hoặc 0 (tất toán trả trước, không so mốc) để không sinh tiêu thụ.
+        int[] unmetered = (needElectric && needWater) ? null : advance ? new int[] {0, 0}
+                : meterService.finalReadingBase(contract.getRoom().getRoomId(), handoverDate(c));
+        int finalElectric = req.finalElectricMeter() != null ? req.finalElectricMeter() : unmetered[0];
+        int finalWater = req.finalWaterMeter() != null ? req.finalWaterMeter() : unmetered[1];
         if (!advance) {
-            meterService.validateFinalReading(c.getContract().getRoom().getRoomId(), handoverDate(c),
-                    req.finalElectricMeter(), req.finalWaterMeter());
+            meterService.validateFinalReading(contract.getRoom().getRoomId(), handoverDate(c), finalElectric, finalWater);
         }
         BigDecimal damageTotal = BigDecimal.ZERO;
         StringBuilder description = new StringBuilder();
@@ -267,8 +277,8 @@ public class CheckoutService {
         VietSupport.validateMoneyPrecision(damageTotal, "Tổng chi phí bồi thường");
         CheckoutInspection ins = inspectionRepository.findByCheckout_CheckoutId(id).orElseGet(CheckoutInspection::new);
         ins.setCheckout(c);
-        ins.setFinalElectricMeter(req.finalElectricMeter());
-        ins.setFinalWaterMeter(req.finalWaterMeter());
+        ins.setFinalElectricMeter(finalElectric);
+        ins.setFinalWaterMeter(finalWater);
         ins.setDamagedEquipmentsDescription(description.length() == 0 ? null : description.toString());
         ins.setDamageCompensationAmount(damageTotal);
         ins.setUnpaidUtilitiesAmount(debtTotal(c.getContract().getContractId()));
@@ -278,7 +288,7 @@ public class CheckoutService {
         CheckoutInspection saved = inspectionRepository.save(ins);
         // F6: ghi ngay so cuoi thanh so doc cua ky dang mo de vao hoa don thang cuoi (truoc khi quyet toan, hoan coc)
         boolean recorded = !advance && meterService.recordFinalReading(c.getContract().getRoom().getRoomId(), handoverDate(c),
-                req.finalElectricMeter(), req.finalWaterMeter(), saved.getInspectedBy().getUserId());
+                finalElectric, finalWater, saved.getInspectedBy().getUserId());
         return toResponse(saved, recorded);
     }
 
@@ -440,6 +450,11 @@ public class CheckoutService {
                     .max(BigDecimal.ZERO).setScale(0, RoundingMode.HALF_UP);
         }
 
+        boolean meteredElectric = isMetered(contract.getElectricMode());
+        boolean meteredWater = isMetered(contract.getWaterMode());
+        if (!meteredElectric && !meteredWater) { // không công tơ nào: tiền điện nước tháng cuối đã nằm trong hóa đơn tháng
+            return new AdvanceSettlement(credit, unusedDays, BigDecimal.ZERO, BigDecimal.ZERO, day, day);
+        }
         UtilityBaseline baseline = utilityBaseline(contract, month, day);
         if (baseline.day().isAfter(day)) {
             throw new BusinessException("Ngày của mốc chỉ số đã tính tiền sau ngày trả phòng. Hãy đối chiếu lại kỳ ghi chỉ số");
@@ -447,17 +462,17 @@ public class CheckoutService {
         if (meterService.hasMeterReplacement(contract.getRoom().getRoomId(), baseline.day().plusDays(1), day)) {
             throw new BusinessException("Công tơ đã được thay trong khoảng tất toán. Cần đối chiếu các đoạn chỉ số trước khi hoàn cọc");
         }
-        int usedElectric = inspection.getFinalElectricMeter() - baseline.electric();
-        int usedWater = inspection.getFinalWaterMeter() - baseline.water();
+        int usedElectric = meteredElectric ? inspection.getFinalElectricMeter() - baseline.electric() : 0;
+        int usedWater = meteredWater ? inspection.getFinalWaterMeter() - baseline.water() : 0;
         if (usedElectric < 0 || usedWater < 0) {
             throw new BusinessException("Chỉ số điện/nước cuối nhỏ hơn mốc đã tính tiền hoặc mốc nhận phòng");
         }
         var plan = billingService.ratePlan(month);
         // Giá ghi trong hợp đồng (hoặc phụ lục đã ký) được ưu tiên, không có thì dùng bảng giá của khu.
-        BigDecimal electricPrice = contractPricing.electricOn(contract, month.atDay(1),
-                plan == null ? null : plan.getElectricUnitPrice());
-        BigDecimal waterPrice = contractPricing.waterOn(contract, month.atDay(1),
-                plan == null ? null : plan.getWaterUnitPrice());
+        BigDecimal electricPrice = !meteredElectric ? BigDecimal.ZERO : contractPricing.electricOn(contract,
+                month.atDay(1), plan == null ? null : plan.getElectricUnitPrice());
+        BigDecimal waterPrice = !meteredWater ? BigDecimal.ZERO : contractPricing.waterOn(contract,
+                month.atDay(1), plan == null ? null : plan.getWaterUnitPrice());
         if (electricPrice == null || waterPrice == null) {
             throw new BusinessException("Chưa có đơn giá điện nước hiệu lực trong tháng trả phòng " + month
                     + ". Vào Cài đặt, mục Đơn giá điện nước, thêm bảng giá hiệu lực cho tháng này (hoặc ghi giá trong hợp đồng) rồi thử lại");
@@ -481,6 +496,10 @@ public class CheckoutService {
             throw new BusinessException("Thiếu mốc chỉ số điện/nước tháng " + previous + " đã tính vào hóa đơn của phòng này");
         }
         return new UtilityBaseline(meter.getNewElectric(), meter.getNewWater(), meter.getPeriod().getEndDate());
+    }
+
+    private static boolean isMetered(String mode) {
+        return mode == null || "BY_METER".equals(mode);
     }
 
     private record UtilityBaseline(int electric, int water, LocalDate day) {}
