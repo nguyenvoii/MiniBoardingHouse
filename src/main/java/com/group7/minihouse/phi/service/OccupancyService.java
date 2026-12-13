@@ -40,7 +40,6 @@ public class OccupancyService {
     public static final int TEMP_RESIDENCE_DAYS = 30;
 
     static final Set<String> VEHICLE_TYPES = Set.of("MOTORBIKE", "BICYCLE", "ELECTRIC_BIKE", "CAR", "OTHER");
-    private static final Set<String> LIVE_CONTRACT_STATUSES = Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     private final EntityManager em;
@@ -385,7 +384,7 @@ public class OccupancyService {
                 """, Long.class)
                 .setParameter("tenantId", tenantId)
                 .setParameter("roomId", owner.getRoom().getRoomId())
-                .setParameter("statuses", LIVE_CONTRACT_STATUSES)
+                .setParameter("statuses", ContractLifecycle.OCCUPYING_ALL)
                 .getSingleResult();
         if (contracts == 0) {
             throw bad("Người ở cùng phải thuộc phòng mà khách thuê đang ở theo hợp đồng");

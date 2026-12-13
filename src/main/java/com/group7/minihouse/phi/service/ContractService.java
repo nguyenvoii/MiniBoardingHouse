@@ -143,8 +143,7 @@ public class ContractService {
         if (!req.endDate().isAfter(req.startDate())) {
             throw bad("Ngày kết thúc phải sau ngày bắt đầu");
         }
-        Room room = room(req.roomId());
-        em.refresh(room, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        Room room = lockRoom(req.roomId());
         var hold = room.activeHold(LocalDateTime.now());
         if (hold != null && !hold.getBookingId().equals(req.bookingId())) {
             throw conflict("Phòng đang được giữ chỗ. Hãy chọn đúng yêu cầu giữ chỗ khi lập hợp đồng.");
@@ -1009,6 +1008,12 @@ public class ContractService {
             throw BusinessException.notFound("Phòng " + id);
         }
         return r;
+    }
+
+    Room lockRoom(Integer id) {
+        Room room = room(id);
+        em.refresh(room, LockModeType.PESSIMISTIC_WRITE);
+        return room;
     }
 
     private Tenant tenant(Integer id) {

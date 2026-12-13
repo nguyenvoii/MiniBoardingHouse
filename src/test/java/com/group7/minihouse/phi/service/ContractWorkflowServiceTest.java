@@ -23,6 +23,7 @@ import com.group7.minihouse.phi.dto.ContractDtos.CreateContractRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PaymentTermsRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.UtilityTermsRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.DraftDatesRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ReviseRequest;
 import com.group7.minihouse.phi.dto.TenantAccountInfo;
 import com.group7.minihouse.phi.dto.TenantAccountResponse;
@@ -210,6 +211,65 @@ class ContractWorkflowServiceTest {
         when(requests.findByContractContractIdAndStatus(ID, "OPEN")).thenAnswer(call -> openRequests());
         when(requests.findByContractContractIdInAndStatusOrderByRequestIdDesc(List.of(ID), "OPEN"))
                 .thenAnswer(call -> openRequests());
+    }
+
+    @Test
+    void startDateAfterMovedInNeedsAcknowledgement() {
+        createCompleteDraft();
+        contract.setMovedInOn(LocalDate.of(2026, 11, 29));
+        var newStart = START.plusDays(1);
+
+        for (var flag : new Boolean[] {null, false}) {
+            var error = fails(HttpStatus.CONFLICT, () -> workflow.updateDraftDates(ID,
+                    new DraftDatesRequest(newStart, null, flag), STAFF_USER, IP));
+            assertTrue(error.getMessage().contains("3 ngày"), error.getMessage());
+            assertTrue(error.getMessage().contains("296774 đồng"), error.getMessage());
+            assertTrue(error.getMessage().contains("tick xác nhận miễn tiền"), error.getMessage());
+        }
+        assertEquals(START, contract.getStartDate());
+        verify(activity, never()).log(eq(STAFF_USER), eq("CONFIRM_UNBILLED_DAYS"), anyString(), eq(IP));
+    }
+
+    @Test
+    void startDateAfterMovedInAcknowledgedIsLogged() {
+        createCompleteDraft();
+        contract.setMovedInOn(LocalDate.of(2026, 11, 29));
+        var newStart = START.plusDays(1);
+
+        var updated = workflow.updateDraftDates(ID, new DraftDatesRequest(newStart, null, true), STAFF_USER, IP);
+
+        assertEquals(newStart, updated.startDate());
+        assertEquals("DRAFT", updated.status());
+        var description = ArgumentCaptor.forClass(String.class);
+        verify(activity).log(eq(STAFF_USER), eq("CONFIRM_UNBILLED_DAYS"), description.capture(), eq(IP));
+        assertTrue(description.getValue().contains("3 ngày"));
+        assertTrue(description.getValue().contains("296774 đồng"));
+    }
+
+    @Test
+    void startDateOnOrBeforeMovedInNeedsNoAcknowledgement() {
+        createCompleteDraft();
+        contract.setMovedInOn(START.plusDays(1));
+        for (var newStart : List.of(contract.getMovedInOn(), START.minusDays(1))) {
+            var updated = workflow.updateDraftDates(ID, new DraftDatesRequest(newStart, null, null), STAFF_USER, IP);
+            assertEquals(newStart, updated.startDate());
+        }
+        verify(activity, never()).log(eq(STAFF_USER), eq("CONFIRM_UNBILLED_DAYS"), anyString(), eq(IP));
+    }
+
+    @Test
+    void reviseAlsoRequiresAcknowledgementWhenChangingStartDate() {
+        createAndSubmit();
+        contract.setMovedInOn(START);
+        workflow.requestChange(ID, TENANT_ID, "Ngày bắt đầu", "Đề nghị dời ngày bắt đầu tính tiền");
+        var changeDates = new ReviseRequest(null, null, null, null, null, null, null, null, null,
+                START.plusDays(1), null, null, null);
+
+        var rejected = fails(HttpStatus.CONFLICT, () -> workflow.revise(ID, changeDates, STAFF_USER, IP));
+
+        assertTrue(rejected.getMessage().contains("1 ngày"));
+        assertEquals(START, contract.getStartDate());
+        assertEquals("CHANGE_REQUESTED", contract.getStatus());
     }
 
     @Test

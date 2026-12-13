@@ -10,6 +10,7 @@ import java.util.Optional;
 @Repository
 public interface TenantRepository extends JpaRepository<Tenant, Integer> {
     Optional<Tenant> findByPhoneNumber(String phoneNumber);
+    List<Tenant> findByPhoneNumberLike(String pattern);
     Optional<Tenant> findByIdentityNumber(String identityNumber);
     List<Tenant> findByFullNameContainingIgnoreCaseOrPhoneNumberContainingOrIdentityNumberContaining(
             String name, String phone, String idCard);

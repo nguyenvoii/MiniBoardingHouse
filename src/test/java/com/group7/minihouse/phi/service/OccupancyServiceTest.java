@@ -29,7 +29,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -160,7 +159,7 @@ class OccupancyServiceTest {
         assertEquals("Nguyễn An", response.ownerName());
         verify(countQuery).setParameter("tenantId", 7);
         verify(countQuery).setParameter("roomId", 1);
-        verify(countQuery).setParameter("statuses", Set.of("ACTIVE", "EXPIRING_SOON", "EXPIRED"));
+        verify(countQuery).setParameter("statuses", ContractLifecycle.OCCUPYING_ALL);
         verify(em).persist(persisted.capture());
         assertSame(tenant, persisted.getValue().getTenant());
         assertSame(resident, persisted.getValue().getResident());

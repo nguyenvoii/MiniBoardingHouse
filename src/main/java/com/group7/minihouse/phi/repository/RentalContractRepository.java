@@ -7,6 +7,7 @@ import com.group7.minihouse.shared.entity.RentalContract;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -17,6 +18,9 @@ import org.springframework.data.repository.query.Param;
 public interface RentalContractRepository extends JpaRepository<RentalContract, Integer> {
 
     boolean existsByContractCode(String contractCode);
+
+    Optional<RentalContract> findFirstByRoomRoomIdAndTenantTenantIdAndStatusAndMovedInOnIsNotNullOrderByContractIdDesc(
+            Integer roomId, Integer tenantId, String status);
 
     @Query("select distinct c.room.roomId from RentalContract c where c.status in :statuses order by c.room.roomId")
     List<Integer> findOccupiedRoomIds(@Param("statuses") Set<String> statuses);

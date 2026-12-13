@@ -4,6 +4,7 @@ import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
 import com.group7.minihouse.phi.dto.ContractDtos.PaymentTermsRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.UtilityTermsRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.DraftDatesRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ReviseRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SignatureResponse;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SubmitResponse;
@@ -24,6 +25,8 @@ import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -131,6 +134,21 @@ public class ContractWorkflowService {
         return contracts.toResponse(c);
     }
 
+    public ContractResponse updateDraftDates(Integer contractId, DraftDatesRequest req, Integer actorId, String ip) {
+        RentalContract c = contracts.lock(contractId);
+        requireStatus(c, "DRAFT");
+        if (req == null) {
+            throw bad("Thiếu ngày bắt đầu hoặc kết thúc hợp đồng");
+        }
+        LocalDate start = req.startDate() == null ? c.getStartDate() : req.startDate();
+        LocalDate end = req.endDate() == null ? c.getEndDate() : req.endDate();
+        validateDates(start, end);
+        confirmUnbilledDays(c, start, req.acknowledgeUnbilledDays(), actorId, ip);
+        c.setStartDate(start);
+        c.setEndDate(end);
+        return contracts.toResponse(c);
+    }
+
     public ContractResponse revise(Integer contractId, ReviseRequest req, Integer actorId, String ip) {
         RentalContract c = contracts.lock(contractId);
         requireStatus(c, "CHANGE_REQUESTED");
@@ -139,9 +157,7 @@ public class ContractWorkflowService {
         }
         LocalDate start = req.startDate() == null ? c.getStartDate() : req.startDate();
         LocalDate end = req.endDate() == null ? c.getEndDate() : req.endDate();
-        if (!end.isAfter(start)) {
-            throw bad("Ngày kết thúc phải sau ngày bắt đầu");
-        }
+        validateDates(start, end);
         String paymentMethod = ContractService.checkedPaymentMethod(
                 req.paymentMethod() == null ? c.getPaymentMethod() : req.paymentMethod());
         String reason = req.reason() == null ? null : req.reason().trim();
@@ -152,6 +168,7 @@ public class ContractWorkflowService {
         int newVersion = oldVersion + 1;
         contracts.applyPricing(c, new PricingRequest(req.monthlyRentPrice(), req.depositAmount(),
                 req.paymentCycleMonths(), req.paymentDueDay()), actorId);
+        confirmUnbilledDays(c, start, req.acknowledgeUnbilledDays(), actorId, ip);
         contracts.applyPaymentTerms(c, new PaymentTermsRequest(req.lateFeePerDay(), req.depositRefundConditions(),
                 null, null),
                 actorId);
@@ -174,6 +191,41 @@ public class ContractWorkflowService {
         contracts.record(c, "REVISED", String.valueOf(oldVersion), String.valueOf(newVersion), actorId);
         contracts.audit(actorId, "REVISE_CONTRACT", "Sửa hợp đồng " + c.getContractCode() + " lên bản " + newVersion, ip);
         return contracts.toResponse(c);
+    }
+
+    private static void validateDates(LocalDate start, LocalDate end) {
+        if (!end.isAfter(start)) {
+            throw bad("Ngày kết thúc phải sau ngày bắt đầu");
+        }
+    }
+
+    private void confirmUnbilledDays(RentalContract c, LocalDate start, Boolean acknowledged, Integer actorId, String ip) {
+        LocalDate movedInOn = c.getMovedInOn();
+        if (movedInOn == null || !start.isAfter(movedInOn) || start.equals(c.getStartDate())) {
+            return;
+        }
+        long days = ChronoUnit.DAYS.between(movedInOn, start);
+        BigDecimal amount = unbilledRent(c.getMonthlyRentPrice(), movedInOn, start.minusDays(1));
+        String summary = days + " ngày đã ở không tính tiền (khoảng " + amount.stripTrailingZeros().toPlainString() + " đồng)";
+        if (!Boolean.TRUE.equals(acknowledged)) {
+            throw conflict(summary + ". Hãy đặt ngày bắt đầu bằng ngày vào ở hoặc tick xác nhận miễn tiền khoảng này.");
+        }
+        contracts.audit(actorId, "CONFIRM_UNBILLED_DAYS", "Hợp đồng " + c.getContractCode() + " có " + summary, ip);
+    }
+
+    private static BigDecimal unbilledRent(BigDecimal monthlyRent, LocalDate firstDay, LocalDate lastDay) {
+        YearMonth firstMonth = YearMonth.from(firstDay);
+        YearMonth lastMonth = YearMonth.from(lastDay);
+        if (firstMonth.equals(lastMonth)) {
+            int days = lastDay.getDayOfMonth() - firstDay.getDayOfMonth() + 1;
+            return BillingService.prorateRent(monthlyRent, days, firstMonth.lengthOfMonth());
+        }
+        BigDecimal firstAmount = BillingService.prorateRent(monthlyRent,
+                firstMonth.lengthOfMonth() - firstDay.getDayOfMonth() + 1, firstMonth.lengthOfMonth());
+        BigDecimal lastAmount = BillingService.prorateRent(monthlyRent, lastDay.getDayOfMonth(), lastMonth.lengthOfMonth());
+        // Mỗi tháng trọn vẹn giữa hai mốc tính đủ giá thuê tháng.
+        long fullMonths = ChronoUnit.MONTHS.between(firstMonth, lastMonth) - 1;
+        return firstAmount.add(monthlyRent.multiply(BigDecimal.valueOf(fullMonths))).add(lastAmount);
     }
 
     public ContractResponse signAsTenant(Integer contractId, Integer tenantId, byte[] image, String ip) {

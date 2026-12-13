@@ -18,6 +18,8 @@ public final class ContractWorkflowDtos {
 
     public record CancelRequest(String reason) {}
 
+    public record DraftDatesRequest(LocalDate startDate, LocalDate endDate, Boolean acknowledgeUnbilledDays) {}
+
     /** Các trường bỏ trống giữ giá trị đang soạn. */
     public record ReviseRequest(BigDecimal monthlyRentPrice, BigDecimal depositAmount,
                                 Integer paymentCycleMonths, Integer paymentDueDay, BigDecimal lateFeePerDay,
@@ -26,14 +28,25 @@ public final class ContractWorkflowDtos {
                                 String paymentMethod, String reason,
                                 BigDecimal electricUnitPrice, BigDecimal waterUnitPrice,
                                 Integer rentIncreaseNoticeDays, Integer handoverElectricMeter,
-                                Integer handoverWaterMeter) {
+                                Integer handoverWaterMeter, Boolean acknowledgeUnbilledDays) {
+        public ReviseRequest(BigDecimal monthlyRentPrice, BigDecimal depositAmount, Integer paymentCycleMonths,
+                             Integer paymentDueDay, BigDecimal lateFeePerDay, String electricTerms, String waterTerms,
+                             String serviceTerms, String depositRefundConditions, LocalDate startDate, LocalDate endDate,
+                             String paymentMethod, String reason, BigDecimal electricUnitPrice, BigDecimal waterUnitPrice,
+                             Integer rentIncreaseNoticeDays, Integer handoverElectricMeter, Integer handoverWaterMeter) {
+            this(monthlyRentPrice, depositAmount, paymentCycleMonths, paymentDueDay, lateFeePerDay, electricTerms,
+                    waterTerms, serviceTerms, depositRefundConditions, startDate, endDate, paymentMethod, reason,
+                    electricUnitPrice, waterUnitPrice, rentIncreaseNoticeDays, handoverElectricMeter, handoverWaterMeter,
+                    null);
+        }
+
         public ReviseRequest(BigDecimal monthlyRentPrice, BigDecimal depositAmount, Integer paymentCycleMonths,
                              Integer paymentDueDay, BigDecimal lateFeePerDay, String electricTerms, String waterTerms,
                              String serviceTerms, String depositRefundConditions, LocalDate startDate,
                              LocalDate endDate, String paymentMethod, String reason) {
             this(monthlyRentPrice, depositAmount, paymentCycleMonths, paymentDueDay, lateFeePerDay, electricTerms,
                     waterTerms, serviceTerms, depositRefundConditions, startDate, endDate, paymentMethod, reason,
-                    null, null, null, null, null);
+                    null, null, null, null, null, null);
         }
     }
 

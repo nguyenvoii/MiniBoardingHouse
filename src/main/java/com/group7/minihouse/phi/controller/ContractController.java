@@ -15,6 +15,7 @@ import com.group7.minihouse.phi.dto.ContractDtos.TransferRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.UtilityTermsRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.CancelRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ChangeRequest;
+import com.group7.minihouse.phi.dto.ContractWorkflowDtos.DraftDatesRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.ReviseRequest;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.SubmitResponse;
 import com.group7.minihouse.phi.dto.ContractWorkflowDtos.VersionResponse;
@@ -182,6 +183,13 @@ public class ContractController {
     public ApiResponse<SubmitResponse> submit(@PathVariable Integer id, @AuthenticationPrincipal AuthUser user,
                                              HttpServletRequest http) {
         return ApiResponse.ok(workflow.submit(id, actor(user), http.getRemoteAddr()));
+    }
+
+    @PutMapping("/api/contracts/{id}/draft-dates")
+    @PreAuthorize(STAFF)
+    public ApiResponse<ContractResponse> updateDraftDates(@PathVariable Integer id, @RequestBody DraftDatesRequest req,
+                                                          @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
+        return ApiResponse.ok(workflow.updateDraftDates(id, req, actor(user), http.getRemoteAddr()));
     }
 
     @PutMapping("/api/contracts/{id}/revise")
