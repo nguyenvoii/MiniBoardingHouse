@@ -10,7 +10,7 @@ import { pager } from '../ui/pager';
 interface Expense { expenseId: number; expenseCategory: string; description: string | null; amount: number; expenseDate: string; receiptUrl: string | null; recordedByName: string | null }
 interface Summary { totalAmount: number; count: number; byCategory: Array<{ expenseCategory: string; totalAmount: number; count: number }> }
 
-const defaults = ['Điện nước chung', 'Dịch vụ chung', 'Bảo trì', 'Vệ sinh', 'Thuế', 'Khác'];
+const defaults = ['Điện nước chung', 'Dịch vụ chung', 'Điện công tơ tổng', 'Nước công tơ tổng', 'Bảo trì', 'Vệ sinh', 'Thuế', 'Khác'];
 
 function categoryNote(category: string): string {
   switch (category) {

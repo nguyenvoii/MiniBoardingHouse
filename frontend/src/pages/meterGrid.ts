@@ -10,6 +10,8 @@ export interface MeterGridRow {
   readingId: number | null; verified: boolean; recordedByUserId: number | null; alerts: Alert[];
   oldElectric: number; newElectric: number | null; previousUsedElectric: number | null;
   oldWater: number; newWater: number | null; previousUsedWater: number | null;
+  /** false khi hợp đồng không tính loại này theo công tơ (cố định/công tơ tổng): không đòi nhập số. */
+  needsElectric?: boolean; needsWater?: boolean;
 }
 interface Grid {
   periodName: string; closed: boolean; electricUnitPrice: number | null; waterUnitPrice: number | null;
@@ -107,8 +109,14 @@ export function meterGrid({ periodId, onChange, onLoad, showTitle = true }: {
     return !grid?.closed && (!row.readingId || (!row.verified && (manager || row.recordedByUserId === actorId)));
   }
 
+  const needs = (row: MeterGridRow, kind: Utility): boolean => (kind === 'electric' ? row.needsElectric : row.needsWater) !== false;
+
+  // Loại không dùng công tơ: giữ nguyên chỉ số cũ để dòng vẫn hợp lệ (mức dùng = 0), người ghi không phải nhập.
   function savedValues(row: MeterGridRow): Values {
-    return { electric: String(row.newElectric ?? ''), water: String(row.newWater ?? '') };
+    return {
+      electric: String(row.newElectric ?? (needs(row, 'electric') ? '' : row.oldElectric)),
+      water: String(row.newWater ?? (needs(row, 'water') ? '' : row.oldWater)),
+    };
   }
 
   function keepDraft(row: DraftRow, values: Values): void {
@@ -143,6 +151,13 @@ export function meterGrid({ periodId, onChange, onLoad, showTitle = true }: {
   function renderRow(row: DraftRow): void {
     let amount: number | null = null;
     for (const kind of utilities) {
+      if (!needs(row.data, kind)) {
+        const unused = row.controls[kind];
+        unused.disabled = true; unused.value = ''; unused.placeholder = 'Không dùng';
+        row.hints[kind].className = 'meter-grid-warning'; row.hints[kind].textContent = '';
+        row.old[kind].textContent = '—'; row.usage[kind].textContent = '—';
+        continue;
+      }
       const { used, invalid, warning } = preview(row, kind);
       const field = row.controls[kind];
       field.readOnly = !editable(row.data);
@@ -193,6 +208,7 @@ export function meterGrid({ periodId, onChange, onLoad, showTitle = true }: {
   }
 
   function changed(row: DraftRow, kind: Utility, value: string): void {
+    if (!needs(row.data, kind)) return;
     row.error = undefined;
     keepDraft(row, { ...row.values, [kind]: value.trim() });
     renderRow(row);

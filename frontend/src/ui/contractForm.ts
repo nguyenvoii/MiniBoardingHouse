@@ -1,3 +1,4 @@
+import { utilityText } from './utilityConfig';
 import './contractForm.css';
 import { h } from '../lib/dom';
 import { api, errText, PROPERTY_ID } from '../lib/api';
@@ -12,7 +13,7 @@ export interface ContractPayload {
   roomId: number; tenantId: number | null; templateId: number | null; bookingId: number | null;
   startDate: string; endDate: string; monthlyRentPrice: number; depositAmount: number;
   paymentCycleMonths: number; paymentDueDay: number; lateFeePerDay: number; paymentMethod: string;
-  electricUnitPrice: number; waterUnitPrice: number; rentIncreaseNoticeDays: number;
+  electricUnitPrice: number | null; waterUnitPrice: number | null; rentIncreaseNoticeDays: number;
   handoverElectricMeter: number | null; handoverWaterMeter: number | null;
 }
 
@@ -92,6 +93,26 @@ export function contractForm(opts: ContractFormOptions): ContractForm {
   const hoWater = input({ type: 'number', min: '0', step: '1', class: 'input num-in', placeholder: 'Để trống nếu ghi sau' });
   const services = h('div', { class: 'cf-services' }, 'Đang tải dịch vụ…');
   const rateNote = h('p', { class: 'cf-hint', role: 'status' });
+  // Cách tính điện nước của phòng đang chọn (theo cấu hình phòng/khu); hợp đồng sẽ chụp đúng cách này lúc lập.
+  const modeNote = h('p', { class: 'cf-hint', role: 'status' });
+  let modes: { electricMode: string; waterMode: string; waterFixedPrice: number | null } | null = null;
+  let modesFor: number | null = null;
+  const meteredElectric = () => !modes || modes.electricMode === 'BY_METER';
+  const meteredWater = () => !modes || modes.waterMode === 'BY_METER';
+  async function loadModes(): Promise<void> {
+    const id = opts.roomId();
+    if (id === modesFor) return;
+    modesFor = id;
+    modes = null;
+    if (id) {
+      try { modes = (await api.get<{ effective: { electricMode: string; waterMode: string; waterFixedPrice: number | null } }>(`/api/rooms/${id}/utility-config`)).effective; }
+      catch { modes = null; }
+    }
+    modeNote.textContent = modes && (!meteredElectric() || !meteredWater())
+      ? `Cách tính điện nước của phòng này: ${utilityText(modes)}. Hợp đồng sẽ ghi đúng cách tính này. Đổi ở chi tiết phòng hoặc Cài đặt trước khi lập hợp đồng.`
+      : '';
+    water.disabled = !meteredWater();
+  }
 
   const top = h('div', { class: 'cf-top' });
   const summary = h('div', { class: 'cf-summary', 'aria-live': 'polite' });
@@ -259,7 +280,7 @@ export function contractForm(opts: ContractFormOptions): ContractForm {
         h('label', { class: 'cf-check', for: 'cf-received' }, received,
           h('span', null, h('b', null, 'Đã nhận đủ tiền cọc lúc ký'), h('small', null, 'Bật nếu bạn đã cầm tiền cọc. Hệ thống sẽ lập phiếu thu cọc ngay sau khi lập hợp đồng. Để tắt thì thu ở bước bàn giao phòng.')))),
       section('Điện, nước', 'Tính theo chỉ số công tơ của phòng. Giá không được vượt mức quy định của pháp luật (Thông tư 60/2025 của Bộ Công Thương).',
-        h('div', { class: 'cf-row' }, moneyField('Đơn giá điện (₫/kWh)', electric, undefined, '₫/kWh'), moneyField('Đơn giá nước (₫/m³)', water, undefined, '₫/m³')), rateNote,
+        h('div', { class: 'cf-row' }, moneyField('Đơn giá điện (₫/kWh)', electric, undefined, '₫/kWh'), moneyField('Đơn giá nước (₫/m³)', water, undefined, '₫/m³')), rateNote, modeNote,
         h('div', { class: 'cf-row' }, field('Chỉ số điện lúc bàn giao', hoElectric), field('Chỉ số nước lúc bàn giao', hoWater)),
         h('p', { class: 'cf-hint' }, 'Đọc đồng hồ ngay lúc giao phòng và ghi vào đây. Có thể để trống và ghi ở bước nhận phòng.')),
       section('Thanh toán', null,
@@ -271,7 +292,7 @@ export function contractForm(opts: ContractFormOptions): ContractForm {
 
   const form: ContractForm = {
     root, top, summary,
-    setRoom(room) { roomDefaults = room; applyRoomDefaults(); schedule(); },
+    setRoom(room) { roomDefaults = room; applyRoomDefaults(); void loadModes(); schedule(); },
     refresh: () => { paintSummary(); void loadPreview(null); },
     collect() {
       const fail = (error: string, focus?: HTMLElement) => ({ error, focus });
@@ -288,9 +309,9 @@ export function contractForm(opts: ContractFormOptions): ContractForm {
       const dueDay = num(due);
       if (dueDay === null || !Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) return fail('Hạn đóng tiền phải là ngày từ 1 đến 28 của tháng. Sửa ở ô Hạn đóng tiền hằng tháng.', due);
       const e = num(electric);
-      if (e === null || !(e > 0)) return fail('Chưa có đơn giá điện. Nhập số đồng/kWh vào ô Đơn giá điện (ví dụ 3.800), hoặc khai bảng giá ở Cài đặt → Đơn giá điện nước.', electric);
+      if (meteredElectric() && (e === null || !(e > 0))) return fail('Chưa có đơn giá điện. Nhập số đồng/kWh vào ô Đơn giá điện (ví dụ 3.800), hoặc khai bảng giá ở Cài đặt → Đơn giá điện nước.', electric);
       const w = num(water);
-      if (w === null || !(w > 0)) return fail('Chưa có đơn giá nước. Nhập số đồng/m³ vào ô Đơn giá nước (ví dụ 16.000), hoặc khai bảng giá ở Cài đặt → Đơn giá điện nước.', water);
+      if (meteredWater() && (w === null || !(w > 0))) return fail('Chưa có đơn giá nước. Nhập số đồng/m³ vào ô Đơn giá nước (ví dụ 16.000), hoặc khai bảng giá ở Cài đặt → Đơn giá điện nước.', water);
       const n = num(notice);
       if (n === null || !Number.isInteger(n) || n < 0 || n > 365) return fail('Số ngày báo trước khi tăng giá phải từ 0 đến 365 (thường là 30). Sửa ở ô Báo trước khi tăng giá.', notice);
       const meters = [[hoElectric, 'điện'], [hoWater, 'nước']] as Array<[HTMLInputElement, string]>;
@@ -325,6 +346,7 @@ export function contractForm(opts: ContractFormOptions): ContractForm {
   echoes.forEach((paint) => paint());
   paintSummary();
   void loadRates();
+  void loadModes();
   void loadPreview(null);
   return form;
 }

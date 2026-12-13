@@ -1,3 +1,4 @@
+import { utilityModeTab } from '../ui/utilityConfig';
 import { optionPicker, roomOption } from '../ui/roomPicker';
 import { roomFurnishings } from './roomFurnishings';
 import { h, busy } from '../lib/dom';
@@ -23,6 +24,7 @@ const CHARGE: Record<string, string> = {
 const GROUPS: Array<[string, Array<[string, string, string]>]> = [
   ['Tính tiền', [
     ['rates', 'Đơn giá điện nước', 'Giá điện, nước đang áp dụng. Tính tiền hàng tháng đọc trực tiếp bảng giá này.'],
+    ['utility-mode', 'Cách tính điện nước', 'Điện, nước tính theo công tơ từng phòng, cố định theo phòng hoặc người, hoặc chia theo công tơ tổng của khu.'],
     ['services', 'Dịch vụ hàng tháng', 'Dịch vụ dùng thường xuyên như Internet, vệ sinh hoặc gửi xe được tính mỗi tháng theo phòng, số người hoặc số xe. Dùng Phụ thu hàng tháng để đặt khoản cộng hoặc giảm riêng cho từng phòng.'],
     ['custom', 'Phụ thu hàng tháng', 'Khoản cộng thêm hoặc giảm đi mỗi tháng cho một phòng cho đến khi bạn xóa, ví dụ phụ phí thêm người hoặc giảm giá thuê dài hạn. Khoản phát sinh một lần như tiền đền đồ hỏng được ghi ở Hợp đồng hoặc ngay khi Tính tiền. Mở hợp đồng để chọn Ghi khoản phát sinh, hoặc mở bảng tính của phòng trong kỳ nháp để chọn Thêm khoản một lần.'],
   ]],
@@ -82,6 +84,7 @@ export async function settingsPage(view: HTMLElement, _p: Record<string, string>
     if (tab === 'furnishings') return h('div', { class: 'panel-body' }, roomFurnishings());
     if (tab === 'property') return propertyTab(reload);
     if (tab === 'rates') return ratesTab(reload);
+    if (tab === 'utility-mode') return utilityModeTab();
     if (tab === 'services') return servicesTab(reload);
     if (tab === 'custom') return customTab();
     if (tab === 'room-types') return roomTypesTab(reload);
