@@ -4,7 +4,8 @@ import { api, errText, can } from '../lib/api';
 import { date, isoDay } from '../lib/format';
 import { confirmDialog, field, formError, input, openDialog, select, toast } from './kit';
 
-export interface Vehicle { vehicleId: number; tenantId: number; licensePlate: string; vehicleType: string; brand: string | null; color: string | null }
+export interface Vehicle { vehicleId: number; tenantId: number; licensePlate: string; vehicleType: string; brand: string | null; color: string | null;
+  residentId?: number | null; ownerName?: string | null }
 export interface Resident { residentId: number; roomId: number; fullName: string; phoneNumber: string | null; identityNumber: string | null; relationship: string | null; startDate: string;
   dateOfBirth: string | null; permanentAddress: string | null; tempResidenceRegisteredOn: string | null;
   idFrontImageUrl: string | null; idBackImageUrl: string | null; tempResidenceDueDate: string | null; tempResidence: TempResidence }
@@ -20,11 +21,11 @@ export interface TempResidence {
 }
 
 const VEHICLE_TYPES: Array<[string, string]> = [['MOTORBIKE', 'Xe máy'], ['ELECTRIC_BIKE', 'Xe đạp điện'], ['BICYCLE', 'Xe đạp'], ['CAR', 'Ô tô'], ['OTHER', 'Khác']];
-const typeLabel = (t: string) => VEHICLE_TYPES.find((x) => x[0] === t)?.[1] ?? t;
+export const vehicleTypeLabel = (t: string): string => VEHICLE_TYPES.find(([key]) => key === t)?.[1] ?? 'Khác';
 
 /** Khối "Xe đăng ký" của một khách: số xe này là số lượng thật để tính dịch vụ gửi xe. */
-export function vehiclesBox(tenantId: number): HTMLElement {
-  const box = h('div', { class: 'stack', style: 'gap:10px' });
+export function vehiclesBox(tenantId: number, roomId?: number): HTMLElement {
+  const box = h('div', { class: 'stack', style: 'gap:10px' }, h('p', { class: 'muted' }, 'Đang tải danh sách xe…'));
   const canEdit = can('LANDLORD', 'MANAGER');
   const load = async () => {
     try {
@@ -33,9 +34,10 @@ export function vehiclesBox(tenantId: number): HTMLElement {
         list.length
           ? h('ul', null, ...list.map((v) => h('li', { class: 'list-row' },
               h('span', { class: 'plate ghost' }, v.licensePlate),
-              h('div', { class: 'grow' }, h('b', null, typeLabel(v.vehicleType)), h('span', null, [v.brand, v.color].filter(Boolean).join(' · ') || ' ')),
+              h('div', { class: 'grow' }, h('b', null, vehicleTypeLabel(v.vehicleType)),
+                h('span', null, [v.ownerName, v.brand, v.color].filter(Boolean).join(' · '))),
               canEdit ? h('div', { class: 'row-actions' },
-                h('button', { class: 'btn secondary sm', onclick: () => vehicleDialog(tenantId, v, load) }, icon('edit', 14), 'Sửa'),
+                h('button', { class: 'btn secondary sm', onclick: () => vehicleDialog(tenantId, v, load, roomId) }, icon('edit', 14), 'Sửa'),
                 h('button', { class: 'btn secondary sm', onclick: async () => {
                   if (!await confirmDialog('Ngừng dùng xe', `Bỏ xe ${v.licensePlate}. Tiền gửi xe các kỳ sau sẽ không tính xe này.`,
                     'Bỏ xe', true, () => api.del(`/api/vehicles/${v.vehicleId}`))) return;
@@ -43,7 +45,7 @@ export function vehiclesBox(tenantId: number): HTMLElement {
                 } }, 'Bỏ')) : null)))
           : h('p', { class: 'muted' }, 'Chưa đăng ký xe nào. Dịch vụ gửi xe chỉ tính cho xe đã đăng ký ở đây.'),
         h('p', { class: 'muted' }, `Số xe đang tính tiền gửi xe: ${list.length}`),
-        canEdit ? h('button', { class: 'btn secondary sm', style: 'align-self:flex-start', onclick: () => vehicleDialog(tenantId, null, load) }, icon('plus', 14), 'Thêm xe') : null,
+        canEdit ? h('button', { class: 'btn secondary sm', style: 'align-self:flex-start', onclick: () => vehicleDialog(tenantId, null, load, roomId) }, icon('plus', 14), 'Thêm xe') : null,
       );
     } catch {
       box.replaceChildren(h('p', { class: 'muted' }, 'Chưa tải được danh sách xe (hồ sơ khách chưa có trong cơ sở dữ liệu).'));
@@ -53,18 +55,40 @@ export function vehiclesBox(tenantId: number): HTMLElement {
   return box;
 }
 
-function vehicleDialog(tenantId: number, v: Vehicle | null, done: () => void): void {
+function vehicleDialog(tenantId: number, v: Vehicle | null, done: () => void, roomId?: number): void {
   const d = openDialog(v ? 'Sửa xe' : 'Đăng ký xe');
   const err = h('div');
+  const ownerField = h('div', { hidden: true });
+  let owner: HTMLSelectElement | undefined;
   const plate = input({ value: v?.licensePlate ?? '', placeholder: 'Ví dụ: 59A1-123.45' });
   const type = select(VEHICLE_TYPES, v?.vehicleType ?? 'MOTORBIKE');
   const brand = input({ value: v?.brand ?? '', placeholder: 'Hãng xe (không bắt buộc)' });
   const color = input({ value: v?.color ?? '', placeholder: 'Màu xe (không bắt buộc)' });
-  d.body.append(err, field('Biển số', plate), field('Loại xe', type), h('div', { class: 'form-grid' }, field('Hãng', brand), field('Màu', color)));
-  const ok = h('button', { class: 'btn' }, 'Lưu');
+  d.body.append(err, field('Biển số', plate), ownerField, field('Loại xe', type), h('div', { class: 'form-grid' }, field('Hãng', brand), field('Màu', color)));
+  const ok = h('button', { class: 'btn', disabled: roomId !== undefined }, 'Lưu');
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Hủy'), ok);
+  if (roomId !== undefined) {
+    ownerField.hidden = false;
+    ownerField.append(h('p', { class: 'muted', role: 'status' }, 'Đang tải danh sách người ở cùng…'));
+    void api.get<Resident[]>(`/api/rooms/${roomId}/residents`).then((rows) => {
+      ownerField.hidden = !rows.length;
+      if (!rows.length) return;
+      const currentOwner = v?.residentId == null ? '' : String(v.residentId);
+      const options: Array<[string, string]> = [['', 'Người đứng tên'], ...rows.map((r): [string, string] => [String(r.residentId), r.fullName])];
+      if (currentOwner && !options.some(([id]) => id === currentOwner)) {
+        options.push([currentOwner, v?.ownerName || 'Chủ xe hiện tại']);
+      }
+      owner = select(options, currentOwner);
+      // API hiểu residentId rỗng là giữ chủ hiện tại khi sửa xe.
+      owner.options[0].disabled = !!currentOwner;
+      ownerField.replaceChildren(field('Xe của', owner));
+    }).catch((e) => ownerField.replaceChildren(formError(`Chưa tải được danh sách người ở cùng. ${errText(e)}`)))
+      .finally(() => { ok.disabled = false; });
+  }
   ok.addEventListener('click', () => busy(ok, async () => {
-    const body = { licensePlate: plate.value, vehicleType: type.value, brand: brand.value, color: color.value };
+    const residentId = owner?.value ? Number(owner.value) : undefined;
+    const body = { licensePlate: plate.value, vehicleType: type.value, brand: brand.value, color: color.value,
+      residentId: residentId !== v?.residentId ? residentId : undefined };
     try { await (v ? api.put(`/api/vehicles/${v.vehicleId}`, body) : api.post(`/api/tenants/${tenantId}/vehicles`, body)); d.close(); toast('Đã lưu xe'); done(); }
     catch (e) { err.replaceChildren(formError(errText(e))); }
   }));

@@ -37,6 +37,7 @@ const GROUPS: Array<{ title: string; open: boolean; items: NavItem[] }> = [
       { href: '#/checkout', label: 'Trả phòng', icon: 'logout', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/short-stays', label: 'Khách lưu trú', icon: 'users', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
       { href: '#/rooms', label: 'Phòng', icon: 'bed', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/people', label: 'Người ở và xe', icon: 'users', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
       { href: '#/tenants', label: 'Khách hàng', icon: 'users', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/maintenance', label: 'Sửa chữa', icon: 'wrench', roles: ['LANDLORD', 'MANAGER'] },
     ],
@@ -71,6 +72,93 @@ function paintAvatar(el: HTMLElement, name: string): void {
   const url = myAvatarUrl();
   if (url) el.replaceChildren(h('img', { src: url, alt: '' }));
   else el.textContent = initials(name);
+}
+
+const INVOICE_SEARCH = '#/invoices?q=';
+const SEARCH_TARGETS = [
+  { label: 'Người ở', href: '#/people?q=' },
+  { label: 'Xe', href: '#/people?tab=xe&q=' },
+  { label: 'Hóa đơn', href: INVOICE_SEARCH },
+];
+
+function staffSearch(): [HTMLElement, HTMLButtonElement] {
+  const search = h('input', { type: 'search', placeholder: 'Tìm người ở, xe, hóa đơn…', autocomplete: 'off',
+    role: 'combobox', 'aria-label': 'Tìm kiếm toàn cục', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': 'staff-search-options' });
+  const list = h('div', { class: 'search-picker-list', role: 'listbox', id: 'staff-search-options', 'aria-label': 'Nơi tìm kiếm', hidden: true });
+  const box = h('div', { class: 'search', id: 'staff-search' }, icon('search', 16), search, list);
+  const toggle = h('button', { class: 'icon-btn search-toggle', type: 'button', 'aria-label': 'Tìm kiếm',
+    'aria-expanded': 'false', 'aria-controls': box.id }, icon('search'));
+  let selected = -1;
+  let options: HTMLElement[] = [];
+
+  const selectOption = (index: number) => {
+    selected = index;
+    options.forEach((option, n) => {
+      option.setAttribute('aria-selected', String(n === index));
+      option.classList.toggle('selected', n === index);
+    });
+    if (options[index]) {
+      search.setAttribute('aria-activedescendant', options[index].id);
+      options[index].scrollIntoView({ block: 'nearest' });
+    } else search.removeAttribute('aria-activedescendant');
+  };
+  const showList = (open: boolean) => {
+    list.hidden = !open;
+    search.setAttribute('aria-expanded', String(open));
+    selectOption(-1);
+  };
+  const closeBox = () => {
+    showList(false);
+    box.classList.remove('open');
+    toggle.setAttribute('aria-expanded', 'false');
+  };
+  const go = (href: string, term: string) => {
+    closeBox();
+    search.blur();
+    location.hash = href + encodeURIComponent(term);
+  };
+  const suggest = () => {
+    const term = search.value.trim();
+    if (term.length < 2) { showList(false); return; }
+    options = SEARCH_TARGETS.map(({ label, href }, n) => h('div', {
+      class: 'search-picker-option', role: 'option', id: `staff-search-option-${n}`,
+      onclick: () => go(href, term),
+    }, `Tìm “${term}” trong ${label}`));
+    list.replaceChildren(...options);
+    showList(true);
+  };
+
+  // Giữ tiêu điểm trong ô nhập cho tới khi người dùng chọn xong.
+  list.addEventListener('mousedown', (e) => e.preventDefault());
+  search.addEventListener('focus', suggest);
+  search.addEventListener('input', suggest);
+  search.addEventListener('blur', () => showList(false));
+  search.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape' && (!list.hidden || box.classList.contains('open'))) {
+      e.preventDefault();
+      const mobile = box.classList.contains('open');
+      closeBox();
+      if (mobile) toggle.focus();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (list.hidden) suggest();
+      if (list.hidden) return;
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const next = selected < 0 && step < 0 ? options.length - 1 : (selected + step + options.length) % options.length;
+      selectOption(next);
+    } else if (e.key === 'Enter' && search.value.trim()) {
+      e.preventDefault();
+      go(SEARCH_TARGETS[selected]?.href ?? INVOICE_SEARCH, search.value.trim());
+    }
+  });
+  toggle.addEventListener('click', () => {
+    if (box.classList.contains('open')) { closeBox(); return; }
+    box.classList.add('open');
+    toggle.setAttribute('aria-expanded', 'true');
+    search.focus();
+  });
+  return [box, toggle];
 }
 
 export interface StaffShell { root: HTMLElement; view: HTMLElement; setActive(path: string): void }
@@ -110,13 +198,7 @@ export function buildStaffShell(s: Session): StaffShell {
   const out = h('output', null, monthLabel(getMonth()));
   onMonth(() => (out.textContent = monthLabel(getMonth())));
   const bell = notificationBell();
-  const searchBox = h('label', { class: 'search' }, icon('search', 16), h('span', { class: 'sr-only' }, 'Tìm hóa đơn hoặc hợp đồng'),
-    h('input', { type: 'search', placeholder: 'Tìm mã hóa đơn, hợp đồng, phòng…', onkeydown: (e: KeyboardEvent) => {
-      const v = (e.target as HTMLInputElement).value.trim();
-      if (e.key === 'Enter' && v) { location.hash = `#/invoices?q=${encodeURIComponent(v)}`; searchBox.classList.remove('open'); }
-      if (e.key === 'Escape') searchBox.classList.remove('open');
-    } }));
-  const searchBtn = h('button', { class: 'icon-btn search-toggle', 'aria-label': 'Tìm kiếm', onclick: () => { searchBox.classList.toggle('open'); (searchBox.querySelector('input') as HTMLInputElement).focus(); } }, icon('search'));
+  const [searchBox, searchBtn] = staffSearch();
   const topbar = h('header', { class: 'topbar' },
     h('button', { class: 'icon-btn menu-btn', 'aria-label': 'Mở menu', onclick: () => rail.classList.toggle('open') }, icon('menu')),
     h('div', { class: 'ctx' },

@@ -197,7 +197,7 @@ function open(t: LiveTenant, accounts: Accounts, refresh: () => void): void {
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, t.roomCode ? plate(t.roomCode, 'lg') : null),
     dl([['Điện thoại', t.phone], ['Email', t.email ?? '–'], ['CCCD', t.idNumber], ['Nghề nghiệp', t.job], ['Ở từ', date(t.since)], ['Hợp đồng', t.contract ? t.contract.contractCode : 'Chưa có']]),
     h('section', null, h('h3', { style: 'margin-bottom:10px' }, 'Hồ sơ và CCCD'), idCardBox(t.tenantId, t.name)),
-    h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Xe đăng ký (tính tiền gửi xe)'), vehiclesBox(t.tenantId)),
+    h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Xe đăng ký (tính tiền gửi xe)'), vehiclesBox(t.tenantId, t.contract?.roomId)),
     h('section', null, h('h3', null, 'Lịch sử thuê phòng'), history),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Tài khoản đăng nhập'), acct),
   );
