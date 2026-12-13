@@ -79,16 +79,16 @@ function vehicleDialog(tenantId: number, v: Vehicle | null, done: () => void, ro
         options.push([currentOwner, v?.ownerName || 'Chủ xe hiện tại']);
       }
       owner = select(options, currentOwner);
-      // API hiểu residentId rỗng là giữ chủ hiện tại khi sửa xe.
-      owner.options[0].disabled = !!currentOwner;
       ownerField.replaceChildren(field('Xe của', owner));
     }).catch((e) => ownerField.replaceChildren(formError(`Chưa tải được danh sách người ở cùng. ${errText(e)}`)))
       .finally(() => { ok.disabled = false; });
   }
   ok.addEventListener('click', () => busy(ok, async () => {
     const residentId = owner?.value ? Number(owner.value) : undefined;
+    // Không có ô chọn chủ xe (hoặc không đổi) thì không gửi gì: máy chủ giữ chủ xe cũ. Chọn lại "Người đứng tên" thì gửi holderOwned.
+    const toHolder = !!v && !!owner && owner.value === '' && v.residentId != null;
     const body = { licensePlate: plate.value, vehicleType: type.value, brand: brand.value, color: color.value,
-      residentId: residentId !== v?.residentId ? residentId : undefined };
+      residentId: residentId !== v?.residentId ? residentId : undefined, holderOwned: toHolder ? true : undefined };
     try { await (v ? api.put(`/api/vehicles/${v.vehicleId}`, body) : api.post(`/api/tenants/${tenantId}/vehicles`, body)); d.close(); toast('Đã lưu xe'); done(); }
     catch (e) { err.replaceChildren(formError(errText(e))); }
   }));

@@ -103,7 +103,12 @@ public class OccupancyService {
         String plate = plate(req);
         String normalizedPlate = normalizedVehiclePlate(plate);
         String type = type(req);
-        RoomResident owner = req.residentId() == null ? v.getResident()
+        if (req.residentId() != null && Boolean.TRUE.equals(req.holderOwned())) {
+            throw bad("Chọn một chủ xe: người đứng tên hoặc một người ở cùng, không chọn cả hai");
+        }
+        // Không gửi gì về chủ xe = giữ nguyên; holderOwned = chuyển xe về người đứng tên hợp đồng.
+        RoomResident owner = Boolean.TRUE.equals(req.holderOwned()) ? null
+                : req.residentId() == null ? v.getResident()
                 : vehicleResident(v.getTenant().getTenantId(), req.residentId());
         if (!normalizedPlate.equals(v.getPlateNormalized())) {
             long dup = em.createQuery("select count(x) from TenantVehicle x where x.plateNormalized = :p and x.vehicleId <> :id",

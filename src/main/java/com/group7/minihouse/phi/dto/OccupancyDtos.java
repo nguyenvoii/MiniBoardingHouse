@@ -9,8 +9,16 @@ public final class OccupancyDtos {
     private OccupancyDtos() {}
 
     /** vehicleType: MOTORBIKE, BICYCLE, ELECTRIC_BIKE, CAR, OTHER. */
+    /**
+     * residentId: xe của người ở cùng (để trống khi sửa = giữ chủ xe hiện tại). holderOwned = true khi sửa: chuyển xe
+     * về người đứng tên hợp đồng. Không gửi cả hai cùng lúc.
+     */
     public record VehicleRequest(String licensePlate, String vehicleType, String brand, String color,
-                                 Integer residentId) {}
+                                 Integer residentId, Boolean holderOwned) {
+        public VehicleRequest(String licensePlate, String vehicleType, String brand, String color, Integer residentId) {
+            this(licensePlate, vehicleType, brand, color, residentId, null);
+        }
+    }
 
     public record VehicleResponse(Integer vehicleId, Integer tenantId, String licensePlate, String vehicleType,
                                   String brand, String color, Integer residentId, String ownerName) {}

@@ -243,7 +243,8 @@ class QuickCheckinServiceTest {
         assertEquals(PHONE, result.existing().phone());
         assertEquals("********8901", result.existing().idMasked());
         assertNull(result.contractId());
-        verifyNoInteractions(tenantService, contracts, occupancy, activity);
+        verifyNoInteractions(tenantService, occupancy, activity);
+        verify(contracts, never()).save(any()); // chỉ được đọc (kiểm tra phòng khác), không ghi gì
     }
 
     @Test
@@ -258,6 +259,58 @@ class QuickCheckinServiceTest {
         assertEquals(NAME, saved.getTenant().getFullName());
         verifyNoInteractions(tenantService);
         verify(tenants, never()).save(any());
+    }
+
+    @Test
+    void tenantHoldingAnotherRoomIsRejected() {
+        allowRoomLookup();
+        var elsewhere = ContractFixtures.completeContract();
+        elsewhere.getRoom().setRoomId(2);
+        elsewhere.getRoom().setRoomCode("P202");
+        elsewhere.setStatus("ACTIVE");
+        elsewhere.setTenant(fixture.getTenant());
+        when(tenants.findByIdentityNumber(ID)).thenReturn(Optional.of(fixture.getTenant()));
+        when(contracts.findByTenantTenantIdOrderByStartDateDesc(TENANT)).thenReturn(List.of(elsewhere));
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.checkin(request(NAME, ID, MOVED_IN, null, false), ACTOR, IP));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        for (String part : List.of(NAME, "P202", "Trả phòng")) {
+            assertTrue(error.getMessage().contains(part), error.getMessage());
+        }
+        verifyNoInteractions(tenantService, occupancy);
+    }
+
+    @Test
+    void otherRoomBlocksBeforeAskingToConfirmTheName() {
+        allowRoomLookup();
+        var elsewhere = ContractFixtures.completeContract();
+        elsewhere.getRoom().setRoomId(2);
+        elsewhere.getRoom().setRoomCode("P202");
+        elsewhere.setStatus("ACTIVE");
+        elsewhere.setTenant(fixture.getTenant());
+        when(tenants.findByIdentityNumber(ID)).thenReturn(Optional.of(fixture.getTenant()));
+        when(contracts.findByTenantTenantIdOrderByStartDateDesc(TENANT)).thenReturn(List.of(elsewhere));
+
+        // họ tên nhập khác hồ sơ: vẫn là lỗi 409 chứ không phải "cần xác nhận"
+        var error = assertThrows(BusinessException.class,
+                () -> service.checkin(request("Nguyễn Văn Nam", ID, MOVED_IN, null, false), ACTOR, IP));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+    }
+
+    @Test
+    void endedContractOfAnotherRoomDoesNotBlock() {
+        allowDraftCreation();
+        var ended = ContractFixtures.completeContract();
+        ended.getRoom().setRoomId(2);
+        ended.setStatus("TERMINATED");
+        ended.setTenant(fixture.getTenant());
+        when(tenants.findByIdentityNumber(ID)).thenReturn(Optional.of(fixture.getTenant()));
+        when(contracts.findByTenantTenantIdOrderByStartDateDesc(TENANT)).thenReturn(List.of(ended));
+
+        assertEquals("CREATED", service.checkin(request(NAME, ID, MOVED_IN, null, false), ACTOR, IP).status());
     }
 
     @Test

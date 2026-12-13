@@ -78,6 +78,7 @@ public class QuickCheckinService {
         contractService.lockRoom(req.roomId());
         Tenant existing = findTenant(phone, identity);
         if (existing != null) {
+            requireNoOtherRoom(existing, req.roomId()); // chặn trước khi hỏi xác nhận tên: không bắt khách bấm xác nhận rồi mới báo lỗi
             if (!req.confirmSameName() && !normalizedName(existing.getFullName()).equals(normalizedName(req.fullName()))) {
                 return new QuickCheckinResult("NEEDS_CONFIRM", null, null, null, null, existingTenant(existing));
             }
@@ -117,6 +118,19 @@ public class QuickCheckinService {
             activity.log(actorId, "QUICK_CHECKIN", "Nhập nhanh khách vào ở cho hợp đồng " + draft.getContractCode(), ip);
         }
         return result("CREATED", draft);
+    }
+
+    /** Một người chỉ đứng tên một phòng: đang giữ hoặc đang thuê phòng khác thì phải trả phòng đó trước. */
+    private void requireNoOtherRoom(Tenant tenant, Integer roomId) {
+        String rooms = contracts.findByTenantTenantIdOrderByStartDateDesc(tenant.getTenantId()).stream()
+                .filter(c -> ContractLifecycle.OCCUPYING_ALL.contains(c.getStatus()))
+                .filter(c -> !c.getRoom().getRoomId().equals(roomId))
+                .map(c -> c.getRoom().getRoomCode()).distinct().collect(Collectors.joining(", "));
+        if (!rooms.isEmpty()) {
+            throw new BusinessException(HttpStatus.CONFLICT, tenant.getFullName() + " đang đứng tên hợp đồng phòng "
+                    + rooms + ". Một người chỉ đứng tên một phòng: nếu là chuyển phòng, làm thủ tục Trả phòng ở phòng cũ "
+                    + "trước; nếu là người khác trùng số điện thoại hoặc CCCD, kiểm tra lại hồ sơ ở màn Khách hàng.");
+        }
     }
 
     private Tenant findTenant(String phone, String identity) {

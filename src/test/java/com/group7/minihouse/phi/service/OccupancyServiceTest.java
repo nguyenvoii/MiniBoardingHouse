@@ -199,6 +199,45 @@ class OccupancyServiceTest {
         assertEquals("59A1-111", vehicle.getLicensePlate());
     }
 
+    private TenantVehicle vehicleOfResident() {
+        var resident = new RoomResident();
+        resident.setResidentId(31);
+        var vehicle = new TenantVehicle();
+        vehicle.setLicensePlate("59A1-111");
+        vehicle.setTenant(tenant);
+        vehicle.setResident(resident);
+        when(em.find(TenantVehicle.class, 3)).thenReturn(vehicle);
+        return vehicle;
+    }
+
+    @Test
+    void updateVehicleCanMoveBackToHolder() {
+        var vehicle = vehicleOfResident();
+
+        service.updateVehicle(3, new VehicleRequest("59A1-111", null, null, null, null, true), 5, "ip");
+
+        assertNull(vehicle.getResident());
+    }
+
+    @Test
+    void updateVehicleWithoutOwnerChoiceKeepsResident() {
+        var vehicle = vehicleOfResident();
+
+        service.updateVehicle(3, new VehicleRequest("59A1-111", null, null, null, null), 5, "ip");
+
+        assertEquals(31, vehicle.getResident().getResidentId());
+    }
+
+    @Test
+    void updateVehicleRejectsHolderAndResidentTogether() {
+        vehicleOfResident();
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.updateVehicle(3, new VehicleRequest("59A1-111", null, null, null, 31, true), 5, "ip"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+    }
+
     @Test
     void removingVehicleOnlyDeactivatesIt() {
         TenantVehicle v = new TenantVehicle();
