@@ -1,5 +1,7 @@
 package com.group7.minihouse.phi.service;
 
+import static com.group7.minihouse.shared.entity.OperatingExpense.CATEGORY_ELECTRIC_POOL;
+import static com.group7.minihouse.shared.entity.OperatingExpense.CATEGORY_WATER_POOL;
 import static java.math.BigDecimal.ZERO;
 
 import com.group7.minihouse.phi.dto.ReportDtos.BorneBy;
@@ -60,7 +62,8 @@ final class RevenueReportTotals {
                 String category = ((String) row[3]).strip();
                 long count = ((Number) row[5]).longValue();
                 ExpenseGroup group = switch (category) {
-                    case "Điện nước chung" -> shared("shared-utilities", category, amount, count);
+                    case "Điện nước chung", CATEGORY_ELECTRIC_POOL, CATEGORY_WATER_POOL ->
+                        shared("shared-utilities", "Điện nước chung", amount, count);
                     case "Dịch vụ chung" -> shared("shared-services", category, amount, count);
                     case "Bảo trì" -> maintenance(amount, count);
                     case "Vệ sinh" -> landlord("cleaning", category, "Chi dọn dẹp khu trọ.", amount, count);

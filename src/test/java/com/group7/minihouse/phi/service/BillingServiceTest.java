@@ -1,5 +1,9 @@
 package com.group7.minihouse.phi.service;
 
+import static com.group7.minihouse.shared.util.UtilityModes.BY_METER;
+import static com.group7.minihouse.shared.util.UtilityModes.FIXED_ROOM;
+import static com.group7.minihouse.shared.util.UtilityModes.PER_PERSON;
+import static com.group7.minihouse.shared.util.UtilityModes.SHARED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -16,6 +20,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.group7.minihouse.phi.dto.BillingDtos.CreatePeriodRequest;
+import com.group7.minihouse.phi.dto.BillingDtos.SharedAllocation;
 import com.group7.minihouse.phi.dto.BillingDtos.UpdateItemRequest;
 import com.group7.minihouse.phi.repository.BillingPeriodRepository;
 import com.group7.minihouse.phi.repository.CalculatedFeeRepository;
@@ -32,6 +37,7 @@ import com.group7.minihouse.shared.entity.MaintenanceRequest;
 import com.group7.minihouse.shared.entity.MeterReading;
 import com.group7.minihouse.shared.entity.MonthlyBillingPeriod;
 import com.group7.minihouse.shared.entity.Property;
+import com.group7.minihouse.shared.entity.PropertyServiceRate;
 import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.RentBillingMode;
 import com.group7.minihouse.shared.entity.ServiceRatePlan;
@@ -48,6 +54,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,6 +81,7 @@ class BillingServiceTest {
     @Mock ContractAddendumRepository addenda;
     @Mock TypedQuery<Object> emptyQuery;
     @Mock TypedQuery<Long> countQuery;
+    @Mock TypedQuery<Long> residentQuery;
     @Mock TypedQuery<RentalContract> contractQuery;
     @Mock TypedQuery<Object[]> repairQuery;
     @Mock TypedQuery<CalculatedMonthlyFee> repairFeeQuery;
@@ -81,9 +89,19 @@ class BillingServiceTest {
     @Mock TypedQuery<ServiceRatePlan> planQuery;
     @Mock TypedQuery<UtilityReadingPeriod> meterPeriodQuery;
     @Mock TypedQuery<MeterReading> meterQuery;
+    @Mock TypedQuery<MeterReading> closingMeterQuery;
+    @Mock TypedQuery<BigDecimal> expenseQuery;
+    @Mock TypedQuery<String> reservedPoolQuery;
+    @Mock TypedQuery<PropertyServiceRate> serviceRateQuery;
 
     BillingService service;
     Property property;
+
+    private static final String WATER_FIXED = "Nước (cố định)";
+    private static final String ELECTRIC_POOL = "Điện (chia công tơ tổng)";
+    private static final String WATER_POOL = "Nước (chia công tơ tổng)";
+    private static final String ELECTRIC_POOL_CATEGORY = "Điện công tơ tổng";
+    private static final String WATER_POOL_CATEGORY = "Nước công tơ tổng";
 
     @BeforeEach
     void setUp() {
@@ -208,6 +226,362 @@ class BillingServiceTest {
         assertMoney("3195000", saved.getValue().getTotalCalculatedAmount());
         assertEquals("Điện nước tháng 12/2026", result.period().utilityPeriod());
         verify(meterPeriodQuery).setParameter("last", LocalDate.of(2026, 12, 31));
+    }
+
+    @Test
+    void byMeterContractUnchangedAmounts() {
+        prepareExample("2026-12", RentBillingMode.ARREARS);
+        exampleContract.setElectricMode(BY_METER);
+        exampleContract.setWaterMode(BY_METER);
+        property.setElectricMode(SHARED);
+        property.setWaterMode(FIXED_ROOM);
+        property.setWaterFixedPrice(new BigDecimal("50000"));
+        stubExampleMeter(12, 30, 6);
+
+        assertTrue(service.calculate(10, null, null).warnings().isEmpty());
+        var fee = savedFees().get(0);
+        assertMoney("105000", fee.getElectricAmount());
+        assertMoney("90000", fee.getWaterAmount());
+        assertMoney("3195000", fee.getTotalCalculatedAmount());
+        assertEquals(List.of("Tiền phòng", "Điện", "Nước"), savedItems().stream().map(FeeItemDetail::getItemName).toList());
+    }
+
+    @Test
+    void fixedRoomWaterNoMeterLineNoMissingReadingWarning() {
+        prepareExample("2026-11", RentBillingMode.ARREARS);
+        setFixedWater(exampleContract, FIXED_ROOM);
+        exampleContract.setElectricMode(SHARED);
+
+        assertTrue(service.validate(10).isEmpty());
+        assertTrue(service.calculate(10, null, null).warnings().isEmpty());
+        var fee = savedFees().get(0);
+        assertMoney("50000", fee.getWaterAmount());
+        assertMoney("0", fee.getServiceAmount());
+        assertEquals(List.of("Tiền phòng", WATER_FIXED), savedItems().stream().map(FeeItemDetail::getItemName).toList());
+        when(feeRepo.findByPeriod(10)).thenReturn(List.of(fee));
+        assertEquals("APPROVED", service.approve(10, null, null).status());
+    }
+
+    @Test
+    void perPersonWaterMultipliesResidents() {
+        prepareExample("2026-12", RentBillingMode.ADVANCE);
+        setFixedWater(exampleContract, PER_PERSON);
+        exampleContract.setElectricMode(SHARED);
+        stubResidents(Map.of(exampleContract.getRoom().getRoomId(), 2L));
+
+        assertTrue(service.validate(10).isEmpty());
+        assertTrue(service.calculate(10, null, null).warnings().isEmpty());
+        var fee = savedFees().get(0);
+        var water = savedItems().stream().filter(i -> WATER_FIXED.equals(i.getItemName())).findFirst().orElseThrow();
+        assertMoney("3", water.getQuantity());
+        assertMoney("50000", water.getUnitPrice());
+        assertMoney("150000", fee.getWaterAmount());
+        assertEquals("12/2026", BillingService.itemPeriod(fee.getBillingPeriod(), water.getItemName()));
+        assertNull(water.getMeterReadingId());
+    }
+
+    @Test
+    void fixedWaterNeverDoubleWithMeter() {
+        prepareExample("2026-12", RentBillingMode.ARREARS);
+        setFixedWater(exampleContract, FIXED_ROOM);
+        stubExampleMeter(12, 30, 6);
+
+        service.calculate(10, null, null);
+        var fee = savedFees().get(0);
+        assertMoney("105000", fee.getElectricAmount());
+        assertMoney("50000", fee.getWaterAmount());
+        assertFalse(savedItems().stream().anyMatch(i -> "Nước".equals(i.getItemName())));
+    }
+
+    @Test
+    void closingMeterUsesContractModes() {
+        prepareExample("2026-12", RentBillingMode.ARREARS);
+        setFixedWater(exampleContract, FIXED_ROOM);
+        stubExampleMeter(12, 30, 6);
+        var closing = meterQuery.getResultList().get(0);
+        closing.setReadingId(35);
+        closing.setClosingContract(exampleContract);
+        closing.setRoom(exampleContract.getRoom());
+        when(meterQuery.getResultList()).thenReturn(List.of());
+        when(em.createQuery(contains("m.closingContract.contractId in :contracts"), eq(MeterReading.class)))
+                .thenReturn(closingMeterQuery);
+        when(closingMeterQuery.setParameter(anyString(), any())).thenReturn(closingMeterQuery);
+        when(closingMeterQuery.getResultList()).thenReturn(List.of(closing));
+
+        service.calculate(10, null, null);
+        assertMoney("105000", savedFees().get(0).getElectricAmount());
+        assertMoney("50000", savedFees().get(0).getWaterAmount());
+        assertEquals(List.of("Điện"), savedItems().stream().filter(i -> Integer.valueOf(35).equals(i.getMeterReadingId()))
+                .map(FeeItemDetail::getItemName).toList());
+        assertFalse(savedItems().stream().anyMatch(i -> "Nước".equals(i.getItemName())));
+    }
+
+    @Test
+    void fixedWaterProratedWhenRoomChangesTenantMidMonth() {
+        prepareExample("2026-11", RentBillingMode.ARREARS);
+        var next = additionalContract(101, 8, "P102", FIXED_ROOM);
+        next.setRoom(exampleContract.getRoom());
+        next.setStartDate(LocalDate.of(2026, 11, 19));
+        exampleContract.setStartDate(LocalDate.of(2026, 11, 1));
+        exampleContract.setStatus("TERMINATED");
+        exampleContract.setEndDate(LocalDate.of(2026, 11, 18));
+        exampleContract.setElectricMode(SHARED);
+        setFixedWater(exampleContract, FIXED_ROOM);
+        next.setElectricMode(SHARED);
+        setFixedWater(next, FIXED_ROOM);
+        property.setWaterFixedPrice(new BigDecimal("90000"));
+        when(contractQuery.getResultList()).thenReturn(List.of(exampleContract, next));
+
+        service.calculate(10, null, null);
+        var fees = savedFees();
+        assertEquals(2, fees.size());
+        assertMoney("30000", fees.get(0).getWaterAmount());
+        assertMoney("20000", fees.get(1).getWaterAmount());
+    }
+
+    @Test
+    void sharedWaterAllocatesOnlyToSharedRooms() {
+        prepareExample("2026-11", RentBillingMode.ARREARS);
+        exampleContract.setWaterMode(SHARED);
+        exampleContract.setElectricMode(SHARED);
+        var shared = additionalContract(101, 8, "P102", SHARED);
+        var metered = additionalContract(102, 9, "P103", BY_METER);
+        when(contractQuery.getResultList()).thenReturn(List.of(exampleContract, shared, metered));
+        stubExampleMeter(11, 30, 6);
+        stubCosts(Map.of(WATER_POOL_CATEGORY, new BigDecimal("100001"), ELECTRIC_POOL_CATEGORY, new BigDecimal("80000"),
+                "Điện nước chung", new BigDecimal("30000")));
+
+        service.calculate(10, null, null);
+        var fees = savedFees();
+        assertMoney("50001", fees.get(0).getWaterAmount());
+        assertMoney("50000", fees.get(1).getWaterAmount());
+        assertMoney("90000", fees.get(2).getWaterAmount());
+        assertMoney("80000", fees.get(0).getElectricAmount());
+        assertMoney("105000", fees.get(1).getElectricAmount());
+        assertMoney("10000", fees.get(2).getServiceAmount());
+        var lines = savedItems();
+        assertMoney("100001", lines.stream().filter(i -> WATER_POOL.equals(i.getItemName()))
+                .map(FeeItemDetail::getSubtotal).reduce(BigDecimal.ZERO, BigDecimal::add));
+        assertEquals(1, lines.stream().filter(i -> ELECTRIC_POOL.equals(i.getItemName())).count());
+        verify(expenseQuery, org.mockito.Mockito.atLeastOnce()).setParameter("from", LocalDate.of(2026, 11, 1));
+    }
+
+    @Test
+    void sharedPerRoomIgnoresResidents() {
+        prepareSharedWaterRooms();
+        property.setSharedAllocation("PER_ROOM");
+
+        service.calculate(10, null, null);
+        var fees = savedFees();
+        assertMoney("50000", fees.get(0).getWaterAmount());
+        assertMoney("50000", fees.get(1).getWaterAmount());
+    }
+
+    @Test
+    void sharedPerResidentWeightsByResidents() {
+        prepareSharedWaterRooms();
+        property.setSharedAllocation("PER_ROOM");
+
+        service.calculate(10, null, null, SharedAllocation.PER_RESIDENT);
+        var fees = savedFees();
+        assertMoney("25000", fees.get(0).getWaterAmount());
+        assertMoney("75000", fees.get(1).getWaterAmount());
+    }
+
+    @Test
+    void masterMeterPoolKeepsTheFullAmountWithFractionalExpenses() {
+        prepareSharedWaterRooms();
+        property.setSharedAllocation("PER_ROOM");
+        stubCosts(Map.of(WATER_POOL_CATEGORY, new BigDecimal("100000.51")));
+
+        service.calculate(10, null, null);
+        var fees = savedFees();
+        assertMoney("50000.26", fees.get(0).getWaterAmount());
+        assertMoney("50000.25", fees.get(1).getWaterAmount());
+    }
+
+    @Test
+    void sharedZeroDenominatorWarnsAndAllocatesNothing() {
+        prepareExample("2026-11", RentBillingMode.ARREARS);
+        stubExampleMeter(11, 30, 6);
+        stubCosts(Map.of(WATER_POOL_CATEGORY, new BigDecimal("70000"), ELECTRIC_POOL_CATEGORY, new BigDecimal("30000")));
+
+        var warnings = service.calculate(10, null, null).warnings();
+        assertTrue(warnings.stream().anyMatch(i -> i.message().contains("công tơ tổng nước chưa phân bổ cho phòng nào")
+                && i.message().contains("70000")));
+        assertTrue(warnings.stream().anyMatch(i -> i.message().contains("công tơ tổng điện chưa phân bổ cho phòng nào")
+                && i.message().contains("30000")));
+        assertFalse(savedItems().stream().anyMatch(i -> WATER_POOL.equals(i.getItemName()) || ELECTRIC_POOL.equals(i.getItemName())));
+    }
+
+    @Test
+    void legacySharedCostWarnsWhenThereAreNoEligibleRooms() {
+        prepareExample("2026-11", RentBillingMode.ARREARS);
+        when(contractQuery.getResultList()).thenReturn(List.of());
+        stubCosts(Map.of("Dịch vụ chung", new BigDecimal("40000")));
+
+        assertTrue(service.calculate(10, null, null).warnings().stream().anyMatch(i ->
+                i.message().contains("chung chưa phân bổ cho phòng nào") && i.message().contains("40000")));
+        verify(itemRepo, never()).save(any(FeeItemDetail.class));
+    }
+
+    @Test
+    void missingReadingMessageSaysNotCalculated() {
+        prepareExample("2026-11", RentBillingMode.ARREARS);
+        var warnings = service.calculate(10, null, null).warnings();
+        assertTrue(warnings.stream().anyMatch(i -> i.message().equals(
+                "Thiếu chỉ số điện nước, chưa tính tiền điện nước theo chỉ số của phòng này")));
+        assertEquals(List.of("Tiền phòng"), savedItems().stream().map(FeeItemDetail::getItemName).toList());
+    }
+
+    @Test
+    void legacyServiceNamedNuocStillBilledUnchanged() {
+        prepareExample("2026-12", RentBillingMode.ARREARS);
+        stubExampleMeter(12, 30, 6);
+        var water = new PropertyServiceRate();
+        water.setServiceName("Nước");
+        water.setChargeType(FIXED_ROOM);
+        water.setUnitPrice(new BigDecimal("50000"));
+        when(em.createQuery(contains("from PropertyServiceRate"), eq(PropertyServiceRate.class))).thenReturn(serviceRateQuery);
+        when(serviceRateQuery.setParameter(anyString(), any())).thenReturn(serviceRateQuery);
+        when(serviceRateQuery.getResultList()).thenReturn(List.of(water));
+
+        service.calculate(10, null, null);
+        var fee = savedFees().get(0);
+        assertMoney("140000", fee.getWaterAmount());
+        assertMoney("0", fee.getServiceAmount());
+        assertEquals(2, savedItems().stream().filter(i -> "Nước".equals(i.getItemName())).count());
+    }
+
+    @Test
+    void sharedPoolNotReallocatedWhenReservedInArrears() {
+        prepareExample("2026-12", RentBillingMode.ADVANCE);
+        exampleContract.setWaterMode(SHARED);
+        exampleContract.setElectricMode(SHARED);
+        stubCosts(Map.of(WATER_POOL_CATEGORY, new BigDecimal("60000"), ELECTRIC_POOL_CATEGORY, new BigDecimal("40000"),
+                "Điện nước chung", new BigDecimal("20000")));
+        stubReservedPools(WATER_POOL);
+
+        assertTrue(service.calculate(10, null, null).warnings().isEmpty());
+        var fee = savedFees().get(0);
+        assertMoney("0", fee.getWaterAmount());
+        assertMoney("40000", fee.getElectricAmount());
+        assertMoney("20000", fee.getServiceAmount());
+        assertEquals("11/2026", BillingService.itemPeriod(fee.getBillingPeriod(), ELECTRIC_POOL));
+        verify(reservedPoolQuery).setParameter("month", "2026-11");
+        verify(reservedPoolQuery).setParameter("mode", RentBillingMode.ARREARS);
+        verify(reservedPoolQuery).setParameter("items", List.of(BillingService.ITEM_SHARED, ELECTRIC_POOL, WATER_POOL));
+    }
+
+    @Test
+    void approvalBlocksOverlappingPoolButAllowsFixedWater() {
+        prepareExample("2026-11", RentBillingMode.ARREARS);
+        exampleContract.setElectricMode(SHARED);
+        setFixedWater(exampleContract, FIXED_ROOM);
+        stubReservedPools(WATER_POOL);
+        var fee = new CalculatedMonthlyFee();
+        fee.setCalculatedFeeId(32);
+        fee.setContract(exampleContract);
+        fee.setRoom(exampleContract.getRoom());
+        fee.setTotalCalculatedAmount(new BigDecimal("50000"));
+        when(feeRepo.findByPeriod(10)).thenReturn(List.of(fee));
+        when(itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(32))
+                .thenReturn(List.of(item(WATER_POOL, "1", "50000")), List.of(item(WATER_FIXED, "1", "50000")));
+
+        assertEquals(HttpStatus.CONFLICT, assertThrows(BusinessException.class,
+                () -> service.approve(10, null, null, true)).getStatus());
+        assertEquals("APPROVED", service.approve(10, null, null).status());
+    }
+
+    @Test
+    void advanceFixedWaterDoesNotCloseTheMeterReadingPeriod() {
+        prepareExample("2026-11", RentBillingMode.ADVANCE);
+        exampleContract.setStartDate(LocalDate.of(2026, 10, 1));
+        exampleContract.setElectricMode(SHARED);
+        setFixedWater(exampleContract, FIXED_ROOM);
+        stubExampleMeter(10, 30, 6);
+        var readingPeriod = meterPeriodQuery.getResultList().get(0);
+        readingPeriod.setIsClosed(false);
+        service.calculate(10, null, null);
+        var fee = savedFees().get(0);
+        var items = savedItems();
+        when(feeRepo.findByPeriod(10)).thenReturn(List.of(fee));
+        when(itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(fee.getCalculatedFeeId())).thenReturn(items);
+
+        assertEquals("APPROVED", service.approve(10, null, null).status());
+        assertFalse(readingPeriod.getIsClosed());
+    }
+
+    private static void setFixedWater(RentalContract contract, String mode) {
+        contract.setWaterMode(mode);
+        contract.setWaterFixedPrice(new BigDecimal("50000"));
+    }
+
+    private RentalContract additionalContract(int id, int roomId, String roomCode, String waterMode) {
+        var contract = ContractFixtures.completeContract();
+        contract.setContractId(id);
+        contract.setStatus("ACTIVE");
+        contract.setStartDate(LocalDate.of(2026, 10, 1));
+        contract.setEndDate(LocalDate.of(2027, 10, 1));
+        contract.setDepositAmount(BigDecimal.ZERO);
+        contract.getRoom().setRoomId(roomId);
+        contract.getRoom().setRoomCode(roomCode);
+        contract.getRoom().setProperty(property);
+        contract.setElectricUnitPrice(null);
+        contract.setWaterUnitPrice(null);
+        contract.setWaterMode(waterMode);
+        return contract;
+    }
+
+    private void prepareSharedWaterRooms() {
+        prepareExample("2026-11", RentBillingMode.ARREARS);
+        exampleContract.setWaterMode(SHARED);
+        exampleContract.setElectricMode(SHARED);
+        var other = additionalContract(101, 8, "P102", SHARED);
+        other.setElectricMode(SHARED);
+        when(contractQuery.getResultList()).thenReturn(List.of(exampleContract, other));
+        stubResidents(Map.of(8, 2L));
+        stubCosts(Map.of(WATER_POOL_CATEGORY, new BigDecimal("100000")));
+    }
+
+    private void stubResidents(Map<Integer, Long> othersByRoom) {
+        when(em.createQuery(contains("from RoomResident"), eq(Long.class))).thenReturn(residentQuery);
+        when(residentQuery.setParameter(eq("tenant"), any())).thenReturn(residentQuery);
+        when(residentQuery.setParameter(eq("room"), any())).thenAnswer(inv -> {
+            Integer roomId = inv.getArgument(1);
+            when(residentQuery.getSingleResult()).thenReturn(othersByRoom.getOrDefault(roomId, 0L));
+            return residentQuery;
+        });
+    }
+
+    private void stubCosts(Map<String, BigDecimal> costsByCategory) {
+        when(em.createQuery(contains("from OperatingExpense"), eq(BigDecimal.class))).thenReturn(expenseQuery);
+        when(expenseQuery.setParameter(anyString(), any())).thenReturn(expenseQuery);
+        when(expenseQuery.setParameter(eq("categories"), any())).thenAnswer(inv -> {
+            List<String> categories = inv.getArgument(1);
+            var total = categories.stream().map(c -> costsByCategory.getOrDefault(c, BigDecimal.ZERO))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            when(expenseQuery.getSingleResult()).thenReturn(total);
+            return expenseQuery;
+        });
+    }
+
+    private void stubReservedPools(String... pools) {
+        when(em.createQuery(contains("select distinct d.itemName"), eq(String.class))).thenReturn(reservedPoolQuery);
+        when(reservedPoolQuery.setParameter(anyString(), any())).thenReturn(reservedPoolQuery);
+        when(reservedPoolQuery.getResultList()).thenReturn(List.of(pools));
+    }
+
+    private List<CalculatedMonthlyFee> savedFees() {
+        var saved = ArgumentCaptor.forClass(CalculatedMonthlyFee.class);
+        verify(feeRepo, org.mockito.Mockito.atLeastOnce()).save(saved.capture());
+        return saved.getAllValues();
+    }
+
+    private List<FeeItemDetail> savedItems() {
+        var saved = ArgumentCaptor.forClass(FeeItemDetail.class);
+        verify(itemRepo, org.mockito.Mockito.atLeastOnce()).save(saved.capture());
+        return saved.getAllValues();
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.group7.minihouse.viet.service;
 
+import static com.group7.minihouse.shared.entity.OperatingExpense.CATEGORY_ELECTRIC_POOL;
+import static com.group7.minihouse.shared.entity.OperatingExpense.CATEGORY_WATER_POOL;
 import static com.group7.minihouse.viet.service.VietSupport.nz;
 
 import com.group7.minihouse.shared.dto.PageResponse;
@@ -38,7 +40,8 @@ public class OperatingExpenseService {
     private static final LocalDate MIN_DATE = LocalDate.of(1900, 1, 1);
     private static final LocalDate MAX_DATE = LocalDate.of(9999, 12, 31);
     private static final List<String> DEFAULT_CATEGORIES =
-            List.of("Bảo trì", "Vệ sinh", "Thuế", "Điện nước chung", "Dịch vụ chung", "Khác");
+            List.of("Bảo trì", "Vệ sinh", "Thuế", "Điện nước chung", "Dịch vụ chung",
+                    CATEGORY_ELECTRIC_POOL, CATEGORY_WATER_POOL, "Khác");
 
     @PersistenceContext
     private EntityManager em;

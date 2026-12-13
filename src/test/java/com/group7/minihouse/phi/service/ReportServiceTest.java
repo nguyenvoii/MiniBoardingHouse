@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.group7.minihouse.phi.dto.ReportDtos.BorneBy;
 import com.group7.minihouse.phi.dto.ReportDtos.GroupBy;
 import com.group7.minihouse.phi.dto.ReportDtos.RevenueReport;
 import com.group7.minihouse.shared.entity.CalculatedMonthlyFee;
@@ -19,6 +20,7 @@ import com.group7.minihouse.shared.entity.MaintenanceLog;
 import com.group7.minihouse.shared.entity.PaymentTransaction;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.export.TableData;
+import com.group7.minihouse.shared.util.ReportDateRange;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import java.math.BigDecimal;
@@ -206,6 +208,26 @@ class ReportServiceTest {
         assertEquals(bd(600000), report.totalExpense());
         assertEquals(bd(600000), report.expenseBreakdown().stream()
                 .map(g -> g.amount()).reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
+
+    @Test
+    void masterMeterExpensesAreReportedAsSharedCostsOnce() {
+        var nov = LocalDate.of(2026, 11, 1);
+        var totals = new RevenueReportTotals(new ReportDateRange(nov, nov.plusDays(29)), GroupBy.MONTH);
+        totals.operating(List.of(
+                operating("2026-11-01", "2026-11-01", "Điện nước chung", 20000),
+                operating("2026-11-01", "2026-11-01", "Điện công tơ tổng", 100000),
+                operating("2026-11-01", "2026-11-01", "Nước công tơ tổng", 60000)));
+
+        var report = totals.report(1);
+        assertEquals(bd(180000), report.totalExpense());
+        assertEquals(1, report.expenseBreakdown().size());
+        var shared = report.expenseBreakdown().get(0);
+        assertEquals("shared-utilities", shared.key());
+        assertEquals("Điện nước chung", shared.label());
+        assertEquals(BorneBy.SHARED, shared.borneBy());
+        assertEquals(bd(180000), shared.amount());
+        assertEquals(3, shared.count());
     }
 
     private static EntityManager entityManager() {

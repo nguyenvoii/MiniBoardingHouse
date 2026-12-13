@@ -1,5 +1,12 @@
 package com.group7.minihouse.phi.service;
 
+import static com.group7.minihouse.shared.entity.OperatingExpense.CATEGORY_ELECTRIC_POOL;
+import static com.group7.minihouse.shared.entity.OperatingExpense.CATEGORY_WATER_POOL;
+import static com.group7.minihouse.shared.util.UtilityModes.BY_METER;
+import static com.group7.minihouse.shared.util.UtilityModes.FIXED_ROOM;
+import static com.group7.minihouse.shared.util.UtilityModes.PER_PERSON;
+import static com.group7.minihouse.shared.util.UtilityModes.SHARED;
+
 import com.group7.minihouse.phi.dto.BillingDtos.SharedAllocation;
 import com.group7.minihouse.phi.dto.BillingDtos.AddItemRequest;
 import com.group7.minihouse.phi.dto.BillingDtos.Anomaly;
@@ -52,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -72,6 +80,9 @@ public class BillingService {
     public static final String ITEM_RENT = "Tiền phòng";
     public static final String ITEM_ELECTRIC = "Điện";
     public static final String ITEM_WATER = "Nước";
+    public static final String ITEM_WATER_FIXED = "Nước (cố định)";
+    public static final String ITEM_ELECTRIC_POOL = "Điện (chia công tơ tổng)";
+    public static final String ITEM_WATER_POOL = "Nước (chia công tơ tổng)";
     static final String ITEM_SURCHARGE = "Phụ thu";
     static final String ITEM_DISCOUNT = "Giảm trừ";
     static final String ITEM_PENALTY = "Phạt trễ hạn";
@@ -85,6 +96,8 @@ public class BillingService {
     public static final String ITEM_CONTRACT_CHARGE = "Khoản phát sinh: ";
     private static final String REPAIR_SETTLED = "REPAIR_SETTLED";
     private static final List<String> SHARED_CATEGORIES = List.of("Điện nước chung", "Dịch vụ chung");
+    private static final List<String> METER_ITEMS = List.of(ITEM_ELECTRIC, ITEM_WATER);
+    private static final List<String> SHARED_ITEMS = List.of(ITEM_SHARED, ITEM_ELECTRIC_POOL, ITEM_WATER_POOL);
     static final BigDecimal ANOMALY_RATIO = new BigDecimal("1.5");
     private static final List<String> LIVE_AT_MONTH =
             List.of("ACTIVE", "EXPIRING_SOON", "EXPIRED", "TERMINATED");
@@ -211,14 +224,14 @@ public class BillingService {
             issues.add(new Issue(null, "Cách thu tiền phòng của khu trọ đã đổi. Hãy Tính lại kỳ nháp trước khi duyệt."));
         }
         YearMonth utilityMonth = mode.utilityMonth(ym);
-        List<RentalContract> contracts = eligibleContracts(p, ym);
         Set<Integer> previouslyBilled = roomsBilledInArrears(p, mode, utilityMonth);
-        if (mode == RentBillingMode.ADVANCE) {
-            contracts = contracts.stream().filter(c -> needsAdvanceReading(c, utilityMonth, previouslyBilled)).toList();
-        }
-        boolean needsReadings = mode == RentBillingMode.ARREARS || !contracts.isEmpty();
+        List<RentalContract> contracts = eligibleContracts(p, ym).stream()
+                .filter(c -> mode == RentBillingMode.ARREARS ? needsReadings(c)
+                        : needsAdvanceReading(c, utilityMonth, previouslyBilled))
+                .toList();
+        boolean needsReadings = !contracts.isEmpty();
         if (needsReadings && ratePlan(utilityMonth) == null
-                && contracts.stream().anyMatch(c -> !ContractPricing.hasOwnUtilityPrices(c))) {
+                && contracts.stream().anyMatch(BillingService::needsUtilityRatePlan)) {
             issues.add(new Issue(null, "Chưa có đơn giá điện nước hiệu lực trong tháng " + utilityMonth));
         }
         var readingPeriod = needsReadings ? readingPeriod(p.getProperty().getPropertyId(), utilityMonth) : null;
@@ -277,14 +290,14 @@ public class BillingService {
                 || !validate(periodId).isEmpty()) {
             return false;
         }
-        calculate(period, null, null, SharedAllocation.PER_RESIDENT);
+        calculate(period, null, null, null);
         return true;
     }
 
     /** Tính lại kỳ DRAFT từ hợp đồng, chỉ số, đơn giá và các khoản được giữ lại. */
     @Transactional
     public CalculationResult calculate(Integer periodId, Integer actorId, String ip) {
-        return calculate(periodId, actorId, ip, SharedAllocation.PER_RESIDENT);
+        return calculate(periodId, actorId, ip, null);
     }
 
     @Transactional
@@ -348,9 +361,8 @@ public class BillingService {
                         + "order by s.rateId", PropertyServiceRate.class)
                 .setParameter("p", propertyId).getResultList();
 
-        // lan 1: moi phong 1 hop dong, dien nuoc theo chi so; ghi nho tong so nguoi o de chia dien nuoc chung
-        // Phong doi khach giua thang (nhieu hop dong chong len thang): moi hop dong 1 bang tinh, tien phong va dich vu
-        // theo so ngay o cua tung hop dong; dien nuoc (1 chi so/phong/ky) tinh cho hop dong sau cung (khach hien tai).
+        // Lần 1: tính tiền phòng và điện nước theo chỉ số, đếm số người ở để phân bổ chi phí chung.
+        // Phòng đổi khách giữa tháng có một bảng tính cho mỗi hợp đồng. Chỉ số định kỳ tính cho hợp đồng sau cùng.
         Map<Integer, List<MeterReading>> closingReadings = transferClosingReadings(eligibleIds, utilityMonth);
         List<Draft> drafts = new ArrayList<>();
         Map<Integer, List<RentalContract>> byRoom = new java.util.LinkedHashMap<>();
@@ -360,12 +372,14 @@ public class BillingService {
             }
             byRoom.computeIfAbsent(c.getRoom().getRoomId(), k -> new ArrayList<>()).add(c);
         }
-        boolean needsReadings = mode == RentBillingMode.ARREARS || byRoom.values().stream().flatMap(List::stream)
-                .anyMatch(c -> needsAdvanceReading(c, utilityMonth, previouslyBilled));
+        List<RentalContract> meteredContracts = byRoom.values().stream().flatMap(List::stream)
+                .filter(c -> mode == RentBillingMode.ARREARS ? needsReadings(c)
+                        : needsAdvanceReading(c, utilityMonth, previouslyBilled))
+                .toList();
+        boolean needsReadings = !meteredContracts.isEmpty();
         ServiceRatePlan plan = needsReadings ? ratePlan(utilityMonth) : null;
-        if (needsReadings && plan == null
-                && byRoom.values().stream().flatMap(List::stream).anyMatch(c -> !ContractPricing.hasOwnUtilityPrices(c))) {
-            warnings.add(new Issue(null, "Chưa có đơn giá điện nước hiệu lực, tiền điện nước sẽ là 0"));
+        if (plan == null && meteredContracts.stream().anyMatch(BillingService::needsUtilityRatePlan)) {
+            warnings.add(new Issue(null, "Chưa có đơn giá điện nước hiệu lực, chưa tính các khoản theo chỉ số còn thiếu đơn giá"));
         }
         var readingPeriod = needsReadings ? readingPeriod(propertyId, utilityMonth) : null;
         if (mode == RentBillingMode.ADVANCE && needsReadings && readingPeriod == null) {
@@ -376,7 +390,7 @@ public class BillingService {
             List<RentalContract> list = e.getValue();
             boolean shared = list.size() > 1;
             RentalContract utilityContract = mode == RentBillingMode.ARREARS ? list.get(list.size() - 1)
-                    : list.stream().filter(c -> needsAdvanceReading(c, utilityMonth, previouslyBilled))
+                    : list.stream().filter(c -> eligibleForAdvanceUtilities(c, utilityMonth, previouslyBilled))
                             .reduce((first, last) -> last).orElse(null);
             for (int k = 0; k < list.size(); k++) {
                 RentalContract c = list.get(k);
@@ -391,11 +405,11 @@ public class BillingService {
                 d.days = days;
                 BigDecimal monthlyRent = pricing.rentOn(c, ym.atDay(1));
                 d.add(ITEM_RENT, BigDecimal.ONE, prorateRent(monthlyRent, days, ym.lengthOfMonth()));
-                if (d.utilityPrimary) {
+                if (d.utilityPrimary && needsReadings(c)) {
                     MeterReading current = readingPeriod == null ? null : reading(roomId, readingPeriod.getPeriodId());
                     if (!readingAppliesTo(current, c, mode)) {
                         warnings.add(new Issue(c.getRoom().getRoomCode(), missingReading(mode, utilityMonth)
-                                + ", tiền điện nước = 0"));
+                                + ", chưa tính tiền điện nước theo chỉ số của phòng này"));
                     } else if (current.getClosingContract() == null) {
                         addMeter(d, c.getRoom().getRoomCode(), plan, c, utilityMonth, current, warnings);
                     }
@@ -418,15 +432,10 @@ public class BillingService {
             }
         }
 
-        // lan 2: dich vu hang thang, phu thu/giam tru, phat tre han, dien nuoc chung
-        BigDecimal sharedTotal = mode == RentBillingMode.ADVANCE && sharedBilledInArrears(p, utilityMonth)
-                ? BigDecimal.ZERO : sharedCost(propertyId, utilityMonth);
-        int totalWeight = drafts.stream().filter(d -> d.utilityPrimary)
-                .mapToInt(d -> sharedAllocation == SharedAllocation.PER_ROOM ? 1 : d.residents).sum();
-        int allocatedWeight = 0;
-        BigDecimal allocatedCost = BigDecimal.ZERO;
+        // Lần 2: tính nước cố định, dịch vụ hàng tháng, phụ thu, giảm trừ, phạt trễ hạn và chi phí chung.
         for (Draft d : drafts) {
             RentalContract c = d.contract;
+            addFixedWater(d, ym);
             for (PropertyServiceRate s : services) {
                 addService(d, s, ym);
             }
@@ -466,13 +475,22 @@ public class BillingService {
             if (d.primary) {
                 addAddonFees(d, ym);
             }
-            if (d.utilityPrimary && sharedTotal.signum() > 0 && totalWeight > 0) {
-                allocatedWeight += sharedAllocation == SharedAllocation.PER_ROOM ? 1 : d.residents;
-                BigDecimal cumulativeCost = sharedTotal.multiply(BigDecimal.valueOf(allocatedWeight))
-                        .divide(BigDecimal.valueOf(totalWeight), 0, RoundingMode.HALF_UP);
-                d.add(ITEM_SHARED, BigDecimal.ONE, cumulativeCost.subtract(allocatedCost));
-                allocatedCost = cumulativeCost;
-            }
+        }
+        Set<String> reservedPools = mode == RentBillingMode.ADVANCE ? sharedBilledInArrears(p, utilityMonth) : Set.of();
+        boolean perRoom = sharedAllocation == null
+                ? SharedAllocation.PER_ROOM.name().equals(p.getProperty().getSharedAllocation())
+                : sharedAllocation == SharedAllocation.PER_ROOM;
+        if (!reservedPools.contains(ITEM_SHARED)) {
+            allocateSharedCost(ITEM_SHARED, sharedCost(propertyId, utilityMonth, SHARED_CATEGORIES),
+                    drafts, d -> true, perRoom, warnings, "Chi phí điện nước và dịch vụ chung");
+        }
+        if (!reservedPools.contains(ITEM_ELECTRIC_POOL)) {
+            allocateSharedCost(ITEM_ELECTRIC_POOL, sharedCost(propertyId, utilityMonth, List.of(CATEGORY_ELECTRIC_POOL)),
+                    drafts, d -> SHARED.equals(d.contract.getElectricMode()), perRoom, warnings, "Chi phí công tơ tổng điện");
+        }
+        if (!reservedPools.contains(ITEM_WATER_POOL)) {
+            allocateSharedCost(ITEM_WATER_POOL, sharedCost(propertyId, utilityMonth, List.of(CATEGORY_WATER_POOL)),
+                    drafts, d -> SHARED.equals(d.contract.getWaterMode()), perRoom, warnings, "Chi phí công tơ tổng nước");
         }
 
         for (int k = drafts.size() - 1; k >= 0; k--) { // phong doi khach: khoan nhap tay ve hop dong sau cung
@@ -614,10 +632,7 @@ public class BillingService {
         return approve(periodId, actorId, ip, false);
     }
 
-    /**
-     * Duyet ky. Phong thieu chi so dien nuoc se bi tinh dien nuoc = 0 roi khoa ky, nen mac dinh chan duyet va liet ke
-     * cac phong thieu; force=true de van duyet khi chu y de dien nuoc bang 0.
-     */
+    /** Chặn duyệt khi phòng cần ghi chỉ số còn thiếu dữ liệu, trừ khi người dùng đã xác nhận duyệt. */
     @Transactional
     public PeriodResponse approve(Integer periodId, Integer actorId, String ip, boolean force) {
         MonthlyBillingPeriod p = period(periodId);
@@ -636,9 +651,8 @@ public class BillingService {
             List<String> missing = roomsMissingReading(p, fees);
             if (!missing.isEmpty()) {
                 throw new BusinessException(HttpStatus.CONFLICT, "Còn " + missing.size() + " phòng thiếu chỉ số điện nước "
-                        + missing + ": điện nước đang bằng 0 nên hóa đơn sẽ thiếu tiền. Cách sửa: vào trang Chỉ số điện nước, "
-                        + "ghi chỉ số cho các phòng này rồi quay lại bấm Tính lại và Duyệt kỳ. Phòng không dùng điện nước thì "
-                        + "ghi chỉ số mới bằng chỉ số cũ");
+                        + missing + ": chưa tính tiền điện nước theo chỉ số. Vào trang Chỉ số điện nước, "
+                        + "ghi chỉ số cho các phòng này rồi quay lại bấm Tính lại và Duyệt kỳ");
             }
         }
         p.setStatus("APPROVED");
@@ -683,9 +697,9 @@ public class BillingService {
         var mode = period.getRentBillingMode();
         var month = mode.utilityMonth(YearMonth.parse(period.getMonthYear()));
         if (mode == RentBillingMode.ADVANCE && fees.stream().noneMatch(f ->
-                f.getElectricAmount().signum() != 0 || f.getWaterAmount().signum() != 0
-                        || itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(f.getCalculatedFeeId()).stream()
-                                .anyMatch(i -> i.getMeterReadingId() != null))) {
+                itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(f.getCalculatedFeeId()).stream()
+                        .anyMatch(i -> i.getMeterReadingId() != null
+                                || (METER_ITEMS.contains(i.getItemName()) && i.getSubtotal().signum() != 0)))) {
             return null;
         }
         // Một kỳ trả sau đã duyệt có thể đang dùng cùng kỳ chỉ số ở ranh giới đổi cách thu.
@@ -703,8 +717,9 @@ public class BillingService {
         var previouslyBilled = roomsBilledInArrears(p, mode, month);
         Set<String> missing = new java.util.TreeSet<>();
         for (CalculatedMonthlyFee f : fees) {
-            if (f.getRoom() == null || (mode == RentBillingMode.ADVANCE
-                    && !needsAdvanceReading(f.getContract(), month, previouslyBilled))) {
+            RentalContract contract = f.getContract();
+            if (f.getRoom() == null || (contract != null && !needsReadings(contract))
+                    || (mode == RentBillingMode.ADVANCE && !needsAdvanceReading(contract, month, previouslyBilled))) {
                 continue;
             }
             if (readingPeriod == null || !readingAppliesTo(
@@ -1146,9 +1161,9 @@ public class BillingService {
                 }
             } else if (n.equals(ITEM_RENT)) {
                 rent = rent.add(s);
-            } else if (n.equals(ITEM_ELECTRIC)) {
+            } else if (n.equals(ITEM_ELECTRIC) || n.equals(ITEM_ELECTRIC_POOL)) {
                 electric = electric.add(s);
-            } else if (n.equals(ITEM_WATER)) {
+            } else if (n.equals(ITEM_WATER) || n.equals(ITEM_WATER_FIXED) || n.equals(ITEM_WATER_POOL)) {
                 water = water.add(s);
             } else if (n.startsWith(ITEM_DISCOUNT)) {
                 discount = discount.add(s.negate());
@@ -1187,21 +1202,31 @@ public class BillingService {
 
     private void addMeter(Draft d, String room, ServiceRatePlan plan, RentalContract c, YearMonth utilityMonth,
                           MeterReading m, List<Issue> warnings) {
-        if (m == null) {
-            warnings.add(new Issue(room, "Thiếu chỉ số điện nước, tiền điện nước = 0"));
+        if (!needsReadings(c)) {
             return;
         }
         if (!Boolean.TRUE.equals(m.getIsVerified())) {
             warnings.add(new Issue(room, "Chỉ số điện nước chưa xác nhận"));
         }
         // Giá ghi trong hợp đồng (hoặc phụ lục đã ký) được ưu tiên, không có thì dùng bảng giá của khu.
-        BigDecimal electric = pricing.electricOn(c, utilityMonth.atDay(1), plan == null ? null : plan.getElectricUnitPrice());
-        BigDecimal water = pricing.waterOn(c, utilityMonth.atDay(1), plan == null ? null : plan.getWaterUnitPrice());
+        BigDecimal electric = BY_METER.equals(c.getElectricMode())
+                ? pricing.electricOn(c, utilityMonth.atDay(1), plan == null ? null : plan.getElectricUnitPrice()) : null;
+        BigDecimal water = BY_METER.equals(c.getWaterMode())
+                ? pricing.waterOn(c, utilityMonth.atDay(1), plan == null ? null : plan.getWaterUnitPrice()) : null;
         if (electric != null) {
             d.lines.add(new Line(ITEM_ELECTRIC, BigDecimal.valueOf(m.getUsedElectric()), electric, m.getReadingId()));
         }
         if (water != null) {
             d.lines.add(new Line(ITEM_WATER, BigDecimal.valueOf(m.getUsedWater()), water, m.getReadingId()));
+        }
+    }
+
+    private void addFixedWater(Draft d, YearMonth ym) {
+        String waterMode = d.contract.getWaterMode();
+        if (FIXED_ROOM.equals(waterMode) || PER_PERSON.equals(waterMode)) {
+            BigDecimal unit = d.contract.getWaterFixedPrice();
+            d.add(ITEM_WATER_FIXED, BigDecimal.valueOf(PER_PERSON.equals(waterMode) ? d.residents : 1),
+                    d.shared ? prorateRent(unit, d.days, ym.lengthOfMonth()) : unit);
         }
     }
 
@@ -1244,13 +1269,39 @@ public class BillingService {
         }
     }
 
-    private BigDecimal sharedCost(Integer propertyId, YearMonth ym) {
+    private BigDecimal sharedCost(Integer propertyId, YearMonth ym, List<String> categories) {
         BigDecimal v = em.createQuery("select coalesce(sum(e.amount), 0) from OperatingExpense e "
                 + "where e.property.propertyId = :p and e.expenseCategory in :categories "
                 + "and e.expenseDate between :from and :to", BigDecimal.class)
-                .setParameter("p", propertyId).setParameter("categories", SHARED_CATEGORIES)
+                .setParameter("p", propertyId).setParameter("categories", categories)
                 .setParameter("from", ym.atDay(1)).setParameter("to", ym.atEndOfMonth()).getSingleResult();
         return v == null ? BigDecimal.ZERO : v;
+    }
+
+    private static void allocateSharedCost(String item, BigDecimal total, List<Draft> drafts,
+                                           Predicate<Draft> eligible, boolean perRoom, List<Issue> warnings,
+                                           String expenseName) {
+        if (total.signum() <= 0) {
+            return;
+        }
+        var recipients = drafts.stream().filter(d -> d.utilityPrimary).filter(eligible).toList();
+        int totalWeight = recipients.stream().mapToInt(d -> perRoom ? 1 : d.residents).sum();
+        if (totalWeight == 0) {
+            warnings.add(new Issue(null, expenseName + " chưa phân bổ cho phòng nào ("
+                    + total.stripTrailingZeros().toPlainString() + " đ)"));
+            return;
+        }
+        // Giữ cách làm tròn đến đồng của quỹ cũ. Quỹ công tơ tổng giữ phần lẻ nếu chi phí có lẻ.
+        int scale = !ITEM_SHARED.equals(item) && total.stripTrailingZeros().scale() > 0 ? 2 : 0;
+        int allocatedWeight = 0;
+        BigDecimal allocatedCost = BigDecimal.ZERO;
+        for (Draft d : recipients) {
+            allocatedWeight += perRoom ? 1 : d.residents;
+            BigDecimal cumulativeCost = total.multiply(BigDecimal.valueOf(allocatedWeight))
+                    .divide(BigDecimal.valueOf(totalWeight), scale, RoundingMode.HALF_UP);
+            d.add(item, BigDecimal.ONE, cumulativeCost.subtract(allocatedCost));
+            allocatedCost = cumulativeCost;
+        }
     }
 
     /**
@@ -1410,7 +1461,20 @@ public class BillingService {
                 && !hasInvoicesInPeriod(p.getBillingPeriodId());
     }
 
+    private static boolean needsReadings(RentalContract contract) {
+        return BY_METER.equals(contract.getElectricMode()) || BY_METER.equals(contract.getWaterMode());
+    }
+
+    private static boolean needsUtilityRatePlan(RentalContract contract) {
+        return (BY_METER.equals(contract.getElectricMode()) && contract.getElectricUnitPrice() == null)
+                || (BY_METER.equals(contract.getWaterMode()) && contract.getWaterUnitPrice() == null);
+    }
+
     private static boolean needsAdvanceReading(RentalContract contract, YearMonth month, Set<Integer> previouslyBilled) {
+        return contract != null && needsReadings(contract) && eligibleForAdvanceUtilities(contract, month, previouslyBilled);
+    }
+
+    private static boolean eligibleForAdvanceUtilities(RentalContract contract, YearMonth month, Set<Integer> previouslyBilled) {
         return !contract.getStartDate().isAfter(month.atEndOfMonth())
                 && !previouslyBilled.contains(contract.getRoom().getRoomId());
     }
@@ -1429,22 +1493,21 @@ public class BillingService {
                   and d.calculatedFee.billingPeriod.status <> 'DRAFT' and d.itemName in :items
                 """, Integer.class).setParameter("property", p.getProperty()).setParameter("month", month.toString())
                 .setParameter("mode", mode)
-                .setParameter("items", List.of(ITEM_ELECTRIC, ITEM_WATER)).getResultList());
+                .setParameter("items", METER_ITEMS).getResultList());
     }
 
-    private boolean sharedBilledInArrears(MonthlyBillingPeriod p, YearMonth month) {
+    private Set<String> sharedBilledInArrears(MonthlyBillingPeriod p, YearMonth month) {
         return sharedUtilitiesReserved(p, RentBillingMode.ARREARS, month);
     }
 
-    private boolean sharedUtilitiesReserved(MonthlyBillingPeriod p, RentBillingMode mode, YearMonth month) {
-        return !em.createQuery("""
-                select d.detailId from FeeItemDetail d where d.calculatedFee.billingPeriod.property = :property
+    private Set<String> sharedUtilitiesReserved(MonthlyBillingPeriod p, RentBillingMode mode, YearMonth month) {
+        return new HashSet<>(em.createQuery("""
+                select distinct d.itemName from FeeItemDetail d where d.calculatedFee.billingPeriod.property = :property
                   and d.calculatedFee.billingPeriod.monthYear = :month
                   and d.calculatedFee.billingPeriod.rentBillingMode = :mode
-                  and d.calculatedFee.billingPeriod.status <> 'DRAFT' and d.itemName = :item
-                """, Integer.class).setParameter("property", p.getProperty()).setParameter("month", month.toString())
-                .setParameter("mode", mode).setParameter("item", ITEM_SHARED)
-                .setMaxResults(1).getResultList().isEmpty();
+                  and d.calculatedFee.billingPeriod.status <> 'DRAFT' and d.itemName in :items
+                """, String.class).setParameter("property", p.getProperty()).setParameter("month", month.toString())
+                .setParameter("mode", mode).setParameter("items", SHARED_ITEMS).getResultList());
     }
 
     private void requireNoOverlappingUtilities(MonthlyBillingPeriod period, List<CalculatedMonthlyFee> fees) {
@@ -1454,13 +1517,12 @@ public class BillingService {
         var otherMonth = advance ? month.minusMonths(1) : month.plusMonths(1);
         var rooms = roomsWithReservedUtilities(period, otherMode, otherMonth);
         var sharedReserved = sharedUtilitiesReserved(period, otherMode, otherMonth);
-        if (rooms.isEmpty() && !sharedReserved) return;
+        if (rooms.isEmpty() && sharedReserved.isEmpty()) return;
 
         for (var fee : fees) {
             var items = itemRepo.findByCalculatedFeeCalculatedFeeIdOrderByDetailId(fee.getCalculatedFeeId());
-            if (items.stream().anyMatch(i -> (sharedReserved && ITEM_SHARED.equals(i.getItemName()))
-                    || (rooms.contains(fee.getRoom().getRoomId())
-                        && (ITEM_ELECTRIC.equals(i.getItemName()) || ITEM_WATER.equals(i.getItemName()))))) {
+            if (items.stream().anyMatch(i -> sharedReserved.contains(i.getItemName())
+                    || (METER_ITEMS.contains(i.getItemName()) && rooms.contains(fee.getRoom().getRoomId())))) {
                 throw new BusinessException(HttpStatus.CONFLICT,
                         "Điện nước đã có trong kỳ " + otherMonth + " đã duyệt. Hãy đối chiếu và tính lại trước khi duyệt");
             }
@@ -1477,7 +1539,7 @@ public class BillingService {
 
     public static String itemPeriod(MonthlyBillingPeriod period, String name) {
         YearMonth month = YearMonth.parse(period.getMonthYear());
-        return (ITEM_ELECTRIC.equals(name) || ITEM_WATER.equals(name) || ITEM_SHARED.equals(name)
+        return (METER_ITEMS.contains(name) || SHARED_ITEMS.contains(name)
                 ? period.getRentBillingMode().utilityMonth(month) : month).format(MONTH_LABEL);
     }
 

@@ -12,6 +12,9 @@ import org.hibernate.annotations.DynamicInsert;
 @Table(name = "operating_expenses")
 public class OperatingExpense {
 
+    public static final String CATEGORY_ELECTRIC_POOL = "Điện công tơ tổng";
+    public static final String CATEGORY_WATER_POOL = "Nước công tơ tổng";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "expense_id")

@@ -70,7 +70,7 @@ public class BillingController {
 
     @PostMapping("/periods/{id}/calculate")
     public ApiResponse<CalculationResult> calculate(@PathVariable Integer id,
-                                                    @RequestParam(defaultValue = "PER_RESIDENT") SharedAllocation sharedAllocation,
+                                                    @RequestParam(required = false) SharedAllocation sharedAllocation,
                                                     @AuthenticationPrincipal AuthUser user, HttpServletRequest http) {
         return ApiResponse.ok(service.calculate(id, actor(user), http.getRemoteAddr(), sharedAllocation));
     }
