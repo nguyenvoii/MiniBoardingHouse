@@ -106,7 +106,7 @@ public class PeopleLookupService {
                     tenant.getPhoneNumber(), tenant.getIdentityNumber(), OccupancyService.tempResidenceStatus(
                             contract.getTempResidenceRegisteredOn(), contract.getTempResidenceExempt()),
                     ContractLifecycle.PRE_EFFECTIVE.contains(contract.getStatus()),
-                    List.copyOf(holderPlates.getOrDefault(tenant.getTenantId(), List.of()))));
+                    List.copyOf(holderPlates.getOrDefault(tenant.getTenantId(), List.of())), contract.getContractId()));
         }
         for (RoomResident resident : residents) {
             Room room = resident.getRoom();
@@ -114,12 +114,12 @@ public class PeopleLookupService {
                     resident.getStartDate(), resident.getPhoneNumber(), resident.getIdentityNumber(),
                     OccupancyService.tempResidenceStatus(resident.getTempResidenceRegisteredOn(),
                             resident.getTempResidenceExempt()), false,
-                    List.copyOf(residentPlates.getOrDefault(resident.getResidentId(), List.of()))));
+                    List.copyOf(residentPlates.getOrDefault(resident.getResidentId(), List.of())), null));
         }
         for (ShortStayGuest guest : guests) {
             Room room = guest.getRoom();
             rows.add(new PersonRow(SHORT_STAY, guest.getFullName(), room.getRoomCode(), room.getRoomId(),
-                    guest.getArrivalDate(), guest.getPhoneNumber(), guest.getIdentityNumber(), null, false, List.of()));
+                    guest.getArrivalDate(), guest.getPhoneNumber(), guest.getIdentityNumber(), null, false, List.of(), null));
         }
 
         String keyword = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
@@ -213,6 +213,6 @@ public class PeopleLookupService {
             id = "*".repeat(visibleFrom) + id.substring(visibleFrom);
         }
         return new PersonRow(row.kind(), row.fullName(), row.roomCode(), row.roomId(), row.since(), row.phone(), id,
-                row.tempResidenceStatus(), row.livingNoBilling(), row.plates());
+                row.tempResidenceStatus(), row.livingNoBilling(), row.plates(), row.contractId());
     }
 }

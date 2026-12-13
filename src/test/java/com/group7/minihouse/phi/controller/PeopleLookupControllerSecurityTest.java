@@ -137,6 +137,6 @@ class PeopleLookupControllerSecurityTest {
 
     private static PersonRow person() {
         return new PersonRow("HOLDER", "Nguyễn An", "P101", 11, null, null, "079123456789",
-                "PENDING", false, List.of());
+                "PENDING", false, List.of(), null);
     }
 }

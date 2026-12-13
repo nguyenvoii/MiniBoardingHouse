@@ -80,13 +80,16 @@ class PeopleLookupServiceTest {
 
     @Test
     void holderWithMovedInIsListedBeforeActive() {
+        // người đứng tên mang contractId để giao diện mở đúng hợp đồng chờ hoàn tất
         RentalContract contract = contract("DRAFT");
         contract.setMovedInOn(today.minusDays(3));
+        contract.setContractId(77);
         when(contracts.getResultList()).thenReturn(List.of(contract));
 
         PersonRow row = service.search(1, null, false).get(0);
 
         assertEquals("HOLDER", row.kind());
+        assertEquals(77, row.contractId());
         assertEquals(today.minusDays(3), row.since());
         assertTrue(row.livingNoBilling());
         assertEquals("PENDING", row.tempResidenceStatus());
