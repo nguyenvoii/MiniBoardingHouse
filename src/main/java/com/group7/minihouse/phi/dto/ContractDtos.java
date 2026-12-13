@@ -105,7 +105,8 @@ public final class ContractDtos {
                                    ChangeRequestResponse openChangeRequest,
                                    BigDecimal electricUnitPrice, BigDecimal waterUnitPrice,
                                    Integer rentIncreaseNoticeDays, Integer handoverElectricMeter,
-                                   Integer handoverWaterMeter) {}
+                                   Integer handoverWaterMeter, String electricMode, String waterMode,
+                                   BigDecimal waterFixedPrice, LocalDate movedInOn) {}
 
     public record AdjustmentResponse(Integer adjustmentId, String adjustmentType, String oldValue,
                                      String newValue, Integer adjustedBy, LocalDateTime adjustedAt) {}

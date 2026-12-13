@@ -39,6 +39,7 @@ import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.export.TableExporter;
 import com.group7.minihouse.shared.storage.FileStorage;
 import com.group7.minihouse.shared.util.DepositLedger;
+import com.group7.minihouse.shared.util.UtilityModes;
 import com.group7.minihouse.toan.dto.MeterDtos.MoveOutRequest;
 import com.group7.minihouse.toan.service.MeterReadingService;
 import jakarta.persistence.EntityManager;
@@ -180,6 +181,10 @@ public class ContractService {
         c.setPaymentCycleMonths(cycle);
         c.setPaymentDueDay(dueDay);
         c.setPaymentMethod(checkedPaymentMethod(req.paymentMethod()));
+        UtilityModes.Modes modes = UtilityModes.resolve(room);
+        c.setElectricMode(modes.electric());
+        c.setWaterMode(modes.water());
+        c.setWaterFixedPrice(modes.waterFixedPrice());
         // Đơn giá điện nước: lấy giá người dùng nhập, không có thì chụp lại bảng giá hiện hành của khu vào hợp đồng.
         ServiceRatePlan plan = ratePlanOn(req.startDate());
         c.setElectricUnitPrice(checkedUnitPrice(req.electricUnitPrice() != null ? req.electricUnitPrice()
@@ -1136,7 +1141,8 @@ public class ContractService {
                 c.getDepositRefundConditions(),
                 c.getDigitalSignatureUrl(), c.getPdfContractUrl(), c.getStatus(), c.getCreatedAt(),
                 version, signatures, open, c.getElectricUnitPrice(), c.getWaterUnitPrice(),
-                c.getRentIncreaseNoticeDays(), c.getHandoverElectricMeter(), c.getHandoverWaterMeter());
+                c.getRentIncreaseNoticeDays(), c.getHandoverElectricMeter(), c.getHandoverWaterMeter(),
+                c.getElectricMode(), c.getWaterMode(), c.getWaterFixedPrice(), c.getMovedInOn());
     }
 
     static AdjustmentResponse toResponse(ContractAdjustment a) {

@@ -2,6 +2,7 @@ package com.group7.minihouse.phi.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -14,6 +15,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.group7.minihouse.chi.repository.PropertyRepository;
+import com.group7.minihouse.chi.repository.RoomRepository;
 import com.group7.minihouse.phi.dto.ContractDtos.AdjustRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractResponse;
 import com.group7.minihouse.phi.dto.ContractDtos.ContractSearch;
@@ -21,6 +24,7 @@ import com.group7.minihouse.phi.dto.ContractDtos.CreateContractRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.PricingRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TerminateRequest;
 import com.group7.minihouse.phi.dto.ContractDtos.TransferRequest;
+import com.group7.minihouse.phi.dto.UtilityConfigDtos.RoomConfigRequest;
 import com.group7.minihouse.phi.repository.ContractAddendumRepository;
 import com.group7.minihouse.phi.repository.ContractAdjustmentRepository;
 import com.group7.minihouse.phi.repository.ContractChangeRequestRepository;
@@ -285,6 +289,57 @@ class ContractServiceTest {
         ArgumentCaptor<RentalContract> saved = ArgumentCaptor.forClass(RentalContract.class);
         verify(repo).save(saved.capture());
         assertNotNull(saved.getValue().getCreatedAt());
+    }
+
+    @Test
+    void contractSnapshotsRoomModes() {
+        room.getProperty().setElectricMode("SHARED");
+        room.getProperty().setWaterMode("PER_PERSON");
+        room.getProperty().setWaterFixedPrice(new BigDecimal("45000"));
+        room.setElectricMode("BY_METER");
+        room.setWaterMode("FIXED_ROOM");
+        room.setWaterFixedPrice(new BigDecimal("90000"));
+
+        ContractResponse response = service.create(req(LocalDate.of(2026, 3, 1), LocalDate.of(2027, 3, 1)), 5, "ip");
+
+        ArgumentCaptor<RentalContract> saved = ArgumentCaptor.forClass(RentalContract.class);
+        verify(repo).save(saved.capture());
+        assertEquals("BY_METER", saved.getValue().getElectricMode());
+        assertEquals("FIXED_ROOM", saved.getValue().getWaterMode());
+        assertEquals(new BigDecimal("90000"), saved.getValue().getWaterFixedPrice());
+        assertEquals("BY_METER", response.electricMode());
+        assertEquals("FIXED_ROOM", response.waterMode());
+        assertEquals(new BigDecimal("90000"), response.waterFixedPrice());
+        assertNull(response.movedInOn());
+    }
+
+    @Test
+    void changingRoomConfigAfterwardDoesNotTouchContract() {
+        room.getProperty().setElectricMode("SHARED");
+        room.getProperty().setWaterMode("PER_PERSON");
+        room.getProperty().setWaterFixedPrice(new BigDecimal("45000"));
+        service.create(req(LocalDate.of(2026, 3, 1), LocalDate.of(2027, 3, 1)), 5, "ip");
+        ArgumentCaptor<RentalContract> saved = ArgumentCaptor.forClass(RentalContract.class);
+        verify(repo).save(saved.capture());
+        RentalContract contract = saved.getValue();
+        LocalDate movedIn = LocalDate.of(2026, 3, 1);
+        contract.setMovedInOn(movedIn);
+        when(repo.findById(100)).thenReturn(Optional.of(contract));
+
+        RoomRepository rooms = mock(RoomRepository.class);
+        when(rooms.findById(1)).thenReturn(Optional.of(room));
+        var configService = new UtilityConfigService(mock(PropertyRepository.class), rooms, activityLogService);
+        configService.updateRoom(1, new RoomConfigRequest("BY_METER", "FIXED_ROOM", new BigDecimal("90000")), 5, "ip");
+
+        assertEquals("FIXED_ROOM", room.getWaterMode());
+        assertEquals("SHARED", contract.getElectricMode());
+        assertEquals("PER_PERSON", contract.getWaterMode());
+        assertEquals(new BigDecimal("45000"), contract.getWaterFixedPrice());
+        ContractResponse response = service.detail(100).contract();
+        assertEquals("SHARED", response.electricMode());
+        assertEquals("PER_PERSON", response.waterMode());
+        assertEquals(new BigDecimal("45000"), response.waterFixedPrice());
+        assertEquals(movedIn, response.movedInOn());
     }
 
     @Test

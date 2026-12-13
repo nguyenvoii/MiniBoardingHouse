@@ -1,9 +1,11 @@
 package com.group7.minihouse.toan.service;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -249,6 +251,12 @@ public class ServiceRateService {
         if (r.propertyId() == null || r.serviceName() == null || r.serviceName().isBlank()
                 || r.chargeType() == null || r.unitPrice() == null) {
             throw bad("Cần propertyId, serviceName, chargeType, unitPrice");
+        }
+        String normalized = Normalizer.normalize(r.serviceName().strip().toLowerCase(Locale.ROOT), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "").replace('đ', 'd');
+        if ("dien".equals(normalized) || "nuoc".equals(normalized)) {
+            throw new BusinessException(HttpStatus.CONFLICT,
+                    "Điện và nước tính theo cấu hình điện nước của khu, không đặt thành dịch vụ");
         }
         if (!CHARGE_TYPES.contains(r.chargeType().toUpperCase())) {
             throw bad("chargeType phải thuộc " + CHARGE_TYPES);
