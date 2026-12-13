@@ -16,50 +16,63 @@ export function logo(size = 32): HTMLElement {
 
 interface NavItem { href: string; label: string; icon: IconName; roles?: Role[]; badge?: boolean }
 const TOP: NavItem = { href: '#/', label: 'Tổng quan', icon: 'dash', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] };
+// Menu chính theo việc chủ trọ làm hằng ngày; trang ít dùng gom vào "Nâng cao" (không xóa trang nào, URL giữ nguyên).
 const GROUPS: Array<{ title: string; open: boolean; items: NavItem[] }> = [
   {
-    title: 'Chốt tháng',
+    title: 'Phòng trọ',
+    open: true,
+    items: [
+      { href: '#/rooms', label: 'Phòng', icon: 'bed', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/quick-checkin', label: 'Nhập nhanh', icon: 'plus', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/checkin', label: 'Nhận khách', icon: 'key', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/contracts', label: 'Hợp đồng', icon: 'file', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/checkout', label: 'Trả phòng', icon: 'logout', roles: ['LANDLORD', 'MANAGER'] },
+    ],
+  },
+  {
+    title: 'Người ở và xe',
+    open: true,
+    items: [
+      { href: '#/people', label: 'Đang ở và xe', icon: 'users', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
+      { href: '#/tenants', label: 'Khách hàng', icon: 'users', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/short-stays', label: 'Khách lưu trú', icon: 'users', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
+    ],
+  },
+  {
+    title: 'Điện nước và dịch vụ',
     open: true,
     items: [
       { href: '#/meters', label: 'Chỉ số điện nước', icon: 'water', roles: ['LANDLORD', 'MANAGER', 'METER_READER'] },
       { href: '#/billing', label: 'Tính tiền tháng', icon: 'calc', roles: ['LANDLORD', 'MANAGER'] },
+    ],
+  },
+  {
+    title: 'Hóa đơn và thu tiền',
+    open: true,
+    items: [
       { href: '#/invoices', label: 'Hóa đơn', icon: 'receipt', roles: ['LANDLORD', 'MANAGER', 'CASHIER'], badge: true },
       { href: '#/payments', label: 'Thanh toán', icon: 'wallet', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
       { href: '#/debts', label: 'Công nợ', icon: 'alert', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
     ],
   },
   {
-    title: 'Quản lý',
+    title: 'Cài đặt',
     open: true,
     items: [
-      { href: '#/checkin', label: 'Nhận khách', icon: 'key', roles: ['LANDLORD', 'MANAGER'] },
-      { href: '#/quick-checkin', label: 'Nhập nhanh', icon: 'plus', roles: ['LANDLORD', 'MANAGER'] },
-      { href: '#/contracts', label: 'Hợp đồng', icon: 'file', roles: ['LANDLORD', 'MANAGER'] },
-      { href: '#/checkout', label: 'Trả phòng', icon: 'logout', roles: ['LANDLORD', 'MANAGER'] },
-      { href: '#/short-stays', label: 'Khách lưu trú', icon: 'users', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
-      { href: '#/rooms', label: 'Phòng', icon: 'bed', roles: ['LANDLORD', 'MANAGER'] },
-      { href: '#/people', label: 'Người ở và xe', icon: 'users', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
-      { href: '#/tenants', label: 'Khách hàng', icon: 'users', roles: ['LANDLORD', 'MANAGER'] },
-      { href: '#/maintenance', label: 'Sửa chữa', icon: 'wrench', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/settings', label: 'Cài đặt', icon: 'settings', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/staff', label: 'Nhân viên', icon: 'user', roles: ['LANDLORD', 'MANAGER'] },
+      { href: '#/profile', label: 'Tài khoản của tôi', icon: 'key' },
     ],
   },
   {
-    title: 'Báo cáo',
+    title: 'Nâng cao',
     open: false,
     items: [
+      { href: '#/maintenance', label: 'Sửa chữa', icon: 'wrench', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/reports', label: 'Doanh thu và chi phí', icon: 'chart', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/expenses', label: 'Chi phí vận hành', icon: 'banknote', roles: ['LANDLORD', 'MANAGER'] },
-    ],
-  },
-  {
-    title: 'Hệ thống',
-    open: false,
-    items: [
-      { href: '#/staff', label: 'Nhân viên', icon: 'user', roles: ['LANDLORD', 'MANAGER'] },
-      { href: '#/settings', label: 'Cài đặt', icon: 'settings', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/activity', label: 'Nhật ký thao tác', icon: 'history', roles: ['LANDLORD'] },
       { href: '#/status', label: 'Trạng thái server', icon: 'zap', roles: ['LANDLORD'] },
-      { href: '#/profile', label: 'Tài khoản của tôi', icon: 'key' },
     ],
   },
 ];

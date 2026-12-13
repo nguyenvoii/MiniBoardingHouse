@@ -2,7 +2,7 @@
 -- MINIBOARDINGHOUSE - FILE SQL CHUẨN (GỘP): TẠO DATABASE + BẢNG + NÂNG CẤP + DỮ LIỆU
 -- Nhóm 7. Chạy MỘT file này là đủ (SSMS bấm F5, hoặc: sqlcmd -S localhost -E -C -f 65001 -I -i minihouse-full.sql).
 --   Phần 1:  tạo database MiniBoardingHouseDB và toàn bộ bảng (nội dung group-7.sql)
---   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 33 (chạy lại an toàn)
+--   Phần 1B: nâng cấp database đã tạo từ bản cũ: patch 01 đến 34 (chạy lại an toàn)
 --   Phần 2:  dữ liệu nền: vai trò, quyền, tài khoản admin, nhóm sự cố (nội dung seed.sql)
 --   Phần 3:  bộ dữ liệu giả định dày để test (nội dung sample-data-test.sql), CHỈ nạp khi database còn trống
 -- Chạy lại nhiều lần vẫn an toàn: có bảng rồi thì bỏ qua phần tạo bảng, seed không nhân đôi, dữ liệu test không nạp lại.
@@ -116,6 +116,13 @@ CREATE TABLE [properties] (
     [rent_billing_mode] VARCHAR(10) NOT NULL CONSTRAINT DF_properties_rent_billing_mode DEFAULT 'ARREARS'
         CONSTRAINT CK_properties_rent_billing_mode CHECK ([rent_billing_mode] IN ('ARREARS','ADVANCE')),
     [refund_unused_rent] BIT NOT NULL CONSTRAINT DF_properties_refund_unused_rent DEFAULT 1,
+    [electric_mode] VARCHAR(12) NOT NULL CONSTRAINT DF_properties_electric_mode DEFAULT 'BY_METER'
+        CONSTRAINT CK_properties_electric_mode CHECK ([electric_mode] IN ('BY_METER','SHARED')),
+    [water_mode] VARCHAR(12) NOT NULL CONSTRAINT DF_properties_water_mode DEFAULT 'BY_METER'
+        CONSTRAINT CK_properties_water_mode CHECK ([water_mode] IN ('BY_METER','FIXED_ROOM','PER_PERSON','SHARED')),
+    [water_fixed_price] DECIMAL(18,2) NULL,
+    [shared_allocation] VARCHAR(12) NOT NULL CONSTRAINT DF_properties_shared_allocation DEFAULT 'PER_RESIDENT'
+        CONSTRAINT CK_properties_shared_allocation CHECK ([shared_allocation] IN ('PER_RESIDENT','PER_ROOM')),
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE()
 );
 
@@ -140,6 +147,9 @@ CREATE TABLE [rooms] (
     [deposit_amount] DECIMAL(18,2) NOT NULL,
     [initial_electric_meter] INT NOT NULL DEFAULT 0,
     [initial_water_meter] INT NOT NULL DEFAULT 0,
+    [electric_mode] VARCHAR(12) NULL CONSTRAINT CK_rooms_electric_mode CHECK ([electric_mode] IN ('BY_METER','SHARED')),
+    [water_mode] VARCHAR(12) NULL CONSTRAINT CK_rooms_water_mode CHECK ([water_mode] IN ('BY_METER','FIXED_ROOM','PER_PERSON','SHARED')),
+    [water_fixed_price] DECIMAL(18,2) NULL,
     [status] NVARCHAR(30) NOT NULL DEFAULT 'VACANT' 
         CONSTRAINT CK_rooms_status CHECK ([status] IN ('VACANT', 'RENTED', 'REPAIRING', 'CLEANING', 'SUSPENDED')),
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
@@ -295,6 +305,12 @@ CREATE TABLE [rental_contracts] (
     [water_terms] NVARCHAR(255) NULL,
     [electric_unit_price] DECIMAL(18,2) NULL, -- trống = dùng bảng giá của khu
     [water_unit_price] DECIMAL(18,2) NULL,
+    [moved_in_on] DATE NULL, -- ngày khách thực tế vào ở (khác handover_date là ngày lập biên bản bàn giao)
+    [electric_mode] VARCHAR(12) NOT NULL CONSTRAINT DF_rental_contracts_electric_mode DEFAULT 'BY_METER'
+        CONSTRAINT CK_rental_contracts_electric_mode CHECK ([electric_mode] IN ('BY_METER','SHARED')),
+    [water_mode] VARCHAR(12) NOT NULL CONSTRAINT DF_rental_contracts_water_mode DEFAULT 'BY_METER'
+        CONSTRAINT CK_rental_contracts_water_mode CHECK ([water_mode] IN ('BY_METER','FIXED_ROOM','PER_PERSON','SHARED')),
+    [water_fixed_price] DECIMAL(18,2) NULL,
     [rent_increase_notice_days] INT NOT NULL CONSTRAINT DF_rental_contracts_notice_days DEFAULT 30,
     [handover_electric_meter] INT NULL,
     [handover_water_meter] INT NULL,
@@ -826,6 +842,8 @@ CREATE TABLE [tenant_vehicles] (
     [vehicle_id] INT IDENTITY(1,1) PRIMARY KEY,
     [tenant_id] INT NOT NULL FOREIGN KEY REFERENCES [tenants]([tenant_id]) ON DELETE CASCADE,
     [license_plate] VARCHAR(20) NOT NULL,
+    [plate_normalized] VARCHAR(20) NULL, -- chữ hoa, chỉ chữ và số; duy nhất khi có giá trị
+    [resident_id] INT NULL, -- xe của người ở cùng (tenant_id vẫn là người đứng tên hợp đồng)
     [vehicle_type] NVARCHAR(20) NOT NULL CHECK ([vehicle_type] IN ('MOTORBIKE', 'BICYCLE', 'ELECTRIC_BIKE', 'CAR', 'OTHER')),
     [brand] NVARCHAR(50) NULL,
     [color] NVARCHAR(30) NULL,
@@ -833,6 +851,8 @@ CREATE TABLE [tenant_vehicles] (
     [created_at] DATETIME2 NOT NULL DEFAULT GETDATE(),
     CONSTRAINT [UQ_vehicle_plate] UNIQUE([license_plate])
 );
+ALTER TABLE [tenant_vehicles] ADD CONSTRAINT [FK_tenant_vehicles_resident]
+    FOREIGN KEY ([resident_id]) REFERENCES [room_residents]([resident_id]);
 
 -- 50. Danh mục nhóm sự cố & nhóm thiết bị (Usecase 113)
 CREATE TABLE [incident_categories] (
@@ -1010,6 +1030,7 @@ CREATE UNIQUE INDEX UX_users_phone ON [users] ([phone_number]) WHERE [phone_numb
 CREATE UNIQUE INDEX UX_payment_transactions_code ON [payment_transactions] ([transaction_code]) WHERE [transaction_code] IS NOT NULL;
 CREATE UNIQUE INDEX UX_fee_item_source_request ON [fee_item_details] ([source_request_id]) WHERE [source_request_id] IS NOT NULL;
 CREATE UNIQUE INDEX UX_fee_item_source_charge ON [fee_item_details] ([source_charge_id]) WHERE [source_charge_id] IS NOT NULL;
+CREATE UNIQUE INDEX UX_tenant_vehicles_plate_norm ON [tenant_vehicles] ([plate_normalized]) WHERE [plate_normalized] IS NOT NULL;
 CREATE INDEX IX_contract_charges_contract ON [contract_charges] ([contract_id], [status], [charge_id]);
 -- Mỗi phòng chỉ có một hợp đồng đang chiếm phòng.
 CREATE UNIQUE INDEX UX_rental_contracts_room_occupying
@@ -1079,7 +1100,7 @@ SET NOEXEC OFF;
 GO
 
 -- ============================================================================
--- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 33), mỗi patch chạy lại an toàn
+-- PHẦN 1B: NÂNG CẤP DATABASE CŨ (patch 01 đến 34), mỗi patch chạy lại an toàn
 -- ============================================================================
 
 -- ---- patch_01_users_unique.sql
@@ -2306,6 +2327,118 @@ END CATCH;
 GO
 GO
 
+-- ---- patch_34_utility_modes_moved_in_plate.sql
+-- Cách tính điện nước theo khu/phòng, hợp đồng chụp lại cách tính, ngày vào ở thực tế, biển số chuẩn hóa, xe của người ở cùng.
+-- Chạy lại an toàn nhiều lần. Hợp đồng đã có nhận 'BY_METER' nên số tiền phải thu không đổi.
+-- Biển số trùng sau chuẩn hóa: patch DỪNG và liệt kê cặp trùng, không tự gộp. Dịch vụ tên Điện/Nước chỉ được liệt kê.
+SET XACT_ABORT ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    -- Hợp đồng: ngày vào ở thực tế (khác handover_date là ngày lập biên bản bàn giao) và cách tính điện nước đã thỏa thuận
+    IF COL_LENGTH(N'dbo.rental_contracts', N'moved_in_on') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD moved_in_on DATE NULL;
+    IF COL_LENGTH(N'dbo.rental_contracts', N'electric_mode') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD electric_mode VARCHAR(12) NOT NULL
+            CONSTRAINT DF_rental_contracts_electric_mode DEFAULT 'BY_METER'
+            CONSTRAINT CK_rental_contracts_electric_mode CHECK (electric_mode IN ('BY_METER','SHARED'));
+    IF COL_LENGTH(N'dbo.rental_contracts', N'water_mode') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD water_mode VARCHAR(12) NOT NULL
+            CONSTRAINT DF_rental_contracts_water_mode DEFAULT 'BY_METER'
+            CONSTRAINT CK_rental_contracts_water_mode CHECK (water_mode IN ('BY_METER','FIXED_ROOM','PER_PERSON','SHARED'));
+    IF COL_LENGTH(N'dbo.rental_contracts', N'water_fixed_price') IS NULL
+        ALTER TABLE dbo.rental_contracts ADD water_fixed_price DECIMAL(18,2) NULL;
+
+    -- Khu trọ: cách tính mặc định + cách chia công tơ tổng
+    IF COL_LENGTH(N'dbo.properties', N'electric_mode') IS NULL
+        ALTER TABLE dbo.properties ADD electric_mode VARCHAR(12) NOT NULL
+            CONSTRAINT DF_properties_electric_mode DEFAULT 'BY_METER'
+            CONSTRAINT CK_properties_electric_mode CHECK (electric_mode IN ('BY_METER','SHARED'));
+    IF COL_LENGTH(N'dbo.properties', N'water_mode') IS NULL
+        ALTER TABLE dbo.properties ADD water_mode VARCHAR(12) NOT NULL
+            CONSTRAINT DF_properties_water_mode DEFAULT 'BY_METER'
+            CONSTRAINT CK_properties_water_mode CHECK (water_mode IN ('BY_METER','FIXED_ROOM','PER_PERSON','SHARED'));
+    IF COL_LENGTH(N'dbo.properties', N'water_fixed_price') IS NULL
+        ALTER TABLE dbo.properties ADD water_fixed_price DECIMAL(18,2) NULL;
+    IF COL_LENGTH(N'dbo.properties', N'shared_allocation') IS NULL
+        ALTER TABLE dbo.properties ADD shared_allocation VARCHAR(12) NOT NULL
+            CONSTRAINT DF_properties_shared_allocation DEFAULT 'PER_RESIDENT'
+            CONSTRAINT CK_properties_shared_allocation CHECK (shared_allocation IN ('PER_RESIDENT','PER_ROOM'));
+
+    -- Phòng: để trống = theo khu
+    IF COL_LENGTH(N'dbo.rooms', N'electric_mode') IS NULL
+        ALTER TABLE dbo.rooms ADD electric_mode VARCHAR(12) NULL
+            CONSTRAINT CK_rooms_electric_mode CHECK (electric_mode IN ('BY_METER','SHARED'));
+    IF COL_LENGTH(N'dbo.rooms', N'water_mode') IS NULL
+        ALTER TABLE dbo.rooms ADD water_mode VARCHAR(12) NULL
+            CONSTRAINT CK_rooms_water_mode CHECK (water_mode IN ('BY_METER','FIXED_ROOM','PER_PERSON','SHARED'));
+    IF COL_LENGTH(N'dbo.rooms', N'water_fixed_price') IS NULL
+        ALTER TABLE dbo.rooms ADD water_fixed_price DECIMAL(18,2) NULL;
+
+    -- Xe: biển số chuẩn hóa (chữ hoa, chỉ chữ và số) và xe của người ở cùng (tenant_id vẫn là người đứng tên hợp đồng)
+    IF COL_LENGTH(N'dbo.tenant_vehicles', N'plate_normalized') IS NULL
+        ALTER TABLE dbo.tenant_vehicles ADD plate_normalized VARCHAR(20) NULL;
+    IF COL_LENGTH(N'dbo.tenant_vehicles', N'resident_id') IS NULL
+        ALTER TABLE dbo.tenant_vehicles ADD resident_id INT NULL
+            CONSTRAINT FK_tenant_vehicles_resident FOREIGN KEY REFERENCES dbo.room_residents(resident_id);
+
+    -- Câu lệnh dùng cột mới phải chạy qua EXEC (cột chưa có lúc biên dịch cả lô)
+    EXEC(N'
+        UPDATE v SET plate_normalized = x.p
+        FROM dbo.tenant_vehicles v
+        CROSS APPLY (
+            SELECT (SELECT UPPER(SUBSTRING(v.license_plate, n.n, 1))
+                    FROM (VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12),(13),(14),(15),(16),(17),(18),(19),(20)) n(n)
+                    WHERE n.n <= LEN(v.license_plate)
+                      AND SUBSTRING(v.license_plate, n.n, 1) COLLATE Latin1_General_BIN2 LIKE ''[A-Za-z0-9]''
+                    ORDER BY n.n FOR XML PATH('''')) AS p
+        ) x
+        WHERE v.plate_normalized IS NULL;');
+
+    IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.tenant_vehicles') AND name = N'UX_tenant_vehicles_plate_norm')
+        PRINT N'Chi muc bien so chuan hoa da co.';
+    ELSE
+    BEGIN
+        EXEC(N'
+            IF EXISTS (SELECT 1 FROM dbo.tenant_vehicles WHERE plate_normalized IS NOT NULL
+                       GROUP BY plate_normalized HAVING COUNT(*) > 1)
+            BEGIN
+                SELECT v.vehicle_id, v.tenant_id, v.license_plate, v.plate_normalized, v.is_active
+                FROM dbo.tenant_vehicles v
+                WHERE v.plate_normalized IN (SELECT plate_normalized FROM dbo.tenant_vehicles
+                                             WHERE plate_normalized IS NOT NULL GROUP BY plate_normalized HAVING COUNT(*) > 1)
+                ORDER BY v.plate_normalized, v.vehicle_id;
+                THROW 51034, N''Co bien so trung nhau sau khi chuan hoa (xem danh sach o tren). Xu ly tay roi chay lai patch.'', 1;
+            END
+            CREATE UNIQUE INDEX UX_tenant_vehicles_plate_norm ON dbo.tenant_vehicles(plate_normalized)
+                WHERE plate_normalized IS NOT NULL;');
+    END
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+    THROW;
+END CATCH
+GO
+
+-- Chỉ liệt kê, KHÔNG sửa: dịch vụ đặt tên Điện/Nước. Hợp đồng cũ vẫn tính 'theo công tơ', dịch vụ này vẫn tính như trước.
+SELECT property_id, rate_id, service_name, charge_type, unit_price, is_active
+FROM dbo.property_service_rates
+WHERE LTRIM(RTRIM(service_name)) COLLATE Vietnamese_CI_AI IN (N'Điện', N'Dien', N'Nước', N'Nuoc')
+ORDER BY property_id, rate_id;
+GO
+GO
+
 -- ############################################################################
 -- PHẦN 2: DỮ LIỆU NỀN
 -- ############################################################################
@@ -2403,7 +2536,7 @@ GO
 
 -- ============================================================================
 -- DỮ LIỆU GIẢ ĐỊNH DÀY ĐỂ TEST (tự sinh bằng db/tools/gen_sample_data.py, đừng sửa tay).
--- Chạy SAU group-7.sql, patch 01 đến 33 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
+-- Chạy SAU group-7.sql, patch 01 đến 34 và seed.sql, trên DATABASE TRỐNG (chưa có khu trọ, khách, hợp đồng): nếu đã có dữ liệu thì tự bỏ qua.
 -- Mốc thời gian: hôm nay là 27/11/2026, hóa đơn từ tháng 06 đến 11/2026.
 --
 -- 2 khu trọ: Hoa Sen (24 phòng, 3 tầng) và Bình Minh (12 phòng, 2 tầng). 36 phòng, 46 khách, 36 hợp đồng
@@ -5605,6 +5738,51 @@ BEGIN
         + N'Đăng ký tạm trú: bên thuê tự đăng ký tạm trú với cơ quan công an nơi ở theo Luật Cư trú trong thời hạn 30 ngày kể từ ngày đến ở và báo lại cho bên cho thuê khi đã đăng ký. Bạn bè, người thân ở ngắn hạn dưới 30 ngày phải được báo cho bên cho thuê để thông báo lưu trú.'
     WHERE is_default = 1
         AND terms_content COLLATE Latin1_General_100_CI_AS NOT LIKE N'%đăng ký tạm trú%';
+    -- bổ sung theo góp ý thầy 12/12 (xem db/tools/sample_tro12_overlay.sql)
+    -- Bổ sung theo góp ý thầy 12/12 cho khu Bình Minh (12 phòng, 2 tầng): đủ các cách tính điện nước, xe của người ở cùng,
+    -- quỹ công tơ tổng tháng 12 và thông tin bên cho thuê để lập hợp đồng / nhập nhanh được ngay.
+    -- B104 và B206 để trống: dùng để làm "Nhập nhanh người vào ở" trực tiếp khi demo.
+    DECLARE @bm INT = (SELECT [property_id] FROM [properties] WHERE [property_name] = N'Khu trọ Bình Minh');
+    DECLARE @adm INT = (SELECT [user_id] FROM [users] WHERE [email] = 'admin@minihouse.local');
+
+    -- thông tin bên cho thuê và nội quy (hợp đồng đòi đủ mới lập được)
+    UPDATE [properties] SET [landlord_name] = N'Nguyễn Văn Chủ', [landlord_address] = N'18 đường số 9, phường Linh Trung, TP. Thủ Đức, TP.HCM',
+           [landlord_identity_number] = '079100000001', [landlord_phone] = '0900000000',
+           [house_rules] = N'Giữ yên lặng sau 22 giờ. Không nuôi thú cưng. Giữ vệ sinh khu vực chung.'
+    WHERE [landlord_name] IS NULL;
+
+    -- biển số chuẩn hóa cho xe đã có (cùng cách chuẩn hóa của ứng dụng: chỉ chữ và số, viết hoa)
+    UPDATE [tenant_vehicles] SET [plate_normalized] = UPPER(REPLACE(REPLACE(REPLACE([license_plate], '-', ''), '.', ''), ' ', ''))
+    WHERE [plate_normalized] IS NULL;
+
+    -- cách tính điện nước đã thỏa thuận trong hợp đồng đang hiệu lực (khu Bình Minh)
+    UPDATE c SET [water_mode] = 'FIXED_ROOM', [water_fixed_price] = 80000          -- B102: nước cố định theo phòng
+    FROM [rental_contracts] c JOIN [rooms] r ON r.[room_id] = c.[room_id]
+    WHERE r.[property_id] = @bm AND r.[room_code] = 'B102' AND c.[status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
+    UPDATE c SET [water_mode] = 'PER_PERSON', [water_fixed_price] = 50000          -- B103: nước cố định theo người (2 người, 2 xe)
+    FROM [rental_contracts] c JOIN [rooms] r ON r.[room_id] = c.[room_id]
+    WHERE r.[property_id] = @bm AND r.[room_code] = 'B103' AND c.[status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
+    UPDATE c SET [water_mode] = 'SHARED'                                          -- B105, B106: nước chia theo công tơ tổng
+    FROM [rental_contracts] c JOIN [rooms] r ON r.[room_id] = c.[room_id]
+    WHERE r.[property_id] = @bm AND r.[room_code] IN ('B105', 'B106') AND c.[status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
+    UPDATE c SET [electric_mode] = 'SHARED'                                       -- B201: điện chia theo công tơ tổng
+    FROM [rental_contracts] c JOIN [rooms] r ON r.[room_id] = c.[room_id]
+    WHERE r.[property_id] = @bm AND r.[room_code] = 'B201' AND c.[status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
+    UPDATE c SET [electric_mode] = 'SHARED', [water_mode] = 'SHARED'              -- B204: không có công tơ riêng nào
+    FROM [rental_contracts] c JOIN [rooms] r ON r.[room_id] = c.[room_id]
+    WHERE r.[property_id] = @bm AND r.[room_code] = 'B204' AND c.[status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED');
+
+    -- quỹ công tơ tổng tháng 12 (chia theo số người ở, mặc định của khu)
+    INSERT INTO [operating_expenses] ([property_id], [expense_category], [description], [amount], [expense_date], [recorded_by])
+    VALUES (@bm, N'Nước công tơ tổng', N'Hóa đơn nước tổng tháng 12', 600000, '2026-12-05', @adm),
+           (@bm, N'Điện công tơ tổng', N'Hóa đơn điện của công tơ tổng tháng 12', 900000, '2026-12-05', @adm);
+
+    -- xe của người ở cùng: biển thứ hai của B103 là xe của người ở cùng phòng
+    UPDATE v SET [resident_id] = (SELECT TOP 1 x.[resident_id] FROM [room_residents] x WHERE x.[room_id] = r.[room_id] AND x.[is_active] = 1 ORDER BY x.[resident_id])
+    FROM [tenant_vehicles] v
+    JOIN [rental_contracts] c ON c.[tenant_id] = v.[tenant_id] AND c.[status] IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED')
+    JOIN [rooms] r ON r.[room_id] = c.[room_id] AND r.[property_id] = @bm AND r.[room_code] = 'B103'
+    WHERE v.[vehicle_id] = (SELECT MAX(w.[vehicle_id]) FROM [tenant_vehicles] w WHERE w.[tenant_id] = v.[tenant_id] AND w.[is_active] = 1);
     COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, 36 phòng, 46 khách, 36 hợp đồng, 150 hóa đơn.';
 END

@@ -1070,6 +1070,10 @@ for tbl in ORDER:
 roles_sql = "    -- user_roles\n    INSERT INTO [user_roles] ([user_id], [role_id])\n    SELECT v.uid, r.[role_id] FROM (VALUES " + ", ".join(
     f"({u}, '{ro}')" for u, ro in role_rows) + ") v(uid, code) JOIN [roles] r ON r.[role_code] = v.code;"
 body.insert(1, roles_sql)
+# Lớp bổ sung theo góp ý thầy 12/12 (khu Bình Minh 12 phòng): các cách tính điện nước, xe của người ở cùng, quỹ công tơ tổng.
+OVERLAY = "    -- bổ sung theo góp ý thầy 12/12 (xem db/tools/sample_tro12_overlay.sql)" + chr(10) + "".join(
+    ("    " + ln if ln.strip() else ln) + chr(10)
+    for ln in open(os.path.join(HERE, "sample_tro12_overlay.sql"), encoding="utf-8").read().splitlines())
 footer = f"""
     -- phòng đang giữ chỗ
     {HELD_SQL.replace(chr(10), chr(10) + '    ')}
@@ -1078,7 +1082,7 @@ footer = f"""
     -- phiên bản và chữ ký LEGACY, dùng chung khối backfill với patch 24
 {legacy_backfill}    -- điều khoản chi phí sửa chữa, dùng chung khối cập nhật với patch 26
 {repair_terms_backfill}    -- điều khoản đăng ký tạm trú và lưu trú ngắn hạn, dùng chung khối cập nhật với patch 30
-{residence_terms_backfill}    COMMIT;
+{residence_terms_backfill}{OVERLAY}    COMMIT;
     PRINT N'Đã nạp dữ liệu mẫu test: 2 khu trọ, {len(ROOM)} phòng, {len(tenants.rows)} khách, {len(contracts.rows)} hợp đồng, {len(invoices.rows)} hóa đơn.';
 END
 GO
