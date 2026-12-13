@@ -6,6 +6,7 @@ import { icon } from '../lib/icons';
 import { date, dateTime, money } from '../lib/format';
 import { loadLive, LiveRoom } from '../data/live';
 import { residentsBox } from '../ui/occupancy';
+import { livingNoBillingPanel, loadLivingNoBilling } from '../ui/livingNoBilling';
 import { residenceReminderLine } from './shortStays';
 import { busy } from '../lib/dom';
 import { api, errText, PROPERTY_ID } from '../lib/api';
@@ -81,6 +82,17 @@ export async function roomsPage(view: HTMLElement): Promise<void> {
   );
 }
 
+/** Người đã nhập nhanh vào phòng nhưng hợp đồng chưa hiệu lực: nhắc việc còn thiếu ngay trong chi tiết phòng. */
+function pendingMoveIn(r: LiveRoom, close: () => void): HTMLElement {
+  const holder = h('div');
+  if (r.status !== 'VACANT' && r.status !== 'RENTED') return holder;
+  void loadLivingNoBilling().then((people) => {
+    const p = people.find((x) => x.roomId === r.roomId);
+    if (p) holder.replaceChildren(livingNoBillingPanel(p, close));
+  }).catch(() => { /* khung nhắc việc chỉ là phụ; lỗi tải không chặn chi tiết phòng */ });
+  return holder;
+}
+
 function openRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
   const c = r.contract;
   const d = openDialog(`Phòng ${r.code}`, { drawer: true });
@@ -88,6 +100,7 @@ function openRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(r.code, 'lg'), r.holdUntil ? h('span', { class: 'st wait' }, 'Đang giữ chỗ') : statusBadge(r.status)),
     dl([['Tầng', r.floor], ['Giữ đến', r.holdUntil ? dateTime(r.holdUntil) : '–'], ['Loại phòng', r.roomTypeName ?? 'Chưa phân loại'], ['Diện tích', `${r.area} m²`], ['Giá thuê niêm yết', `${money(r.price)} ₫/tháng`], ['Tiền cọc', `${money(r.deposit)} ₫`], ['Số người tối đa', r.maxPeople],
       ['Người thuê', c ? c.tenantName : 'Chưa có'], ['Hợp đồng', c ? `${c.contractCode} (${date(c.startDate)} – ${date(c.endDate)})` : '–']]),
+    pendingMoveIn(r, d.close),
     ...(r.roomTypeId == null && types.length ? [quickAssignRoomType(r, types, () => { d.close(); done(); })] : []),
     roomPhotos(r),
     roomFurnishings(r.roomId),
@@ -95,6 +108,7 @@ function openRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
     h('button', { class: 'btn secondary', onclick: () => meterChanges(r.roomId) }, 'Lịch sử công tơ'),
     h('div', null, h('h3', { style: 'margin-bottom:10px' }, 'Người ở cùng (tính tiền dịch vụ theo đầu người)'), residentsBox(r.roomId, r.maxPeople)),
   );
+  d.foot.style.flexWrap = 'wrap'; // nhiều nút (có thêm Nhập nhanh) thì xuống dòng, không tràn ra ngoài ngăn kéo
   mount(d.foot, h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'),
     h('button', { class: 'btn secondary', onclick: () => { d.close(); editRoom(r, types, done); } }, icon('edit', 16), 'Sửa phòng'),
     !c && r.status !== 'RENTED' && r.status !== 'CLEANING' ? h('button', { class: 'btn secondary', onclick: () => { d.close(); changeRoomStatus(r, done); } }, 'Đổi trạng thái') : null,
@@ -104,6 +118,7 @@ function openRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
       d.close(); toast(`Phòng ${r.code} đã sẵn sàng cho thuê`); done();
     } }, icon('check', 16), 'Đã dọn xong, cho thuê lại') : null,
     c ? h('a', { class: 'btn', href: `#/contracts?open=${c.contractId}`, onclick: d.close }, icon('file', 16), 'Mở hợp đồng') : null,
+    r.status === 'VACANT' && !r.holdUntil ? h('a', { class: 'btn secondary', href: `#/quick-checkin?roomId=${r.roomId}`, onclick: d.close }, icon('plus', 16), 'Nhập nhanh') : null,
     r.status === 'VACANT' && !r.holdUntil ? h('a', { class: 'btn', href: `#/contracts?new=${r.roomId}`, onclick: d.close }, icon('file', 16), 'Lập hợp đồng') : null);
 }
 

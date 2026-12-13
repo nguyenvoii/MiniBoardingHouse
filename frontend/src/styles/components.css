@@ -353,3 +353,7 @@ a.list-row:hover { background: var(--primary-faint); color: inherit; }
   .settings .panel-head, .settings .toolbar { padding-left: 16px; padding-right: 16px; }
   .settings .panel-body { padding: 16px; }
 }
+
+/* Nhập nhanh: một dòng người ở cùng / xe, xếp dọc trên điện thoại */
+.quick-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 12px; align-items: end; }
+@media (max-width: 700px) { .quick-row { grid-template-columns: minmax(0, 1fr); } .quick-row .btn { justify-self: start; } }

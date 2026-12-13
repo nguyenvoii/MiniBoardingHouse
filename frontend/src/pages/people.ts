@@ -82,6 +82,7 @@ export async function peoplePage(view: HTMLElement, _params: Record<string, stri
   }
 
   const canSeeFull = can('LANDLORD', 'MANAGER');
+  let onlyUnbilled = query.get('filter') === 'chua-tinh-tien';
   const search = input({ type: 'search', value: query.get('q') ?? '', autocomplete: 'off' });
   const full = h('input', { type: 'checkbox', role: 'switch' });
   const fullLabel = h('label', { class: 'people-full-id' }, full, 'Hiện CCCD đầy đủ');
@@ -129,11 +130,12 @@ export async function peoplePage(view: HTMLElement, _params: Record<string, stri
       } else {
         if (term) params.set('q', term);
         if (canSeeFull && full.checked) params.set('full', 'true');
-        const people = await api.get<PersonRow[]>(`/api/occupancy/people?${params}`);
+        const all = await api.get<PersonRow[]>(`/api/occupancy/people?${params}`);
         if (!view.isConnected || mine !== seq) return;
+        const people = onlyUnbilled ? all.filter((p) => p.livingNoBilling) : all;
         count = people.length;
         content = people.length ? peopleTable(people)
-          : emptyState('Chưa có ai khớp', 'Thử tìm bằng tên, số điện thoại hoặc mã phòng.');
+          : emptyState('Chưa có ai khớp', onlyUnbilled ? 'Không còn ai đang ở mà chưa tính tiền.' : 'Thử tìm bằng tên, số điện thoại hoặc mã phòng.');
       }
       if (count) {
         content.classList.add('people-table');
@@ -141,7 +143,9 @@ export async function peoplePage(view: HTMLElement, _params: Record<string, stri
         content.setAttribute('role', 'region');
         content.setAttribute('aria-label', vehicle ? 'Kết quả tra cứu xe' : 'Danh sách người đang ở');
       }
-      results.replaceChildren(content);
+      results.replaceChildren(...(onlyUnbilled && !vehicle ? [h('div', { class: 'panel-body', style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
+        h('span', { class: 'st wait' }, 'Đang lọc: đã vào ở, chưa tính tiền'),
+        h('button', { type: 'button', class: 'btn secondary sm', onclick: () => { onlyUnbilled = false; schedule(); } }, 'Bỏ lọc'))] : []), content);
       status.textContent = count ? `Tìm thấy ${count} ${vehicle ? 'xe' : 'người'}.` : content.querySelector('h2')?.textContent ?? '';
     } catch (e) {
       if (!view.isConnected || mine !== seq) return;

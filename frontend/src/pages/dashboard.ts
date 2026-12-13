@@ -11,6 +11,8 @@ import { routeLine, Stop } from '../ui/route';
 import { overstayText } from './contracts';
 import { tenantLink } from './tenants';
 
+import { loadLivingNoBilling, LivingPerson } from '../ui/livingNoBilling';
+
 export async function dashboardPage(view: HTMLElement): Promise<void> {
   const month = getMonth();
   const staffOnly = can('LANDLORD', 'MANAGER');
@@ -26,6 +28,7 @@ export async function dashboardPage(view: HTMLElement): Promise<void> {
   const period = periods.find((p) => p.monthYear === month) ?? null;
   const overdueAll = await api.get<Invoice[]>(`/api/invoices?propertyId=${PROPERTY_ID}&status=OVERDUE`).catch(() => null);
   const life = staffOnly ? await loadLifecycle().catch(() => null) : null;
+  const unbilled = staffOnly ? await loadLivingNoBilling().catch(() => [] as LivingPerson[]) : [];
   const retry = () => void dashboardPage(view).catch(() => view.replaceChildren(errorState('Không tải được Tổng quan.', retry)));
   if (overdueAll) setOverdue(overdueAll.length);
   const flow = stage(month, period, invoices);
@@ -37,6 +40,8 @@ export async function dashboardPage(view: HTMLElement): Promise<void> {
       flow.cur !== 4 ? h('a', { class: 'btn ghost', href: '#/payments' }, icon('wallet', 16), 'Ghi nhận thanh toán') : null,
     ].filter(Boolean) as Node[]),
     h('div', { class: 'stack' },
+      unbilled.length ? h('a', { class: 'form-error', href: '#/people?filter=chua-tinh-tien', style: 'display:flex;text-decoration:none;color:inherit' },
+        icon('alert'), h('span', null, `Có ${unbilled.length} người đang ở nhưng chưa tính tiền (hợp đồng chưa hiệu lực): ${unbilled.slice(0, 3).map((p) => p.fullName + ' (' + p.roomCode + ')').join(', ')}${unbilled.length > 3 ? '…' : ''}. Bấm để xem.`)) : null,
       staffOnly ? life && overdueAll ? lifecyclePanel(life, overdueAll.length) : errorState('Không tải được việc tồn.', retry) : null,
       staffOnly ? routePanel(month, period, invoices, flow) : null,
       figures(summary, dash, invoices, overdueAll, retry, revenue?.months.find((m) => m.month === Number(month.slice(5)))?.revenue ?? null),
