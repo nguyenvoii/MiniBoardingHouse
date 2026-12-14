@@ -134,9 +134,9 @@ class MeterGridServiceTest {
     @Test
     void excelKeepsNumberCellsAndBlankMetersForUnenteredRooms() throws Exception {
         var date = LocalDateTime.of(2026, 12, 20, 10, 15);
-        var entered = new GridRow(11, "P11", 1, 31, "Nguyễn Thị An", "ACTIVE", 50, 100, 115, 15,
+        var entered = new GridRow(11, "P11", 1, 31, 41, "Nguyễn Thị An", "ACTIVE", 50, 100, 115, 15,
                 10, 12, 2, null, null, true, 7, date, List.of(), true, true);
-        var empty = new GridRow(12, "P12", 1, 32, "Lê Bình", "ACTIVE", null, 90, null, null,
+        var empty = new GridRow(12, "P12", 1, 32, 42, "Lê Bình", "ACTIVE", null, 90, null, null,
                 5, null, null, null, null, false, null, null, List.of(), true, true);
         var response = new GridResponse(5, "Tháng 12/2026", false, new BigDecimal("3500"),
                 new BigDecimal("15000"), new BigDecimal("50"), 0, 0, List.of(entered, empty));

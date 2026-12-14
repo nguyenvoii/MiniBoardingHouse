@@ -168,13 +168,15 @@ export interface DebtInvoiceRow {
   dueDate: string;
   remainingAmount: number;
   roomCode?: string;
+  tenantId?: number;
   tenantName?: string;
 }
 
 export function debtInvoiceTable(rows: DebtInvoiceRow[]): HTMLElement {
   return table<DebtInvoiceRow>([
     { key: 'invoice', label: 'Hóa đơn', render: (i) => h('div', null, i.invoiceCode,
-      i.roomCode ? h('div', { class: 'muted' }, [i.roomCode, i.tenantName].filter(Boolean).join(' · ')) : null) },
+      i.roomCode ? h('div', { class: 'muted' }, i.roomCode,
+        i.tenantName ? [' · ', tenantLink(i.tenantName, i.tenantId)] : null) : null) },
     { key: 'due', label: 'Hạn trả', render: (i) => date(i.dueDate) },
     { key: 'left', label: 'Còn nợ (₫)', num: true, render: (i) => money(i.remainingAmount) },
   ], rows, { empty: emptyState('Không còn hóa đơn phải trả', '') });

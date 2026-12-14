@@ -7,6 +7,7 @@ import com.group7.minihouse.shared.entity.RentalContract;
 import com.group7.minihouse.shared.entity.Room;
 import com.group7.minihouse.shared.entity.RoomResident;
 import com.group7.minihouse.shared.entity.ShortStayGuest;
+import com.group7.minihouse.shared.entity.Tenant;
 import com.group7.minihouse.shared.entity.TenantVehicle;
 import com.group7.minihouse.shared.exception.BusinessException;
 import com.group7.minihouse.shared.util.PlateNormalizer;
@@ -36,6 +37,15 @@ public class PeopleLookupService {
                 or (c.status in :preEffective and c.movedInOn is not null))
             """;
 
+    private static final String PEOPLE_CONTRACTS = """
+            select c from RentalContract c join fetch c.room join fetch c.tenant
+            where c.room.property.propertyId = :propertyId and
+            """ + PEOPLE_CONTRACT_STATUS;
+
+    private static final String PEOPLE_CONTRACT_ORDER = """
+            order by case when c.status in :preEffective then 1 else 0 end, c.startDate desc, c.contractId desc
+            """;
+
     private static final String PROPERTY_VEHICLES = """
             select v from TenantVehicle v join fetch v.tenant
             left join fetch v.resident r left join fetch r.room rr left join rr.property p
@@ -56,10 +66,7 @@ public class PeopleLookupService {
     public List<PersonRow> search(Integer propertyId, String q, boolean fullIdCard) {
         requireProperty(propertyId);
         LocalDate today = LocalDate.now(clock);
-        var holders = em.createQuery("""
-                select c from RentalContract c join fetch c.room join fetch c.tenant
-                where c.room.property.propertyId = :propertyId and
-                """ + PEOPLE_CONTRACT_STATUS, RentalContract.class)
+        var holders = em.createQuery(PEOPLE_CONTRACTS + PEOPLE_CONTRACT_ORDER, RentalContract.class)
                 .setParameter("propertyId", propertyId)
                 .setParameter("preEffective", ContractLifecycle.PRE_EFFECTIVE)
                 .getResultList();
@@ -97,6 +104,7 @@ public class PeopleLookupService {
             }
         }
 
+        Map<Integer, Tenant> holdersByRoom = holdersByRoom(holders);
         List<PersonRow> rows = new ArrayList<>();
         for (RentalContract contract : holders) {
             var tenant = contract.getTenant();
@@ -106,20 +114,26 @@ public class PeopleLookupService {
                     tenant.getPhoneNumber(), tenant.getIdentityNumber(), OccupancyService.tempResidenceStatus(
                             contract.getTempResidenceRegisteredOn(), contract.getTempResidenceExempt()),
                     ContractLifecycle.PRE_EFFECTIVE.contains(contract.getStatus()),
-                    List.copyOf(holderPlates.getOrDefault(tenant.getTenantId(), List.of())), contract.getContractId()));
+                    List.copyOf(holderPlates.getOrDefault(tenant.getTenantId(), List.of())), contract.getContractId(),
+                    tenant.getTenantId(), tenant.getFullName(), null));
         }
         for (RoomResident resident : residents) {
             Room room = resident.getRoom();
+            Tenant holder = holdersByRoom.get(room.getRoomId());
             rows.add(new PersonRow(RESIDENT, resident.getFullName(), room.getRoomCode(), room.getRoomId(),
                     resident.getStartDate(), resident.getPhoneNumber(), resident.getIdentityNumber(),
                     OccupancyService.tempResidenceStatus(resident.getTempResidenceRegisteredOn(),
                             resident.getTempResidenceExempt()), false,
-                    List.copyOf(residentPlates.getOrDefault(resident.getResidentId(), List.of())), null));
+                    List.copyOf(residentPlates.getOrDefault(resident.getResidentId(), List.of())), null,
+                    holder == null ? null : holder.getTenantId(), holder == null ? null : holder.getFullName(),
+                    resident.getResidentId()));
         }
         for (ShortStayGuest guest : guests) {
             Room room = guest.getRoom();
+            Tenant holder = holdersByRoom.get(room.getRoomId());
             rows.add(new PersonRow(SHORT_STAY, guest.getFullName(), room.getRoomCode(), room.getRoomId(),
-                    guest.getArrivalDate(), guest.getPhoneNumber(), guest.getIdentityNumber(), null, false, List.of(), null));
+                    guest.getArrivalDate(), guest.getPhoneNumber(), guest.getIdentityNumber(), null, false, List.of(),
+                    null, holder == null ? null : holder.getTenantId(), holder == null ? null : holder.getFullName(), null));
         }
 
         String keyword = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
@@ -147,22 +161,42 @@ public class PeopleLookupService {
                 .getResultList();
         Map<Integer, Room> holderRooms = vehicles.stream().anyMatch(v -> v.getResident() == null)
                 ? latestHolderRooms(propertyId, platePattern) : Map.of();
+        List<Integer> residentRoomIds = vehicles.stream().map(TenantVehicle::getResident)
+                .filter(resident -> resident != null)
+                .map(resident -> resident.getRoom().getRoomId()).distinct().toList();
+        Map<Integer, Tenant> holdersByRoom = residentRoomIds.isEmpty() ? Map.of()
+                : holdersByRoom(em.createQuery(PEOPLE_CONTRACTS + "and c.room.roomId in :roomIds\n"
+                        + PEOPLE_CONTRACT_ORDER, RentalContract.class)
+                        .setParameter("propertyId", propertyId)
+                        .setParameter("preEffective", ContractLifecycle.PRE_EFFECTIVE)
+                        .setParameter("roomIds", residentRoomIds)
+                        .getResultList());
         List<VehicleHit> hits = new ArrayList<>();
         for (TenantVehicle vehicle : vehicles) {
             RoomResident resident = vehicle.getResident();
             if (resident != null) {
+                Tenant holder = holdersByRoom.get(resident.getRoom().getRoomId());
                 hits.add(new VehicleHit(vehicle.getLicensePlate(), vehicle.getVehicleType(), resident.getFullName(),
-                        resident.getRoom().getRoomCode(), RESIDENT));
+                        resident.getRoom().getRoomCode(), RESIDENT,
+                        holder == null ? null : holder.getTenantId(), holder == null ? null : holder.getFullName()));
             } else {
                 var tenant = vehicle.getTenant();
                 Room room = holderRooms.get(tenant.getTenantId());
                 if (room != null) {
                     hits.add(new VehicleHit(vehicle.getLicensePlate(), vehicle.getVehicleType(), tenant.getFullName(),
-                            room.getRoomCode(), HOLDER));
+                            room.getRoomCode(), HOLDER, tenant.getTenantId(), tenant.getFullName()));
                 }
             }
         }
         return hits;
+    }
+
+    private static Map<Integer, Tenant> holdersByRoom(List<RentalContract> contracts) {
+        Map<Integer, Tenant> holders = new HashMap<>();
+        for (RentalContract contract : contracts) {
+            holders.putIfAbsent(contract.getRoom().getRoomId(), contract.getTenant());
+        }
+        return holders;
     }
 
     private Map<Integer, Room> latestHolderRooms(Integer propertyId, String platePattern) {
@@ -213,6 +247,7 @@ public class PeopleLookupService {
             id = "*".repeat(visibleFrom) + id.substring(visibleFrom);
         }
         return new PersonRow(row.kind(), row.fullName(), row.roomCode(), row.roomId(), row.since(), row.phone(), id,
-                row.tempResidenceStatus(), row.livingNoBilling(), row.plates(), row.contractId());
+                row.tempResidenceStatus(), row.livingNoBilling(), row.plates(), row.contractId(), row.tenantId(),
+                row.holderName(), row.residentId());
     }
 }

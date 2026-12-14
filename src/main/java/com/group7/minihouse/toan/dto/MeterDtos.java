@@ -73,7 +73,7 @@ public final class MeterDtos {
                                BigDecimal anomalyThresholdPercent, int confirmableCount, int flaggedCount,
                                List<GridRow> rows) {}
 
-    public record GridRow(Integer roomId, String roomCode, Integer floorNumber, Integer contractId,
+    public record GridRow(Integer roomId, String roomCode, Integer floorNumber, Integer contractId, Integer tenantId,
                           String tenantName, String contractStatus, Integer readingId,
                           int oldElectric, Integer newElectric, Integer usedElectric,
                           int oldWater, Integer newWater, Integer usedWater,

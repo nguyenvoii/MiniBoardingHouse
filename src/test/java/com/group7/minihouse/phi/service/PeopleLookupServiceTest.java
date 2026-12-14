@@ -90,6 +90,9 @@ class PeopleLookupServiceTest {
 
         assertEquals("HOLDER", row.kind());
         assertEquals(77, row.contractId());
+        assertEquals(7, row.tenantId());
+        assertEquals("Nguyễn An", row.holderName());
+        assertNull(row.residentId());
         assertEquals(today.minusDays(3), row.since());
         assertTrue(row.livingNoBilling());
         assertEquals("PENDING", row.tempResidenceStatus());
@@ -143,12 +146,37 @@ class PeopleLookupServiceTest {
         assertEquals("SHORT_STAY", row.kind());
         assertEquals(today, row.since());
         assertNull(row.tempResidenceStatus());
+        assertNull(row.tenantId());
+        assertNull(row.holderName());
+        assertNull(row.residentId());
         assertTrue(row.plates().isEmpty());
         verify(em).createQuery(contains("g.cancelledAt is null"), eq(ShortStayGuest.class));
         verify(em).createQuery(contains("g.arrivalDate <= :today and g.departureDate >= :today"),
                 eq(ShortStayGuest.class));
         verify(guests).setParameter("today", today);
         verify(guests).setParameter("propertyId", 1);
+    }
+
+    @Test
+    void shortStayLinksToCurrentRoomHolderInsteadOfOriginalHost() {
+        ShortStayGuest guest = new ShortStayGuest();
+        guest.setRoom(room);
+        guest.setFullName("Lê Khách");
+        guest.setArrivalDate(today);
+        RentalContract originalContract = contract("TERMINATED");
+        Tenant originalHost = new Tenant();
+        originalHost.setTenantId(22);
+        originalHost.setFullName("Khách cũ");
+        originalContract.setTenant(originalHost);
+        guest.setContract(originalContract);
+        when(guests.getResultList()).thenReturn(List.of(guest));
+        when(contracts.getResultList()).thenReturn(List.of(contract("ACTIVE")));
+
+        PersonRow row = service.search(1, "Lê Khách", false).get(0);
+
+        assertEquals(7, row.tenantId());
+        assertEquals("Nguyễn An", row.holderName());
+        assertNull(row.residentId());
     }
 
     @Test
@@ -173,7 +201,7 @@ class PeopleLookupServiceTest {
         assertEquals(List.of("59A1-123.45"), service.search(1, "123 45", false).get(0).plates());
         assertTrue(service.search(1, "1 2", false).isEmpty());
 
-        assertEquals(List.of(new VehicleHit("59A1-123.45", "MOTORBIKE", "Nguyễn An", "P101", "HOLDER")),
+        assertEquals(List.of(new VehicleHit("59A1-123.45", "MOTORBIKE", "Nguyễn An", "P101", "HOLDER", 7, "Nguyễn An")),
                 service.vehicles(1, "123 45"));
         verify(vehicleQuery).setParameter("plate", "%12345%");
         verify(contracts).setParameter("occupying", ContractLifecycle.OCCUPYING_ALL);
@@ -206,21 +234,50 @@ class PeopleLookupServiceTest {
         resident.setFullName("Bảo Linh");
         resident.setIsActive(true);
         resident.setStartDate(today);
+        resident.setIdentityNumber("079123456789");
         resident.setTempResidenceExempt(true);
         when(contracts.getResultList()).thenReturn(List.of(contract("ACTIVE")));
         when(residents.getResultList()).thenReturn(List.of(resident));
-        when(vehicleQuery.getResultList()).thenReturn(List.of(
-                vehicle("59A1-123.45", "59A112345", resident)));
+        TenantVehicle vehicle = vehicle("59A1-123.45", "59A112345", resident);
+        Tenant registeredBy = new Tenant();
+        registeredBy.setTenantId(22);
+        registeredBy.setFullName("Khách cũ");
+        vehicle.setTenant(registeredBy);
+        when(vehicleQuery.getResultList()).thenReturn(List.of(vehicle));
 
         var rows = service.search(1, null, false);
 
         assertEquals(List.of("RESIDENT", "HOLDER"), rows.stream().map(PersonRow::kind).toList());
         assertEquals("EXEMPT", rows.get(0).tempResidenceStatus());
         assertEquals(today, rows.get(0).since());
+        assertEquals(7, rows.get(0).tenantId());
+        assertEquals("Nguyễn An", rows.get(0).holderName());
+        assertEquals(17, rows.get(0).residentId());
+        assertEquals("********6789", rows.get(0).idNumber());
         assertEquals(List.of("59A1-123.45"), rows.get(0).plates());
         assertTrue(rows.get(1).plates().isEmpty());
-        assertEquals(List.of(new VehicleHit("59A1-123.45", "MOTORBIKE", "Bảo Linh", "P101", "RESIDENT")),
+        assertEquals(List.of(new VehicleHit("59A1-123.45", "MOTORBIKE", "Bảo Linh", "P101", "RESIDENT", 7, "Nguyễn An")),
                 service.vehicles(1, "12345"));
+        verify(contracts).setParameter("roomIds", List.of(11));
+    }
+
+    @Test
+    void residentAndVehicleHaveNoHolderWhenRoomHasNoOccupyingContract() {
+        RoomResident resident = new RoomResident();
+        resident.setResidentId(17);
+        resident.setRoom(room);
+        resident.setFullName("Bảo Linh");
+        when(residents.getResultList()).thenReturn(List.of(resident));
+        when(vehicleQuery.getResultList()).thenReturn(List.of(vehicle("59A1-123.45", "59A112345", resident)));
+
+        PersonRow row = service.search(1, null, false).get(0);
+        assertEquals(17, row.residentId());
+        assertNull(row.tenantId());
+        assertNull(row.holderName());
+
+        VehicleHit hit = service.vehicles(1, "12345").get(0);
+        assertNull(hit.tenantId());
+        assertNull(hit.holderName());
     }
 
     @Test

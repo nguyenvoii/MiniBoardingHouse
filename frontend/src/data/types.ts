@@ -26,7 +26,7 @@ export interface FeeItem {
   sourceRequestId?: number | null; sourceChargeId?: number | null; period: string;
 }
 export interface Fee {
-  calculatedFeeId: number; roomId: number; roomCode: string; contractId: number; tenantName: string;
+  calculatedFeeId: number; roomId: number; roomCode: string; contractId: number; tenantId: number; tenantName: string;
   rentAmount: number; electricAmount: number; waterAmount: number; serviceAmount: number; surchargeAmount: number;
   discountAmount: number; latePenaltyAmount: number; totalCalculatedAmount: number; items: FeeItem[];
 }

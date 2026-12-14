@@ -8,7 +8,7 @@ import { contractsByStatus, loadLive } from '../data/live';
 import { tenantPicker } from '../ui/tenantPicker';
 import type { Contract, ContractDetail, ContractSubmit } from '../data/types';
 import { card, dl, field, formError, input, pageHead, plate, select, searchablePicker, statusBadge, toast, confirmDialog } from '../ui/kit';
-import { addTenant, showPassword } from './tenants';
+import { addTenant, showPassword, tenantLink } from './tenants';
 import { contractError, editTerms, PRE_EFFECTIVE, signAtCounter } from './contracts';
 import { residentsBox, vehiclesBox } from '../ui/occupancy';
 import { roomFurnishings } from './roomFurnishings';
@@ -519,7 +519,7 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
         h('p', { class: 'muted', style: 'margin:0' }, 'Hợp đồng đã có điều khoản yêu cầu người thuê tự đăng ký tạm trú; hệ thống tự ghi đã nhắc khi khách ký.'),
         h('b', null, 'Người ở cùng'),
         residentsBox(c.roomId, room?.maxPeople ?? 2)),
-      h('div', null, h('b', null, 'Xe đăng ký'), vehiclesBox(c.tenantId, c.roomId)),
+      h('div', null, h('b', null, 'Xe đăng ký'), vehiclesBox(c.tenantId, c.roomId, (name) => tenantLink(name, c.tenantId))),
       h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
         h('button', { class: 'btn secondary', onclick: () => go(2) }, icon('left', 16), 'Quay lại'),
         h('button', { class: 'btn', disabled: !st.depositPaid || !st.handedOver, onclick: () => go(4) }, 'Hoàn tất nhận phòng', icon('right', 16))),

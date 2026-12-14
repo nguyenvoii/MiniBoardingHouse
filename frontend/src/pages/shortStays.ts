@@ -2,10 +2,12 @@ import { h, busy } from '../lib/dom';
 import { api, errText, Page, PROPERTY_ID } from '../lib/api';
 import { date, isoDay } from '../lib/format';
 import { pager } from '../ui/pager';
-import { confirmDialog, emptyState, errorState, field, formError, input, openDialog, pageHead, select, table, toast } from '../ui/kit';
+import { confirmDialog, emptyState, errorState, field, formError, input, openDialog, pageHead, plate, select, table, toast } from '../ui/kit';
+import { personProfileLink } from '../ui/personLink';
+import { tenantLink } from './tenants';
 
 export interface ShortStay {
-  guestId: number; roomId: number; roomCode: string; contractId: number; contractCode: string; tenantName: string;
+  guestId: number; roomId: number; roomCode: string; contractId: number; contractCode: string; tenantId: number; tenantName: string;
   fullName: string; identityNumber: string; phoneNumber: string | null; arrivalDate: string; departureDate: string;
   nights: number; source: 'STAFF' | 'TENANT'; status: 'UPCOMING' | 'STAYING' | 'ENDED' | 'CANCELLED';
   notifiedOn: string | null; notifiedNote: string | null; needsNotice: boolean; createdAt: string; cancelledAt: string | null;
@@ -23,6 +25,18 @@ const noticeCell = (s: ShortStay) => s.notifiedOn
   : s.status === 'CANCELLED' ? '–' : h('span', { class: 'st warn' }, 'Chưa thông báo');
 /** Ngày khách đến và đi theo kiểu ngắn để vừa một ô bảng. */
 const stayRange = (s: ShortStay) => `${date(s.arrivalDate)} → ${date(s.departureDate)} (${s.nights} đêm)`;
+
+function guestNameLink(s: ShortStay): HTMLButtonElement {
+  return personProfileLink(s.fullName, () => [
+    ['Vai trò', 'Khách ở tạm'],
+    ['Phòng', plate(s.roomCode)],
+    ['Thời gian', stayRange(s)],
+    ['Điện thoại', s.phoneNumber],
+    ['CCCD', s.identityNumber],
+    ['Thông báo lưu trú', noticeCell(s)],
+    ['Người thuê mời', tenantLink(s.tenantName, s.tenantId)],
+  ]);
+}
 
 /** Hộp thoại ghi khách ghé: dùng cho nhân viên (chọn hợp đồng) và người thuê (hợp đồng tự xác định). */
 export function guestDialog(opts: { contracts?: ContractOption[]; path: string; done: () => void }): void {
@@ -114,8 +128,10 @@ export async function shortStaysPage(view: HTMLElement): Promise<void> {
       holder.replaceChildren(
         table<ShortStay>([
           { key: 'r', label: 'Phòng', render: (s) => h('b', null, s.roomCode) },
-          { key: 'g', label: 'Khách ghé', render: (s) => h('div', null, h('b', null, s.fullName), h('div', { class: 'muted' }, `CCCD ${s.identityNumber}${s.phoneNumber ? ` · ${s.phoneNumber}` : ''}`)) },
-          { key: 'h', label: 'Người thuê mời', render: (s) => `${s.tenantName}${s.source === 'TENANT' ? ' (tự báo)' : ''}` },
+          { key: 'g', label: 'Khách ghé', render: (s) => h('div', null, guestNameLink(s),
+            h('div', { class: 'muted' }, `CCCD ${s.identityNumber}${s.phoneNumber ? ` · ${s.phoneNumber}` : ''}`)) },
+          { key: 'h', label: 'Người thuê mời', render: (s) => h('span', null,
+            tenantLink(s.tenantName, s.tenantId), s.source === 'TENANT' ? ' (tự báo)' : null) },
           { key: 'd', label: 'Thời gian', render: (s) => stayRange(s) },
           { key: 's', label: 'Trạng thái', render: statusBadge },
           { key: 'n', label: 'Thông báo lưu trú', render: noticeCell },

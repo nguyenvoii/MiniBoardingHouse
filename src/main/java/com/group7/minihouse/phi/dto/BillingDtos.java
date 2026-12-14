@@ -45,7 +45,7 @@ public final class BillingDtos {
                                BigDecimal subtotal, Integer sourceRequestId, Integer sourceChargeId, String period) {}
 
     public record FeeResponse(Integer calculatedFeeId, Integer roomId, String roomCode, Integer contractId,
-                              String tenantName, BigDecimal rentAmount, BigDecimal electricAmount,
+                              Integer tenantId, String tenantName, BigDecimal rentAmount, BigDecimal electricAmount,
                               BigDecimal waterAmount, BigDecimal serviceAmount, BigDecimal surchargeAmount,
                               BigDecimal discountAmount, BigDecimal latePenaltyAmount,
                               BigDecimal totalCalculatedAmount, List<ItemResponse> items) {}

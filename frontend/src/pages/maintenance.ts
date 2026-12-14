@@ -6,6 +6,7 @@ import { dateTime, money } from '../lib/format';
 import type { Invoice, MaintenanceCharge, Staff } from '../data/types';
 import { invoiceMoney } from './invoices';
 import { openRepairForm, repairEstimate, type PricedItem } from './repairForm';
+import { tenantLink } from './tenants';
 import { emptyState, field, formError, input, maintenanceStatusBadge, openDialog, pageHead, plate, remotePicker, select, statusLabel, table, toast, confirmDialog } from '../ui/kit';
 
 interface Ticket extends MaintenanceCharge {
@@ -72,7 +73,7 @@ async function openTicket(t: Ticket, catLabel: string, reload: () => void): Prom
   showCharge(t);
   mount(d.body,
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(t.roomCode, 'lg'), maintenanceStatusBadge(t.status, true), t.priority === 'URGENT' ? h('span', { class: 'st danger' }, icon('alert', 14), 'Khẩn cấp') : null),
-    h('dl', { class: 'dl' }, h('dt', null, 'Loại'), h('dd', null, catLabel), h('dt', null, 'Người báo'), h('dd', null, t.tenantName ?? '–'), h('dt', null, 'Gửi lúc'), h('dd', null, dateTime(t.createdAt)),
+    h('dl', { class: 'dl' }, h('dt', null, 'Loại'), h('dd', null, catLabel), h('dt', null, 'Người báo'), h('dd', null, t.tenantName ? tenantLink(t.tenantName, t.tenantId) : '–'), h('dt', null, 'Gửi lúc'), h('dd', null, dateTime(t.createdAt)),
       h('dt', null, 'Người xử lý'), h('dd', null, t.log?.assignedStaffName ?? 'Chưa phân công'), h('dt', null, 'Chi phí thực tế'), h('dd', null, t.repairCost != null ? invoiceMoney(t.repairCost) : '–'),
       t.status === 'REJECTED' && t.rejectReason ? h('dt', null, 'Lý do từ chối') : null,
       t.status === 'REJECTED' && t.rejectReason ? h('dd', null, t.rejectReason) : null,

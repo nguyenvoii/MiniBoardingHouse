@@ -7,12 +7,13 @@ import { api, errText, Page, PROPERTY_ID } from '../lib/api';
 import { date, dateTime, money } from '../lib/format';
 import { loadLive } from '../data/live';
 import { confirmDialog, emptyState, field, formError, input, openDialog, plate, select, table, toast } from '../ui/kit';
+import { tenantLink } from './tenants';
 
 const badge = (text: string, tone: 'ok' | 'warn' | 'off' | 'info' = 'off') => h('span', { class: `st ${tone}` }, text);
 const bar = (title: string, ...actions: Node[]) => h('div', { class: 'toolbar' }, h('h2', { class: 'grow' }, title), ...actions);
 
 // ------------------------------------------------------------------ UC108-109: thiết bị và phụ phí
-interface EquipReq { equipmentRequestId: number; roomId: number; roomCode: string; tenantName: string; equipmentName: string; requestType: string; estimatedMonthlyFee: number | null; status: string; note: string | null; createdAt: string }
+interface EquipReq { equipmentRequestId: number; roomId: number; roomCode: string; tenantId: number; tenantName: string; equipmentName: string; requestType: string; estimatedMonthlyFee: number | null; status: string; note: string | null; createdAt: string }
 interface AddonFee { addonFeeId: number; roomId: number; roomCode: string; equipmentRequestId: number | null; feeName: string; amount: number; billingCycleMonths: number; startDate: string; endDate: string | null; isActive: boolean }
 
 const EQ_STATUS: Record<string, [string, 'ok' | 'warn' | 'off' | 'info']> = {
@@ -64,7 +65,7 @@ export async function equipmentTab(reload: () => void): Promise<HTMLElement> {
     bar('Yêu cầu thiết bị của khách'),
     table<EquipReq>([
       { key: 'r', label: 'Phòng', render: (x) => plate(x.roomCode) },
-      { key: 't', label: 'Khách', render: (x) => x.tenantName },
+      { key: 't', label: 'Khách', render: (x) => tenantLink(x.tenantName, x.tenantId) },
       { key: 'e', label: 'Thiết bị', render: (x) => h('span', null, h('b', null, x.equipmentName), h('span', { class: 'muted' }, ` · ${EQ_TYPE[x.requestType] ?? x.requestType}`)) },
       { key: 'f', label: 'Phí dự kiến/tháng (₫)', num: true, render: (x) => (x.estimatedMonthlyFee == null ? '–' : money(x.estimatedMonthlyFee)) },
       { key: 's', label: 'Trạng thái', render: (x) => { const [l, tone] = EQ_STATUS[x.status] ?? [x.status, 'off']; return badge(l, tone); } },

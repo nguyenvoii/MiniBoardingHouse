@@ -219,6 +219,11 @@ dialog.drawer { margin: 0 0 0 auto; width: min(560px, 100vw); height: 100dvh; ma
 .list-row { display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-bottom: 1px solid var(--line); text-decoration: none; color: inherit; }
 .list-row:last-child { border-bottom: 0; }
 a.list-row:hover { background: var(--primary-faint); color: inherit; }
+.list-row.has-stretched-action:hover { background: var(--primary-faint); }
+.has-stretched-action { position: relative; }
+.stretched-action { padding: 0; border: 0; background: none; text-decoration: none; }
+.stretched-action::after { content: ''; position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
+.has-stretched-action .link-btn { position: relative; z-index: 1; }
 .inv-row { display: flex; flex-direction: column; gap: 6px; padding: 16px; border-bottom: 1px solid var(--line); }
 .inv-row:last-child { border-bottom: 0; }
 .inv-row .btn { margin-top: 6px; }

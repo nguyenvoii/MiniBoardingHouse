@@ -51,7 +51,7 @@ public class ShortStayService {
     public record ReminderState(LocalDate remindedOn) {}
 
     public record GuestResponse(Integer guestId, Integer roomId, String roomCode, Integer contractId,
-                                String contractCode, String tenantName, String fullName, String identityNumber,
+                                String contractCode, Integer tenantId, String tenantName, String fullName, String identityNumber,
                                 String phoneNumber, LocalDate arrivalDate, LocalDate departureDate, int nights,
                                 String source, String status, LocalDate notifiedOn, String notifiedNote,
                                 boolean needsNotice, LocalDateTime createdAt, LocalDateTime cancelledAt) {
@@ -63,7 +63,8 @@ public class ShortStayService {
             boolean needsNotice = g.getCancelledAt() == null && g.getNotifiedOn() == null;
             RentalContract c = g.getContract();
             return new GuestResponse(g.getGuestId(), g.getRoom().getRoomId(), g.getRoom().getRoomCode(), c.getContractId(),
-                    c.getContractCode(), c.getTenant().getFullName(), g.getFullName(), g.getIdentityNumber(),
+                    c.getContractCode(), c.getTenant().getTenantId(), c.getTenant().getFullName(),
+                    g.getFullName(), g.getIdentityNumber(),
                     g.getPhoneNumber(), g.getArrivalDate(), g.getDepartureDate(), nights, g.getSource(), status,
                     g.getNotifiedOn(), g.getNotifiedNote(), needsNotice, g.getCreatedAt(), g.getCancelledAt());
         }

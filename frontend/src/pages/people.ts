@@ -5,6 +5,8 @@ import { date } from '../lib/format';
 import { icon } from '../lib/icons';
 import { emptyState, formError, input, pageHead, panel, plate, skeletonRows, table, toast } from '../ui/kit';
 import { vehicleTypeLabel } from '../ui/occupancy';
+import { personProfileLink } from '../ui/personLink';
+import { tenantLink } from './tenants';
 
 type OwnerKind = 'HOLDER' | 'RESIDENT';
 type PersonKind = OwnerKind | 'SHORT_STAY';
@@ -21,6 +23,9 @@ interface PersonRow {
   tempResidenceStatus: TempStatus | null;
   livingNoBilling: boolean;
   plates: string[];
+  tenantId: number | null;
+  holderName: string | null;
+  residentId: number | null;
 }
 
 interface VehicleHit {
@@ -29,6 +34,8 @@ interface VehicleHit {
   ownerName: string;
   roomCode: string;
   ownerKind: OwnerKind;
+  tenantId: number | null;
+  holderName: string | null;
 }
 
 const PERSON_KINDS: Record<PersonKind, string> = {
@@ -38,16 +45,44 @@ const TEMP_STATUSES: Record<TempStatus, string> = {
   PENDING: 'Chưa đăng ký', REGISTERED: 'Đã đăng ký', EXEMPT: 'Miễn đăng ký',
 };
 
+const tempStatusText = (status: TempStatus | null) => status ? TEMP_STATUSES[status] : '–';
+
+function personName(row: PersonRow): Node {
+  const profile = () => personProfileLink(row.fullName, () => [
+    ['Vai trò', PERSON_KINDS[row.kind]],
+    ['Phòng', plate(row.roomCode)],
+    ['Ở từ', date(row.since)],
+    ['Điện thoại', row.phone || '–'],
+    ['CCCD', row.idNumber || '–'],
+    ['Tạm trú', tempStatusText(row.tempResidenceStatus)],
+    ['Biển số xe', row.plates.join(', ') || '–'],
+    ['Người đứng tên', row.holderName ? tenantLink(row.holderName, row.tenantId) : '–'],
+  ]);
+  return row.kind === 'HOLDER' ? tenantLink(row.fullName, row.tenantId, profile) : profile();
+}
+
+function vehicleOwnerName(row: VehicleHit): Node {
+  const profile = () => personProfileLink(row.ownerName, () => [
+    ['Vai trò', PERSON_KINDS[row.ownerKind]],
+    ['Phòng', plate(row.roomCode)],
+    ['Biển số xe', plate(row.plate)],
+    ['Loại xe', vehicleTypeLabel(row.vehicleType)],
+    ['Người đứng tên', row.holderName ? tenantLink(row.holderName, row.tenantId) : '–'],
+  ], 'Hồ sơ chủ xe');
+  return row.ownerKind === 'HOLDER' ? tenantLink(row.ownerName, row.tenantId, profile) : profile();
+}
+
 function peopleTable(rows: PersonRow[]): HTMLElement {
   return table<PersonRow>([
     { key: 'name', label: 'Họ tên', render: (r) => h('div', null,
-      h('span', { class: 'cell-main' }, r.fullName), r.livingNoBilling ? h('span', { class: 'st warn' }, 'Đang ở, chưa tính tiền') : null) },
+      h('span', { class: 'cell-main' }, personName(r)),
+      r.livingNoBilling ? h('span', { class: 'st warn' }, 'Đang ở, chưa tính tiền') : null) },
     { key: 'room', label: 'Phòng', render: (r) => plate(r.roomCode) },
     { key: 'kind', label: 'Vai trò', render: (r) => PERSON_KINDS[r.kind] },
     { key: 'since', label: 'Ở từ', render: (r) => date(r.since) },
     { key: 'phone', label: 'Điện thoại', render: (r) => r.phone || '–' },
     { key: 'id', label: 'CCCD', render: (r) => r.idNumber || '–' },
-    { key: 'temp', label: 'Tạm trú', render: (r) => r.tempResidenceStatus ? TEMP_STATUSES[r.tempResidenceStatus] : '–' },
+    { key: 'temp', label: 'Tạm trú', render: (r) => tempStatusText(r.tempResidenceStatus) },
     { key: 'plates', label: 'Xe', render: (r) => r.plates.join(', ') || '–' },
   ], rows);
 }
@@ -56,7 +91,7 @@ function vehicleTable(rows: VehicleHit[]): HTMLElement {
   return table<VehicleHit>([
     { key: 'plate', label: 'Biển số', render: (r) => plate(r.plate) },
     { key: 'type', label: 'Loại xe', render: (r) => vehicleTypeLabel(r.vehicleType) },
-    { key: 'owner', label: 'Chủ xe', render: (r) => r.ownerName },
+    { key: 'owner', label: 'Chủ xe', render: vehicleOwnerName },
     { key: 'room', label: 'Phòng', render: (r) => plate(r.roomCode) },
     { key: 'kind', label: 'Vai trò chủ xe', render: (r) => PERSON_KINDS[r.ownerKind] },
   ], rows);

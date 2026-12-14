@@ -146,10 +146,15 @@ function endingSoon(all: Contract[]): Contract[] {
   return all.filter((c) => (c.endDate >= today && c.endDate <= limit && c.status !== 'EXPIRED') || c.status === 'EXPIRED').sort((a, b) => a.endDate.localeCompare(b.endDate));
 }
 
+function contractRoomLink(c: Contract): HTMLAnchorElement {
+  return h('a', { class: 'stretched-action', href: `#/contracts?open=${c.contractId}`,
+    'aria-label': `Mở hợp đồng phòng ${c.roomCode}` }, plate(c.roomCode));
+}
+
 function expiringPanel(list: Contract[], _dash: Dashboard | null): HTMLElement {
   const body = list.length
-    ? h('div', null, ...list.map((c) => h('a', { class: 'list-row', href: `#/contracts?open=${c.contractId}` },
-        plate(c.roomCode), h('div', { class: 'grow' }, h('b', null, c.tenantName),
+    ? h('div', null, ...list.map((c) => h('div', { class: 'list-row has-stretched-action' },
+        contractRoomLink(c), h('div', { class: 'grow' }, h('b', null, tenantLink(c.tenantName, c.tenantId)),
           c.status === 'EXPIRED' ? h('span', { class: 'st danger' }, overstayText(c)) : h('span', null, `Hết hạn ${date(c.endDate)}`)), icon('right', 16))))
     : emptyState('Không có hợp đồng sắp hết hạn', 'Các hợp đồng còn xa ngày hết hạn, không có hợp đồng quá hạn.');
   return panel('Hợp đồng sắp hết hạn', body, {
@@ -228,8 +233,8 @@ function lifecyclePanel(l: Lifecycle, overdue: number): HTMLElement {
       ...c.rows.map((r) => h('a', { class: `life-row${r.hot ? ' hot' : ''}`, href: r.href }, h('span', null, r.label), h('b', null, String(r.n)))),
       h('a', { class: 'btn secondary sm', href: c.action.href }, c.action.label, icon('arrowRight', 14))))),
     l.expired.length ? h('div', { class: 'panel-body' }, h('h3', null, 'Khách ở quá hạn'),
-      ...l.expired.map((c) => h('a', { class: 'list-row', href: `#/contracts?open=${c.contractId}` },
-        plate(c.roomCode), h('span', { class: 'grow' }, c.tenantName),
+      ...l.expired.map((c) => h('div', { class: 'list-row has-stretched-action' },
+        contractRoomLink(c), h('span', { class: 'grow' }, tenantLink(c.tenantName, c.tenantId)),
         h('span', { class: 'st danger' }, icon('alert', 14), overstayText(c))))) : null,
   );
 }

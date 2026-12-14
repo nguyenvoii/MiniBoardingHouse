@@ -22,7 +22,7 @@ public class MeterGridRepository {
                 FROM dbo.utility_reading_periods p
                 JOIN dbo.properties pr ON pr.property_id = p.property_id WHERE p.period_id = ?
             ), occupants AS (
-                SELECT r.room_id, r.room_code, f.floor_number, t.full_name, c.contract_id, c.status,
+                SELECT r.room_id, r.room_code, f.floor_number, t.full_name, c.contract_id, c.tenant_id, c.status,
                        c.electric_mode, c.water_mode, r.initial_electric_meter, r.initial_water_meter,
                        ROW_NUMBER() OVER (PARTITION BY r.room_id ORDER BY c.start_date DESC, c.contract_id DESC) AS position
                 FROM period p
@@ -49,7 +49,7 @@ public class MeterGridRepository {
             )
             SELECT p.period_id, p.period_name, p.is_closed, rate_plan.electric_unit_price, rate_plan.water_unit_price,
                    totals.confirmable_count, totals.flagged_count,
-                   o.room_id, o.room_code, o.floor_number, o.full_name, o.contract_id, o.status,
+                   o.room_id, o.room_code, o.floor_number, o.full_name, o.contract_id, o.tenant_id, o.status,
                    o.electric_mode, o.water_mode, m.reading_id, m.new_electric, m.used_electric, m.new_water, m.used_water,
                    m.is_verified, m.recorded_by_user_id, m.reading_date,
                    COALESCE(m.old_electric, e.installed_reading, handover.electric, last_close.new_electric,
@@ -148,7 +148,7 @@ public class MeterGridRepository {
                 if (row == null) {
                     var date = rs.getTimestamp("reading_date");
                     row = new GridRow(roomId, rs.getString("room_code"), integer(rs, "floor_number"),
-                            integer(rs, "contract_id"), rs.getString("full_name"), rs.getString("status"),
+                            integer(rs, "contract_id"), integer(rs, "tenant_id"), rs.getString("full_name"), rs.getString("status"),
                             integer(rs, "reading_id"), rs.getInt("old_electric"), integer(rs, "new_electric"),
                             integer(rs, "used_electric"), rs.getInt("old_water"), integer(rs, "new_water"),
                             integer(rs, "used_water"), integer(rs, "previous_electric"), integer(rs, "previous_water"),

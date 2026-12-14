@@ -9,6 +9,7 @@ import { residentsBox } from '../ui/occupancy';
 import { livingNoBillingPanel, loadLivingNoBilling } from '../ui/livingNoBilling';
 import { roomUtilityBox } from '../ui/utilityConfig';
 import { residenceReminderLine } from './shortStays';
+import { tenantLink } from './tenants';
 import { busy } from '../lib/dom';
 import { api, errText, PROPERTY_ID } from '../lib/api';
 import { loadProperties, loadRoomTypes, type RoomType } from '../data/live';
@@ -48,9 +49,13 @@ export async function roomsPage(view: HTMLElement): Promise<void> {
     if (!board.childElementCount) board.append(h('p', null, 'Không có phòng phù hợp với bộ lọc.'));
   };
   const tile = (r: LiveRoom) =>
-    h('button', { class: `room-tile ${r.status === 'VACANT' ? 'vacant' : r.status === 'RENTED' ? '' : 'repair'}`, onclick: () => openRoom(r, types, () => void roomsPage(view)) },
-      h('div', { class: 'top', style: 'gap:6px;flex-wrap:wrap' }, plate(r.code, r.status === 'VACANT' ? 'ghost' : r.status === 'RENTED' ? '' : 'off'), r.holdUntil ? h('span', { class: 'st wait' }, 'Đang giữ chỗ') : statusBadge(r.status)),
-      r.tenantName ? h('div', { class: 'who' }, r.tenantName) : null,
+    h('div', { class: `room-tile has-stretched-action ${r.status === 'VACANT' ? 'vacant' : r.status === 'RENTED' ? '' : 'repair'}` },
+      h('div', { class: 'top', style: 'gap:6px;flex-wrap:wrap' },
+        h('button', { class: 'stretched-action', type: 'button', 'aria-label': `Mở phòng ${r.code}`,
+          onclick: () => openRoom(r, types, () => void roomsPage(view)) },
+          plate(r.code, r.status === 'VACANT' ? 'ghost' : r.status === 'RENTED' ? '' : 'off')),
+        r.holdUntil ? h('span', { class: 'st wait' }, 'Đang giữ chỗ') : statusBadge(r.status)),
+      r.tenantName ? h('div', { class: 'who' }, tenantLink(r.tenantName, r.tenantId)) : null,
       h('div', { class: 'meta', style: 'gap:4px 8px;flex-wrap:wrap' },
         h('span', { style: 'overflow-wrap:anywhere' }, r.roomTypeName ?? 'Chưa phân loại'),
         h('span', { style: 'display:inline-flex;align-items:center;gap:4px' }, icon('users', 14), `Tối đa ${r.maxPeople} người`)),
@@ -100,7 +105,7 @@ function openRoom(r: LiveRoom, types: RoomType[], done: () => void): void {
   d.body.append(
     h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, plate(r.code, 'lg'), r.holdUntil ? h('span', { class: 'st wait' }, 'Đang giữ chỗ') : statusBadge(r.status)),
     dl([['Tầng', r.floor], ['Giữ đến', r.holdUntil ? dateTime(r.holdUntil) : '–'], ['Loại phòng', r.roomTypeName ?? 'Chưa phân loại'], ['Diện tích', `${r.area} m²`], ['Giá thuê niêm yết', `${money(r.price)} ₫/tháng`], ['Tiền cọc', `${money(r.deposit)} ₫`], ['Số người tối đa', r.maxPeople],
-      ['Người thuê', c ? c.tenantName : 'Chưa có'], ['Hợp đồng', c ? `${c.contractCode} (${date(c.startDate)} – ${date(c.endDate)})` : '–']]),
+      ['Người thuê', c ? tenantLink(c.tenantName, c.tenantId) : 'Chưa có'], ['Hợp đồng', c ? `${c.contractCode} (${date(c.startDate)} – ${date(c.endDate)})` : '–']]),
     pendingMoveIn(r, d.close),
     ...(r.roomTypeId == null && types.length ? [quickAssignRoomType(r, types, () => { d.close(); done(); })] : []),
     roomPhotos(r),

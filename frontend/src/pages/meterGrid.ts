@@ -3,10 +3,11 @@ import { api, can, errText, loadSession } from '../lib/api';
 import { h, mount } from '../lib/dom';
 import { money } from '../lib/format';
 import { confirmDialog, errorState, input, openDialog, plate, select, toast } from '../ui/kit';
+import { tenantLink } from './tenants';
 
 interface Alert { utilityType: string; increasePercentage: number; alertMessage: string }
 export interface MeterGridRow {
-  roomId: number; roomCode: string; floorNumber: number | null; tenantName: string; contractId: number; contractStatus: string;
+  roomId: number; roomCode: string; floorNumber: number | null; tenantId: number; tenantName: string; contractId: number; contractStatus: string;
   readingId: number | null; verified: boolean; recordedByUserId: number | null; alerts: Alert[];
   oldElectric: number; newElectric: number | null; previousUsedElectric: number | null;
   oldWater: number; newWater: number | null; previousUsedWater: number | null;
@@ -274,7 +275,7 @@ export function meterGrid({ periodId, onChange, onLoad, showTitle = true }: {
     }
     tr.append(h('th', { scope: 'row' }, plate(data.roomCode),
       data.floorNumber == null ? null : h('small', { class: 'muted' }, `Tầng ${data.floorNumber}`)),
-      h('td', null, data.tenantName), old.electric, h('td', null, controls.electric, hints.electric), usage.electric,
+      h('td', null, tenantLink(data.tenantName, data.tenantId)), old.electric, h('td', null, controls.electric, hints.electric), usage.electric,
       old.water, h('td', null, controls.water, hints.water), usage.water, charge, status);
     renderRow(row);
     return row;

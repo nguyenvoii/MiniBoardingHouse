@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.group7.minihouse.phi.dto.PeopleDtos.PersonRow;
+import com.group7.minihouse.phi.dto.PeopleDtos.VehicleHit;
 import com.group7.minihouse.phi.service.ActivityLogService;
 import com.group7.minihouse.phi.service.PeopleLookupService;
 import com.group7.minihouse.shared.config.MethodSecurityConfig;
@@ -90,12 +91,28 @@ class PeopleLookupControllerSecurityTest {
         mvc.perform(get(PEOPLE).param("propertyId", "3").param("q", "Nguyễn An").param("full", "true")
                 .header("Authorization", bearer("MANAGER")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].idNumber").value("079123456789"));
+                .andExpect(jsonPath("$.data[0].idNumber").value("079123456789"))
+                .andExpect(jsonPath("$.data[0].tenantId").value(7))
+                .andExpect(jsonPath("$.data[0].holderName").value("Nguyễn An"));
 
         var description = ArgumentCaptor.forClass(String.class);
         verify(activityLogService).log(eq(1), eq("VIEW_FULL_ID_CARDS"), description.capture(), eq("127.0.0.1"));
         assertTrue(description.getValue().contains("3"));
         assertTrue(description.getValue().contains("Nguyễn An"));
+    }
+
+    @Test
+    void vehicleLookupExposesHolderWithoutPhoneOrIdCard() throws Exception {
+        when(service.vehicles(3, "123")).thenReturn(List.of(
+                new VehicleHit("59A1-123.45", "MOTORBIKE", "Bảo Linh", "P101", "RESIDENT", 7, "Nguyễn An")));
+
+        mvc.perform(get(VEHICLES).param("propertyId", "3").param("plate", "123")
+                .header("Authorization", bearer("CASHIER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].tenantId").value(7))
+                .andExpect(jsonPath("$.data[0].holderName").value("Nguyễn An"))
+                .andExpect(jsonPath("$.data[0].phone").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data[0].idNumber").doesNotHaveJsonPath());
     }
 
     @Test
@@ -137,6 +154,6 @@ class PeopleLookupControllerSecurityTest {
 
     private static PersonRow person() {
         return new PersonRow("HOLDER", "Nguyễn An", "P101", 11, null, null, "079123456789",
-                "PENDING", false, List.of(), null);
+                "PENDING", false, List.of(), null, 7, "Nguyễn An", null);
     }
 }

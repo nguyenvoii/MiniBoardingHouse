@@ -1,9 +1,10 @@
 import { h, busy } from '../lib/dom';
 import { icon } from '../lib/icons';
-import { api, errText } from '../lib/api';
+import { api, can, errText } from '../lib/api';
 import { date } from '../lib/format';
 import { liveContracts, mapTenants, LiveTenant, ApiTenant } from '../data/live';
 import { vehiclesBox } from '../ui/occupancy';
+import { personLink } from '../ui/personLink';
 import { qrImage } from '../ui/qr';
 import { confirmDialog, secretText, dl, field, formError, input, openDialog, pageHead, panel, plate, select, statusBadge, table, toast } from '../ui/kit';
 
@@ -24,7 +25,8 @@ export async function tenantsPage(view: HTMLElement): Promise<void> {
   const paint = () => {
     const rows = tenants;
     holder.replaceChildren(table<LiveTenant>([
-      { key: 'n', label: 'Họ tên', render: (t) => h('span', { class: 'cell-main' }, t.name), sort: (a, b) => a.name.localeCompare(b.name, 'vi') },
+      { key: 'n', label: 'Họ tên', render: (t) => personLink(t.name, 'Xem hồ sơ khách', () => open(t, accounts, () => void tenantsPage(view))),
+        sort: (a, b) => a.name.localeCompare(b.name, 'vi') },
       { key: 'r', label: 'Tình trạng', render: (t) => (t.roomCode ? h('span', { style: 'display:inline-flex;gap:8px;align-items:center' }, plate(t.roomCode), h('span', { class: 'st ok' }, 'Đang thuê')) : h('span', { class: 'st wait' }, 'Chưa thuê')) },
       { key: 'p', label: 'Điện thoại', render: (t) => t.phone },
       { key: 'j', label: 'Nghề nghiệp', render: (t) => t.job },
@@ -320,9 +322,8 @@ export async function openTenantById(tenantId: number): Promise<void> {
   } catch (e) { toast(`Không mở được hồ sơ khách. ${errText(e)}`, 'err'); }
 }
 
-/** Tên người thuê bấm được: mở hồ sơ khách đó. Không có mã khách thì chỉ hiện tên. */
-export function tenantLink(name: string, tenantId: number | null | undefined): Node {
-  if (!tenantId) return document.createTextNode(name);
-  return h('button', { class: 'link-btn', type: 'button', title: 'Xem hồ sơ khách',
-    onclick: (e: Event) => { e.stopPropagation(); void openTenantById(tenantId); } }, name);
+/** Mở hồ sơ khách khi có mã khách và có quyền xem hồ sơ. */
+export function tenantLink(name: string, tenantId: number | null | undefined, fallback?: () => Node): Node {
+  if (!tenantId || !can('LANDLORD', 'MANAGER')) return fallback ? fallback() : document.createTextNode(name);
+  return personLink(name, 'Xem hồ sơ khách', () => void openTenantById(tenantId));
 }

@@ -2,7 +2,8 @@ import { h, busy, mount } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { api, errText, can } from '../lib/api';
 import { date, isoDay } from '../lib/format';
-import { confirmDialog, field, formError, input, openDialog, select, toast } from './kit';
+import { confirmDialog, field, formError, input, openDialog, plate, select, toast } from './kit';
+import { personProfileLink } from './personLink';
 
 export interface Vehicle { vehicleId: number; tenantId: number; licensePlate: string; vehicleType: string; brand: string | null; color: string | null;
   residentId?: number | null; ownerName?: string | null }
@@ -23,8 +24,20 @@ export interface TempResidence {
 const VEHICLE_TYPES: Array<[string, string]> = [['MOTORBIKE', 'Xe máy'], ['ELECTRIC_BIKE', 'Xe đạp điện'], ['BICYCLE', 'Xe đạp'], ['CAR', 'Ô tô'], ['OTHER', 'Khác']];
 export const vehicleTypeLabel = (t: string): string => VEHICLE_TYPES.find(([key]) => key === t)?.[1] ?? 'Khác';
 
+function vehicleOwnerLink(vehicle: Vehicle, holderLink?: (name: string) => Node): Node | null {
+  if (!vehicle.ownerName) return null;
+  if (vehicle.residentId == null && holderLink) return holderLink(vehicle.ownerName);
+  return personProfileLink(vehicle.ownerName, () => [
+    ['Vai trò', vehicle.residentId == null ? 'Người đứng tên' : 'Người ở cùng'],
+    ['Biển số xe', plate(vehicle.licensePlate)],
+    ['Loại xe', vehicleTypeLabel(vehicle.vehicleType)],
+    ['Hãng xe', vehicle.brand],
+    ['Màu xe', vehicle.color],
+  ], 'Hồ sơ chủ xe');
+}
+
 /** Khối "Xe đăng ký" của một khách: số xe này là số lượng thật để tính dịch vụ gửi xe. */
-export function vehiclesBox(tenantId: number, roomId?: number): HTMLElement {
+export function vehiclesBox(tenantId: number, roomId?: number, holderLink?: (name: string) => Node): HTMLElement {
   const box = h('div', { class: 'stack', style: 'gap:10px' }, h('p', { class: 'muted' }, 'Đang tải danh sách xe…'));
   const canEdit = can('LANDLORD', 'MANAGER');
   const load = async () => {
@@ -32,17 +45,21 @@ export function vehiclesBox(tenantId: number, roomId?: number): HTMLElement {
       const list = await api.get<Vehicle[]>(`/api/tenants/${tenantId}/vehicles`);
       mount(box,
         list.length
-          ? h('ul', null, ...list.map((v) => h('li', { class: 'list-row' },
-              h('span', { class: 'plate ghost' }, v.licensePlate),
-              h('div', { class: 'grow' }, h('b', null, vehicleTypeLabel(v.vehicleType)),
-                h('span', null, [v.ownerName, v.brand, v.color].filter(Boolean).join(' · '))),
-              canEdit ? h('div', { class: 'row-actions' },
-                h('button', { class: 'btn secondary sm', onclick: () => vehicleDialog(tenantId, v, load, roomId) }, icon('edit', 14), 'Sửa'),
-                h('button', { class: 'btn secondary sm', onclick: async () => {
-                  if (!await confirmDialog('Ngừng dùng xe', `Bỏ xe ${v.licensePlate}. Tiền gửi xe các kỳ sau sẽ không tính xe này.`,
-                    'Bỏ xe', true, () => api.del(`/api/vehicles/${v.vehicleId}`))) return;
-                  toast('Đã bỏ xe'); void load();
-                } }, 'Bỏ')) : null)))
+          ? h('ul', null, ...list.map((v) => {
+              const owner = vehicleOwnerLink(v, holderLink);
+              const description = [v.brand, v.color].filter(Boolean).join(' · ');
+              return h('li', { class: 'list-row' },
+                h('span', { class: 'plate ghost' }, v.licensePlate),
+                h('div', { class: 'grow' }, h('b', null, vehicleTypeLabel(v.vehicleType)),
+                  h('span', null, owner, owner && description ? ' · ' : null, description)),
+                canEdit ? h('div', { class: 'row-actions' },
+                  h('button', { class: 'btn secondary sm', onclick: () => vehicleDialog(tenantId, v, load, roomId) }, icon('edit', 14), 'Sửa'),
+                  h('button', { class: 'btn secondary sm', onclick: async () => {
+                    if (!await confirmDialog('Ngừng dùng xe', `Bỏ xe ${v.licensePlate}. Tiền gửi xe các kỳ sau sẽ không tính xe này.`,
+                      'Bỏ xe', true, () => api.del(`/api/vehicles/${v.vehicleId}`))) return;
+                    toast('Đã bỏ xe'); void load();
+                  } }, 'Bỏ')) : null);
+            }))
           : h('p', { class: 'muted' }, 'Chưa đăng ký xe nào. Dịch vụ gửi xe chỉ tính cho xe đã đăng ký ở đây.'),
         h('p', { class: 'muted' }, `Số xe đang tính tiền gửi xe: ${list.length}`),
         canEdit ? h('button', { class: 'btn secondary sm', style: 'align-self:flex-start', onclick: () => vehicleDialog(tenantId, null, load, roomId) }, icon('plus', 14), 'Thêm xe') : null,
@@ -105,7 +122,11 @@ export function residentsBox(roomId: number, maxOccupants: number, onLoad?: (row
       mount(box,
         list.length
           ? h('ul', null, ...list.map((r) => h('li', { class: 'list-row' },
-              h('div', { class: 'grow' }, h('b', null, r.fullName), h('span', null, [r.relationship, r.phoneNumber, `ở từ ${date(r.startDate)}`].filter(Boolean).join(' · '))),
+              h('div', { class: 'grow' },
+                h('b', null, personProfileLink(r.fullName, () => [
+                  ['Vai trò', 'Người ở cùng'], ['Quan hệ', r.relationship], ['Ở từ', date(r.startDate)], ['Điện thoại', r.phoneNumber],
+                ])),
+                h('span', null, [r.relationship, r.phoneNumber, `ở từ ${date(r.startDate)}`].filter(Boolean).join(' · '))),
               canEdit ? h('div', { class: 'row-actions' },
                 h('button', { class: 'btn secondary sm', onclick: () => idCardDialog(r, load) }, icon('shield', 14), r.idFrontImageUrl || r.idBackImageUrl ? 'Ảnh CCCD' : 'Thêm ảnh CCCD'),
                 h('button', { class: 'btn secondary sm', onclick: () => residentDialog(roomId, r, load) }, icon('edit', 14), 'Sửa'),

@@ -372,8 +372,8 @@ public class PaymentService {
         }
         List<InvoiceMatch> matches = repo.findPayableMentionedIn(content).stream()
                 .filter(i -> mentions(content, i.getInvoiceCode()))
-                .map(i -> new InvoiceMatch(i.getInvoiceId(), i.getInvoiceCode(), i.getTenant().getFullName(),
-                        calculator.remainingOf(i), i.getPaymentStatus()))
+                .map(i -> new InvoiceMatch(i.getInvoiceId(), i.getInvoiceCode(), i.getTenant().getTenantId(),
+                        i.getTenant().getFullName(), calculator.remainingOf(i), i.getPaymentStatus()))
                 .toList();
         return new MatchResult(matches);
     }

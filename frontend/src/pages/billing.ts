@@ -255,7 +255,7 @@ function feesPanel(fees: Fee[], draft: boolean, reload: () => void, showPeriod: 
   const tdn = (v: number) => h('td', { class: 'num' }, money(v));
   return panel('Bảng tính tiền từng phòng', table<Fee>([
     { key: 'r', label: 'Phòng', render: (f) => plate(f.roomCode), sort: (a, b) => a.roomCode.localeCompare(b.roomCode) },
-    { key: 'p', label: 'Người thuê', render: (f) => f.tenantName },
+    { key: 'p', label: 'Người thuê', render: (f) => tenantLink(f.tenantName, f.tenantId) },
     { key: 'rent', label: 'Tiền phòng', num: true, render: (f) => money(f.rentAmount) },
     { key: 'e', label: 'Điện', num: true, render: (f) => money(f.electricAmount) },
     { key: 'w', label: 'Nước', num: true, render: (f) => money(f.waterAmount) },

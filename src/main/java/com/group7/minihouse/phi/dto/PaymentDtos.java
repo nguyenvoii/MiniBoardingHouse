@@ -41,7 +41,7 @@ public final class PaymentDtos {
     /** Người thuê báo chuyển khoản sai hoặc chưa được ghi nhận (nhắn chủ trọ, không tự đổi tiền). */
     public record PaymentReportRequest(Integer invoiceId, String message) {}
 
-    public record InvoiceMatch(Integer invoiceId, String invoiceCode, String tenantName, BigDecimal remaining,
+    public record InvoiceMatch(Integer invoiceId, String invoiceCode, Integer tenantId, String tenantName, BigDecimal remaining,
                                String paymentStatus) {}
 
     public record ConfirmResult(boolean confirmed, String message, PaymentResponse payment) {}

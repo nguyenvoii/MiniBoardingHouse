@@ -1622,7 +1622,8 @@ public class BillingService {
                                 itemPeriod(f.getBillingPeriod(), i.getItemName()))).toList()
                 : List.of();
         return new FeeResponse(f.getCalculatedFeeId(), f.getRoom().getRoomId(), f.getRoom().getRoomCode(),
-                f.getContract().getContractId(), f.getContract().getTenant().getFullName(), f.getRentAmount(),
+                f.getContract().getContractId(), f.getContract().getTenant().getTenantId(),
+                f.getContract().getTenant().getFullName(), f.getRentAmount(),
                 f.getElectricAmount(), f.getWaterAmount(), f.getServiceAmount(), f.getSurchargeAmount(),
                 f.getDiscountAmount(), f.getLatePenaltyAmount(), f.getTotalCalculatedAmount(), items);
     }

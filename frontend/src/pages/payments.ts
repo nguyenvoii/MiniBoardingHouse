@@ -6,6 +6,7 @@ import { getMonth } from '../lib/ctx';
 import type { Invoice, Payment, QrInfo } from '../data/types';
 import { tenantPicker } from '../ui/tenantPicker';
 import { confirmDialog, emptyState, field, formError, input, openDialog, pageHead, panel, plate, select, statusBadge, table, toast } from '../ui/kit';
+import { tenantLink } from './tenants';
 
 const METHODS: Record<string, string> = { CASH: 'Tiền mặt', BANK_TRANSFER: 'Chuyển khoản', QR_CODE: 'Mã QR', GATEWAY: 'Cổng thanh toán' };
 
@@ -23,7 +24,7 @@ export function openPaymentDialog(inv: Invoice, done: () => void): void {
   const codeField = field('Mã giao dịch', code);
   d.body.append(err,
     h('div', { class: 'form-grid' },
-      h('div', { class: 'field full' }, h('span', { class: 'label' }, 'Hóa đơn'), h('div', { style: 'display:flex;gap:10px;align-items:center' }, plate(inv.roomCode), h('b', null, inv.tenantName), statusBadge(inv.paymentStatus))),
+      h('div', { class: 'field full' }, h('span', { class: 'label' }, 'Hóa đơn'), h('div', { style: 'display:flex;gap:10px;align-items:center' }, plate(inv.roomCode), h('b', null, tenantLink(inv.tenantName, inv.tenantId)), statusBadge(inv.paymentStatus))),
       field('Còn phải trả (₫)', input({ value: money(inv.remainingAmount), disabled: true, class: 'input num-in' })),
       field('Phương thức', method),
       field('Số tiền nhận (₫)', amount, 'Không được vượt số còn phải trả'), codeField));
@@ -218,10 +219,10 @@ function matchDialog(done: () => void): void {
   d.foot.append(h('button', { class: 'btn secondary', onclick: d.close }, 'Đóng'), go);
   go.addEventListener('click', () => busy(go, async () => {
     try {
-      const r = await api.post<{ matches: Array<{ invoiceId: number; invoiceCode: string; tenantName: string; remaining: number; paymentStatus: string }> }>('/api/payments/match', { content: content.value });
+      const r = await api.post<{ matches: Array<{ invoiceId: number; invoiceCode: string; tenantId: number; tenantName: string; remaining: number; paymentStatus: string }> }>('/api/payments/match', { content: content.value });
       if (!r.matches.length) { out.replaceChildren(emptyState('Không tìm thấy hóa đơn', 'Nội dung không chứa mã hóa đơn nào còn nợ. Kiểm tra lại mã hoặc ghi nhận thủ công.')); return; }
       out.replaceChildren(h('div', null, ...r.matches.map((m) => h('div', { class: 'list-row' },
-        h('span', { class: 'plate ghost' }, m.invoiceCode), h('div', { class: 'grow' }, h('b', null, m.tenantName), h('span', null, `còn ${money(m.remaining)} ₫`)),
+        h('span', { class: 'plate ghost' }, m.invoiceCode), h('div', { class: 'grow' }, h('b', null, tenantLink(m.tenantName, m.tenantId)), h('span', null, `còn ${money(m.remaining)} ₫`)),
         h('button', { class: 'btn sm', onclick: async () => {
           // ưu tiên xác nhận giao dịch QR đang chờ của hóa đơn này, tránh để lại giao dịch chờ mồ côi
           const pend = await api.get<Page<Payment>>(`/api/payments?invoiceId=${m.invoiceId}&status=PENDING&size=20`).then((r) => r.items).catch(() => [] as Payment[]);

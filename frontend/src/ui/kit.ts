@@ -345,7 +345,7 @@ export function table<T>(cols: Column<T>[], rows: T[], opts: { onRow?: (r: T) =>
       if (opts.onRow) {
         tr.addEventListener('click', () => opts.onRow!(r));
         tr.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
+          if (e.target === tr && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault();
             opts.onRow!(r);
           }

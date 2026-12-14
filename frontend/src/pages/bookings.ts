@@ -4,12 +4,14 @@ import { busy, h } from '../lib/dom';
 import { api, errText } from '../lib/api';
 import { date, dateTime, isoDay, money } from '../lib/format';
 import { confirmDialog, field, formError, input, openDialog, statusBadge, table, toast } from '../ui/kit';
+import { tenantLink } from './tenants';
 
 interface AvailableRoom { roomId: number; roomCode: string; maxOccupants: number; roomTypeName?: string | null }
 interface Booking {
   bookingId: number;
   roomId: number;
   roomCode: string;
+  tenantId: number | null;
   tenantName: string;
   tenantPhone: string;
   expectedStartDate: string;
@@ -98,7 +100,7 @@ export function manageBookings(rooms: LiveRoom[]): void {
       const all = await api.get<Booking[]>('/api/chi/bookings');
       body.replaceChildren(table<Booking>([
         { key: 'room', label: 'Phòng', render: (b) => b.roomCode },
-        { key: 'tenant', label: 'Khách', render: (b) => h('div', null, b.tenantName, h('div', { class: 'muted' }, b.tenantPhone)) },
+        { key: 'tenant', label: 'Khách', render: (b) => h('div', null, tenantLink(b.tenantName, b.tenantId), h('div', { class: 'muted' }, b.tenantPhone)) },
         { key: 'day', label: 'Ngày thuê', render: (b) => date(b.expectedStartDate) },
         { key: 'people', label: 'Số người', render: (b) => String(b.occupantsCount) },
         { key: 'deposit', label: 'Đã cọc (₫)', render: (b) => money(b.depositPaid) },
