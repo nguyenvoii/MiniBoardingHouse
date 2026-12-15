@@ -72,6 +72,15 @@ export async function roomsPage(view: HTMLElement): Promise<void> {
   for (const control of [codeQuery, floorFilter, peopleFilter, typeFilter, areaMin, areaMax, rentMin, rentMax]) {
     control.addEventListener('input', paint);
   }
+  // Bộ lọc ít dùng gập lại; vẫn báo số điều kiện đang áp dụng để không ai tưởng danh sách bị thiếu phòng.
+  const hidden = [peopleFilter, typeFilter, areaMin, areaMax, rentMin, rentMax];
+  const moreLabel = h('summary', { style: 'cursor:pointer;font-weight:600;padding:10px 0;min-height:44px;box-sizing:border-box' }, 'Lọc thêm');
+  const showCount = () => { const n = hidden.filter((c) => c.value).length; moreLabel.textContent = n ? `Lọc thêm (${n} điều kiện đang áp dụng)` : 'Lọc thêm'; };
+  hidden.forEach((c) => c.addEventListener('input', showCount));
+  const moreFilters = h('details', null, moreLabel, h('div', { class: 'form-grid' },
+    field('Số người ở', peopleFilter), field('Loại phòng', typeFilter),
+    field('Diện tích từ (m²)', areaMin), field('Diện tích đến (m²)', areaMax),
+    field('Giá thuê từ (₫)', rentMin), field('Giá thuê đến (₫)', rentMax)));
   paint();
   view.replaceChildren(
     pageHead('Phòng', 'Sơ đồ phòng theo tầng. Phòng có hợp đồng còn hiệu lực là «Đang thuê».', [
@@ -80,10 +89,8 @@ export async function roomsPage(view: HTMLElement): Promise<void> {
       h('button', { class: 'btn', onclick: () => void addRoom(types, () => void roomsPage(view)) }, icon('plus', 16), 'Thêm phòng'),
     ]),
     h('div', { class: 'stack' },
-      h('div', { class: 'form-grid' }, field('Mã phòng', codeQuery), field('Tầng', floorFilter),
-        field('Số người ở', peopleFilter), field('Loại phòng', typeFilter),
-        field('Diện tích từ (m²)', areaMin), field('Diện tích đến (m²)', areaMax),
-        field('Giá thuê từ (₫)', rentMin), field('Giá thuê đến (₫)', rentMax)),
+      h('div', { class: 'form-grid' }, field('Mã phòng', codeQuery), field('Tầng', floorFilter)),
+      moreFilters,
       h('div', null, seg), board),
   );
 }
