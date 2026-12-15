@@ -250,7 +250,7 @@ export async function checkinPage(view: HTMLElement, _p: Record<string, string>,
           void pick(c.tenantId).then((ok) => { if (ok) paint(); });
         }) }, icon('plus', 16), 'Thêm khách mới'),
         h('a', { class: 'btn secondary', href: `#/quick-checkin${room.value() ? `?roomId=${room.value()}` : ''}`,
-          onclick: (e: Event) => { const id = room.value(); (e.currentTarget as HTMLAnchorElement).href = `#/quick-checkin${id ? `?roomId=${id}` : ''}`; } }, 'Nhập nhanh'), next),
+          onclick: (e: Event) => { const id = room.value(); (e.currentTarget as HTMLAnchorElement).href = `#/quick-checkin${id ? `?roomId=${id}` : ''}`; } }, 'Ghi nhanh, làm thủ tục sau'), next),
     ].filter(Boolean) as Node[]);
   }
 

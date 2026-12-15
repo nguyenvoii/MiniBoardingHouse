@@ -17,13 +17,11 @@ export function logo(size = 32): HTMLElement {
 interface NavItem { href: string; label: string; icon: IconName; roles?: Role[]; badge?: boolean }
 const TOP: NavItem = { href: '#/', label: 'Tổng quan', icon: 'dash', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] };
 // Menu chính theo việc chủ trọ làm hằng ngày; trang ít dùng gom vào "Nâng cao" (không xóa trang nào, URL giữ nguyên).
-const GROUPS: Array<{ title: string; open: boolean; items: NavItem[] }> = [
+const GROUPS: Array<{ title: string; items: NavItem[] }> = [
   {
     title: 'Phòng trọ',
-    open: true,
     items: [
       { href: '#/rooms', label: 'Phòng', icon: 'bed', roles: ['LANDLORD', 'MANAGER'] },
-      { href: '#/quick-checkin', label: 'Nhập nhanh', icon: 'plus', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/checkin', label: 'Nhận khách', icon: 'key', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/contracts', label: 'Hợp đồng', icon: 'file', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/checkout', label: 'Trả phòng', icon: 'logout', roles: ['LANDLORD', 'MANAGER'] },
@@ -31,7 +29,6 @@ const GROUPS: Array<{ title: string; open: boolean; items: NavItem[] }> = [
   },
   {
     title: 'Người ở và xe',
-    open: true,
     items: [
       { href: '#/people', label: 'Đang ở và xe', icon: 'users', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
       { href: '#/tenants', label: 'Khách hàng', icon: 'users', roles: ['LANDLORD', 'MANAGER'] },
@@ -40,7 +37,6 @@ const GROUPS: Array<{ title: string; open: boolean; items: NavItem[] }> = [
   },
   {
     title: 'Điện nước và dịch vụ',
-    open: true,
     items: [
       { href: '#/meters', label: 'Chỉ số điện nước', icon: 'water', roles: ['LANDLORD', 'MANAGER', 'METER_READER'] },
       { href: '#/billing', label: 'Tính tiền tháng', icon: 'calc', roles: ['LANDLORD', 'MANAGER'] },
@@ -48,7 +44,6 @@ const GROUPS: Array<{ title: string; open: boolean; items: NavItem[] }> = [
   },
   {
     title: 'Hóa đơn và thu tiền',
-    open: true,
     items: [
       { href: '#/invoices', label: 'Hóa đơn', icon: 'receipt', roles: ['LANDLORD', 'MANAGER', 'CASHIER'], badge: true },
       { href: '#/payments', label: 'Thanh toán', icon: 'wallet', roles: ['LANDLORD', 'MANAGER', 'CASHIER'] },
@@ -57,7 +52,6 @@ const GROUPS: Array<{ title: string; open: boolean; items: NavItem[] }> = [
   },
   {
     title: 'Cài đặt',
-    open: true,
     items: [
       { href: '#/settings', label: 'Cài đặt', icon: 'settings', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/staff', label: 'Nhân viên', icon: 'user', roles: ['LANDLORD', 'MANAGER'] },
@@ -66,7 +60,6 @@ const GROUPS: Array<{ title: string; open: boolean; items: NavItem[] }> = [
   },
   {
     title: 'Nâng cao',
-    open: false,
     items: [
       { href: '#/maintenance', label: 'Sửa chữa', icon: 'wrench', roles: ['LANDLORD', 'MANAGER'] },
       { href: '#/reports', label: 'Doanh thu và chi phí', icon: 'chart', roles: ['LANDLORD', 'MANAGER'] },
@@ -194,7 +187,7 @@ export function buildStaffShell(s: Session): StaffShell {
   for (const g of GROUPS) {
     const items = g.items.filter((i) => !i.roles || can(...i.roles));
     if (!items.length) continue;
-    const sec = h('details', { class: 'nav-sec', open: g.open }, h('summary', { class: 'nav-group' }, h('span', null, g.title), icon('right', 14)));
+    const sec = h('details', { class: 'nav-sec' }, h('summary', { class: 'nav-group' }, h('span', null, g.title), icon('right', 14)));
     for (const it of items) sec.appendChild(mkLink(it));
     nav.appendChild(sec);
   }
@@ -237,12 +230,15 @@ export function buildStaffShell(s: Session): StaffShell {
     setActive(path: string) {
       for (const a of links) {
         const href = a.getAttribute('href')!.slice(1);
-        const on = href === '/' ? path === '/' : path === href || path.startsWith(href + '/');
-        if (on) {
-          a.setAttribute('aria-current', 'page');
-          a.closest('details')?.setAttribute('open', '');
-        } else a.removeAttribute('aria-current');
+        const cur = path === '/quick-checkin' ? '/checkin' : path; // Ghi nhanh là một lối của mục Nhận khách
+        const on = href === '/' ? cur === '/' : cur === href || cur.startsWith(href + '/');
+        if (on) a.setAttribute('aria-current', 'page');
+        else a.removeAttribute('aria-current');
       }
+      // Chỉ mở nhóm đang đứng để menu vừa màn 768px; ở Tổng quan (chưa thuộc nhóm nào) mở nhóm đầu.
+      const secs = [...nav.querySelectorAll('details')];
+      const here = secs.find((d) => d.querySelector('[aria-current]')) ?? (path === '/' ? secs[0] : undefined);
+      for (const d of secs) d.open = d === here;
     },
   };
 }
