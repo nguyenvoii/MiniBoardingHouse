@@ -227,7 +227,7 @@ function lifecyclePanel(l: Lifecycle, overdue: number): HTMLElement {
   return h('section', { class: 'panel route life' },
     h('div', { class: 'route-head' },
       h('h2', null, 'Khách thuê: từ nhận phòng đến trả phòng'),
-      h('span', { class: 'muted' }, 'Bốn bước của một khách thuê. Bước nào đang có việc cần làm sẽ có ô đậm kèm số việc.')),
+      h('span', { class: 'muted' }, 'Bốn bước của một khách thuê. Bước nào đang có việc cần làm sẽ được đánh dấu vàng.')),
     routeLine(stops),
     h('div', { class: 'life-cols' }, ...cols.map((c) => h('div', { class: 'life-col' },
       ...c.rows.map((r) => h('a', { class: `life-row${r.hot ? ' hot' : ''}`, href: r.href }, h('span', null, r.label), h('b', null, String(r.n)))),

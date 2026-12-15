@@ -61,10 +61,12 @@
 /* ---------- Biển số phòng (chữ ký) ---------- */
 .plate {
   display: inline-flex; align-items: center; justify-content: center; min-width: 44px; padding: 1px 8px; border-radius: 7px;
-  background: var(--plate); color: var(--plate-ink); border: 1.5px solid var(--plate-ink); font-weight: 700; font-size: 13px;
+  background: var(--panel); color: var(--plate-ink); border: 1.5px solid var(--plate-ink); font-weight: 700; font-size: 13px;
   line-height: 1.5; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .plate.lg { font-size: 18px; padding: 3px 12px; border-radius: 9px; min-width: 62px; }
+/* Biển vàng chỉ ở nơi mã phòng là nhân vật chính (lưới phòng, mã lớn); trong bảng và danh sách dùng nhãn trắng để vàng dành cho "việc cần làm". */
+.room-tile .plate, .plate.lg { background: var(--plate); }
 .plate.ghost { background: transparent; border-color: var(--line-strong); color: var(--ink-2); }
 .plate.off { background: #e9eee9; border-color: var(--line-strong); color: var(--ink-3); }
 
@@ -124,7 +126,7 @@
 }
 .stop.done .node { background: var(--primary); border-color: var(--primary); color: #fff; }
 .stop.done .node svg { width: 17px; height: 17px; }
-.stop.current .node { width: auto; min-width: 76px; height: 54px; margin-top: -9px; border-radius: 11px; background: var(--plate-ink); border: 2px solid var(--plate-ink); color: #fff; padding: 0 12px; font-size: 22px; font-weight: 700; box-shadow: 0 4px 10px rgb(20 35 28 / 0.22); }
+.stop.current .node { width: auto; min-width: 76px; height: 54px; margin-top: -9px; border-radius: 11px; background: var(--plate); border: 2px solid var(--plate-ink); color: var(--plate-ink); padding: 0 12px; font-size: 22px; font-weight: 700; box-shadow: 0 4px 10px rgb(20 35 28 / 0.22); }
 .stop .stuck { display: flex; flex-direction: column; align-items: center; line-height: 1; }
 .stop .stuck small { font-size: 11px; font-weight: 700; margin-top: 3px; letter-spacing: 0.01em; }
 .stop::before { transform-origin: left center; animation: draw 650ms var(--ease) both; animation-delay: calc(var(--i, 0) * 110ms); }
@@ -291,8 +293,8 @@ a.list-row:hover { background: var(--primary-faint); color: inherit; }
 .steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; counter-reset: step; }
 .steps li { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; background: var(--ground); border: 1px solid var(--line); color: var(--ink-3); font-size: 13px; font-weight: 600; }
 .steps li .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--line); color: var(--ink-2); font-size: 12px; }
-.steps li.now { background: var(--primary-soft); border-color: var(--primary); color: var(--ink); }
-.steps li.now .n { background: var(--primary); color: #fff; }
+.steps li.now { background: var(--plate); border-color: var(--plate-ink); color: var(--plate-ink); }
+.steps li.now .n { background: var(--plate-ink); color: #fff; }
 .steps li.done { color: var(--primary); border-color: var(--primary); background: #fff; }
 .steps li.done .n { background: var(--primary); color: #fff; }
 .wizard { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
