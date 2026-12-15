@@ -185,7 +185,7 @@ export async function quickCheckinPage(view: HTMLElement, _params: Record<string
       withErr('id', 'CCCD', idNumber),
       withErr('date', 'Ngày vào ở', movedIn),
       withErr('months', 'Thời hạn hợp đồng (tháng)', months, undefined))),
-    h('p', { class: 'muted', style: 'margin:-6px 4px 0' }, endNote),
+    h('p', { class: 'muted', style: 'margin:0 4px' }, endNote),
     card('Người ở cùng', [residentsHolder, h('button', { type: 'button', class: 'btn secondary sm', style: 'align-self:flex-start;margin-top:10px', onclick: () => {
       residents.push({ key: nextKey++, name: '', relationship: '', idNumber: '', phone: '' }); paintResidents();
     } }, icon('plus', 14), 'Thêm người ở cùng')]),
