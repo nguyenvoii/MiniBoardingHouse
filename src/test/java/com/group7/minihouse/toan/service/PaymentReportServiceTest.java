@@ -44,6 +44,19 @@ class PaymentReportServiceTest {
     }
 
     @Test
+    void giaoDichKhachTuQuetQr_hienNguoiThuTuDong() {
+        LocalDate day = LocalDate.of(2026, 12, 17);
+        when(transactions.summarizeSuccessful(any(), any())).thenReturn(java.util.Collections.singletonList(new Object[]{
+                Date.valueOf(day), null, "Tự động (khách quét QR)", "BANK_TRANSFER", 1L, new BigDecimal("2932903")}));
+        when(transactions.summarizeStatuses(any(), any())).thenReturn(List.of());
+
+        var row = new PaymentReportService(transactions, vouchers, exporter).report(day, day).rows().get(0);
+
+        assertNull(row.receiverId());
+        assertEquals("Tự động (khách quét QR)", row.receiverName());
+    }
+
+    @Test
     void giaoDichCho_vaDaDong_khongTinhVaoThatBaiHayHoan() {
         LocalDate day = LocalDate.of(2026, 11, 16);
         when(transactions.summarizeStatuses(any(), any())).thenReturn(List.of(

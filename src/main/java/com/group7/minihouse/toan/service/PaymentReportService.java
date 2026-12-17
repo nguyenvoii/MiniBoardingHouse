@@ -36,7 +36,7 @@ public class PaymentReportService {
         LocalDateTime from = fromDate.atStartOfDay();
         LocalDateTime to = toDate.plusDays(1).atStartOfDay();
         List<DailyPaymentRow> rows = transactions.summarizeSuccessful(from, to).stream()
-                .map(r -> new DailyPaymentRow(toDate(r[0]), ((Number) r[1]).intValue(), (String) r[2],
+                .map(r -> new DailyPaymentRow(toDate(r[0]), r[1] == null ? null : ((Number) r[1]).intValue(), (String) r[2],
                         (String) r[3], ((Number) r[4]).longValue(), money(r[5])))
                 .toList();
         long successCount = 0, reversedCount = 0, failedCount = 0, pendingCount = 0, cancelledCount = 0;
