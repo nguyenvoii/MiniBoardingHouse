@@ -70,6 +70,15 @@ public class ReportService {
                 + "and v.refundDate >= :from and v.refundDate < :to "
                 + "and (:p = 0 or v.checkout.contract.room.property.propertyId = :p)", p,
                 ym.atDay(1).atStartOfDay(), ym.plusMonths(1).atDay(1).atStartOfDay()))
+                // Tất toán tháng cuối ngay lúc trả phòng (thu sau, không có hóa đơn): phần đã trừ vào cọc là tiền đã thu.
+                .add(money("select sum(case when (0 - v.unusedRentCredit + coalesce(v.finalElectricAmount, 0) "
+                + "+ coalesce(v.finalWaterAmount, 0)) < coalesce(v.deductedDamageAmount, 0) then (0 - v.unusedRentCredit "
+                + "+ coalesce(v.finalElectricAmount, 0) + coalesce(v.finalWaterAmount, 0)) "
+                + "else coalesce(v.deductedDamageAmount, 0) end) from DepositRefundVoucher v where v.status = 'REFUNDED' "
+                + "and v.unusedRentCredit < 0 and v.utilityToDate is not null "
+                + "and v.refundDate >= :from and v.refundDate < :to "
+                + "and (:p = 0 or v.checkout.contract.room.property.propertyId = :p)", p,
+                ym.atDay(1).atStartOfDay(), ym.plusMonths(1).atDay(1).atStartOfDay()))
                 .add(money("select sum(d.deductedAmount) from PrepaymentDeduction d where d.targetInvoice.paymentStatus <> 'CANCELLED' "
                 + "and d.deductedAt >= :from and d.deductedAt < :to "
                 + "and (:p = 0 or d.targetInvoice.calculatedFee.billingPeriod.property.propertyId = :p)", p,

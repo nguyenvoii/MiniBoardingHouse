@@ -647,6 +647,7 @@ public class BillingService {
             throw new BusinessException(HttpStatus.CONFLICT, "Kỳ chưa có bảng tính nào, hãy tính tiền trước khi duyệt");
         }
         requireNoOverlappingUtilities(p, fees);
+        requireNoFeeSettledAtCheckout(p, fees);
         if (!force) {
             List<String> missing = roomsMissingReading(p, fees);
             if (!missing.isEmpty()) {
@@ -708,6 +709,23 @@ public class BillingService {
             return null;
         }
         return readingPeriod(period.getProperty().getPropertyId(), month);
+    }
+
+    /** Bảng tính lập trước khi khách trả phòng vẫn còn dòng của hợp đồng đã tất toán tháng cuối: phải Tính lại. */
+    private void requireNoFeeSettledAtCheckout(MonthlyBillingPeriod p, List<CalculatedMonthlyFee> fees) {
+        if (p.getRentBillingMode() != RentBillingMode.ARREARS || fees.isEmpty()) {
+            return;
+        }
+        YearMonth ym = YearMonth.parse(p.getMonthYear());
+        List<String> rooms = em.createQuery("select distinct f.room.roomCode from CalculatedMonthlyFee f, DepositRefundVoucher v "
+                        + "where f.billingPeriod.billingPeriodId = :p and v.checkout.contract = f.contract "
+                        + "and v.status = 'REFUNDED' and v.utilityToDate between :first and :last", String.class)
+                .setParameter("p", p.getBillingPeriodId()).setParameter("first", ym.atDay(1))
+                .setParameter("last", ym.atEndOfMonth()).getResultList();
+        if (!rooms.isEmpty()) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Phòng " + String.join(", ", rooms) + " đã tất toán tháng cuối "
+                    + "khi trả phòng (trừ vào cọc). Hãy bấm Tính lại để bỏ phòng đó khỏi kỳ rồi mới Duyệt kỳ");
+        }
     }
 
     private List<String> roomsMissingReading(MonthlyBillingPeriod p, List<CalculatedMonthlyFee> fees) {
@@ -1045,6 +1063,42 @@ public class BillingService {
                 .divide(BigDecimal.valueOf(daysInMonth), 0, RoundingMode.HALF_UP);
     }
 
+    /** Một khoản của tháng cuối khi tất toán ngay lúc trả phòng (thu sau, tháng cuối chưa có hóa đơn). */
+    public record FinalMonthLine(String name, BigDecimal amount) {}
+
+    /**
+     * Các khoản KHÔNG theo công tơ của tháng cuối, tính như kỳ tính tiền sẽ tính cho hợp đồng này: tiền phòng theo số
+     * ngày ở đến lastDay, nước cố định, dịch vụ, phụ thu/giảm trừ của phòng, phụ phí thiết bị. Điện nước theo công tơ
+     * do CheckoutService tính từ chỉ số cuối.
+     */
+    @Transactional(readOnly = true)
+    public List<FinalMonthLine> finalMonthFixedCharges(RentalContract c, YearMonth ym, LocalDate lastDay) {
+        Draft d = new Draft(c);
+        d.days = Math.max(0, daysInMonth(c, ym, lastDay));
+        if (d.days == 0) {
+            return List.of();
+        }
+        d.residents = 1 + (int) othersInRoom(c.getRoom().getRoomId(), c.getTenant().getTenantId());
+        d.add(ITEM_RENT + " " + d.days + " ngày", BigDecimal.ONE, rentThrough(c, ym, lastDay));
+        addFixedWater(d, ym);
+        for (PropertyServiceRate s : em.createQuery("select s from PropertyServiceRate s where s.property.propertyId = :p "
+                + "and s.isActive = true order by s.rateId", PropertyServiceRate.class)
+                .setParameter("p", c.getRoom().getProperty().getPropertyId()).getResultList()) {
+            addService(d, s, ym);
+        }
+        for (RoomCustomRate r : em.createQuery("select r from RoomCustomRate r where r.room.roomId = :x "
+                + "order by r.customRateId", RoomCustomRate.class)
+                .setParameter("x", c.getRoom().getRoomId()).getResultList()) {
+            if (r.getCustomPrice().signum() != 0) {
+                d.add((r.getCustomPrice().signum() > 0 ? ITEM_SURCHARGE : ITEM_DISCOUNT) + ": " + r.getRateName(),
+                        BigDecimal.ONE, r.getCustomPrice());
+            }
+        }
+        addAddonFees(d, ym);
+        return d.lines.stream().map(l -> new FinalMonthLine(l.name(), l.quantity().multiply(l.unitPrice())
+                .setScale(0, RoundingMode.HALF_UP))).filter(l -> l.amount().signum() != 0).toList();
+    }
+
     public BigDecimal rentThrough(RentalContract contract, YearMonth month, LocalDate lastDay) {
         int days = Math.max(0, daysInMonth(contract, month, lastDay));
         return prorateRent(pricing.rentOn(contract, month.atDay(1)), days, month.lengthOfMonth());
@@ -1319,11 +1373,16 @@ public class BillingService {
                 ? "and not exists (select r.checkoutId from CheckoutRequest r where r.contract = c "
                 + "and r.status in ('INSPECTING', 'FINALIZED') and r.actualCheckoutDate is not null "
                 + "and r.actualCheckoutDate < :first) " : "";
+        // Thu sau: tháng cuối đã tất toán ngay lúc trả phòng (phiếu hoàn cọc đã chi, ngày chốt trong tháng) thì
+        // không tính lại trong kỳ của tháng đó, tránh thu hai lần.
+        String settledAtCheckout = p.getProperty().getRentBillingMode() == RentBillingMode.ARREARS
+                ? "and not exists (select v2.refundId from DepositRefundVoucher v2 where v2.checkout.contract = c "
+                + "and v2.status = 'REFUNDED' and v2.utilityToDate between :first and :last) " : "";
         return em.createQuery("select c from RentalContract c where c.room.property.propertyId = :p "
                 + "and c.startDate <= :last and (c.endDate >= :first or c.status <> 'TERMINATED') "
                 + "and not exists (select v.refundId from DepositRefundVoucher v where v.checkout.contract = c "
                 + "and v.status = 'REFUNDED' and v.utilityToDate < :first) "
-                + checkedOut
+                + checkedOut + settledAtCheckout
                 + "and c.status in :st order by c.room.roomCode, c.startDate", RentalContract.class)
                 .setParameter("p", p.getProperty().getPropertyId())
                 .setParameter("first", ym.atDay(1)).setParameter("last", ym.atEndOfMonth())

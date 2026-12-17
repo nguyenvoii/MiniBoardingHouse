@@ -28,7 +28,7 @@ interface Settlement {
   originalDeposit: number; debtTotal: number; damageTotal: number; deductedDebt: number; deductedDamage: number; refundable: number; tenantMustPay: number;
   unpaidInvoices: Array<{ invoiceId: number; invoiceCode: string; dueDate: string; remainingAmount: number }>;
   contractDeposit: number; depositCollected: number; finalMonthBilled: boolean;
-  rentBillingMode: 'ARREARS' | 'ADVANCE'; settlementIssue: string | null;
+  rentBillingMode: 'ARREARS' | 'ADVANCE'; settlementIssue: string | null; finalMonthInPlace: boolean;
   items: Array<{ label: string; amount: number }>;
 }
 interface Voucher { refundId: number; actualRefundAmount: number; refundDate: string | null; status: string }
@@ -112,6 +112,8 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     }
     const { checkout: c, inspection: ins, settlement: st, refundVoucher: v, checkin } = report;
     const advance = st.rentBillingMode === 'ADVANCE';
+    // Thu sau, tháng cuối chưa có hóa đơn: tháng cuối tính ngay trong quyết toán (như tất toán trả trước)
+    const inPlace = st.finalMonthInPlace;
     const settlementItems = st.items.filter((item) => !st.unpaidInvoices.some((invoice) => invoice.invoiceCode === item.label));
     const open = c.status === 'PENDING' || c.status === 'INSPECTING';
     const step = stepOf(c, ins, v);
@@ -144,7 +146,7 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     if (ins) {
       body.push(card('Hiện trạng phòng', dl([
         ['Chỉ số điện cuối', ins.finalElectricMeter], ['Chỉ số nước cuối', ins.finalWaterMeter],
-        [advance ? 'Chỉ số dùng để tính tiền' : 'Đã vào chỉ số điện nước', advance ? 'Tính trong quyết toán trả phòng'
+        [advance || inPlace ? 'Chỉ số dùng để tính tiền' : 'Đã vào chỉ số điện nước', advance || inPlace ? 'Tính trong quyết toán trả phòng'
           : ins.meterRecorded ? h('span', { class: 'st ok' }, icon('check', 14), 'Đã ghi vào kỳ chỉ số') : h('span', { class: 'st warn' }, icon('warn', 14), 'Chưa ghi (không có kỳ ghi chỉ số đang mở)')],
         ['Thiết bị hư hỏng', ins.damagedEquipmentsDescription ? h('span', { style: 'white-space:pre-line' }, ins.damagedEquipmentsDescription) : 'Không có'],
         ['Tiền bồi thường', `${money(ins.damageCompensationAmount)} ₫`], ['Ghi nhận lúc', dateTime(ins.inspectedAt)],
@@ -155,7 +157,8 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     }
     if (st && (ins || v || c.status === 'FINALIZED')) {
       body.push(card('Quyết toán tiền cọc', [
-        st.finalMonthBilled ? null : h('div', { class: 'route-next', style: 'background:var(--warn-bg);border-color:#e8c46a' }, icon('alert', 20),
+        inPlace && !v ? h('p', { class: 'muted', style: 'margin:0' }, 'Tháng cuối chưa có hóa đơn nên được tính ngay dưới đây (tiền phòng theo ngày ở, điện nước tới chỉ số cuối, dịch vụ) và trừ vào cọc. Không cần chờ kỳ tính tiền của cả khu.') : null,
+        st.finalMonthBilled || inPlace ? null : h('div', { class: 'route-next', style: 'background:var(--warn-bg);border-color:#e8c46a' }, icon('alert', 20),
           h('p', { style: 'flex:1' }, h('b', null, 'Chưa có hóa đơn tháng cuối. '), advance
             ? 'Phát hành hóa đơn tiền phòng của tháng trả phòng trước khi lập phiếu hoàn cọc. Điện nước cuối được tính ở đây.'
             : ins?.meterRecorded
@@ -167,9 +170,9 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
         st.settlementIssue ? formError(st.settlementIssue) : null,
         !st.settlementIssue && (!advance || st.finalMonthBilled) ? dl([
           ['Cọc theo hợp đồng', `${money(st.contractDeposit)} ₫`], ['Cọc đã thu (dùng để quyết toán)', `${money(st.originalDeposit)} ₫`], ['Công nợ chưa trả', `${money(st.debtTotal)} ₫`], ['Bồi thường hư hỏng', `${money(st.damageTotal)} ₫`],
-          ...(advance ? settlementItems.map((item): [string, string] => [item.label, `${money(Math.abs(item.amount))} ₫`]) : []),
-          [advance ? 'Cấn trừ công nợ' : 'Trừ vào cọc (công nợ)', `${money(st.deductedDebt)} ₫`],
-          [advance ? 'Cấn trừ điện nước và các khoản khác' : 'Trừ vào cọc (hư hỏng)', `${money(st.deductedDamage)} ₫`],
+          ...(advance || inPlace ? settlementItems.map((item): [string, string] => [item.label, `${money(Math.abs(item.amount))} ₫`]) : []),
+          [advance || inPlace ? 'Cấn trừ công nợ' : 'Trừ vào cọc (công nợ)', `${money(st.deductedDebt)} ₫`],
+          [advance || inPlace ? 'Cấn trừ tháng cuối, hư hỏng và các khoản khác' : 'Trừ vào cọc (hư hỏng)', `${money(st.deductedDamage)} ₫`],
           ['Hoàn lại cho khách', h('b', null, `${money(st.refundable)} ₫`)],
           ['Khách còn phải trả thêm', st.tenantMustPay > 0 ? h('b', { style: 'color:var(--danger)' }, `${money(st.tenantMustPay)} ₫`) : '0 ₫'],
         ]) : null,
@@ -205,7 +208,7 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
     }
     if (c.status === 'INSPECTING' && !v) {
       foot.push(act(ins ? 'Sửa hiện trạng' : 'Ghi nhận hiện trạng', () => inspectDialog(c, ins, () => after('Đã ghi nhận hiện trạng phòng')), ins ? 'secondary' : ''));
-      if (ins && (!advance || (st.finalMonthBilled && !st.settlementIssue))) {
+      if (ins && (!advance || (st.finalMonthBilled && !st.settlementIssue)) && !(inPlace && st.settlementIssue)) {
         foot.push(act('Lập phiếu hoàn cọc', () => void confirmCheckout('Lập phiếu hoàn cọc',
           `Lập phiếu hoàn ${money(st.refundable)} ₫ cho ${subject} theo quyết toán hiện tại. Phiếu sẽ chờ ghi nhận đã hoàn tiền.`,
           'Lập phiếu hoàn cọc', false, () => api.post(`/api/checkout-requests/${id}/refund-voucher`), 'Đã lập phiếu hoàn cọc')));
@@ -232,6 +235,8 @@ async function openCheckout(id: number, reload: () => void): Promise<void> {
         'Thanh lý hợp đồng', true, () => api.post(`/api/checkout-requests/${id}/finalize`), 'Đã thanh lý hợp đồng, phòng đã trống')));
     }
     if (ins) foot.push(act('In biên bản bàn giao', () => void printHandover(id), 'secondary'));
+    // Nhiều nút trong ngăn hẹp: cho xuống hàng để không nút nào bị khuất (Hủy yêu cầu, Đóng...)
+    d.foot.style.flexWrap = 'wrap';
     d.foot.replaceChildren(...foot);
   };
   await paint();

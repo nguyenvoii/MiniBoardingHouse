@@ -792,6 +792,11 @@ class BillingServiceTest {
         var reading = new com.group7.minihouse.shared.entity.UtilityReadingPeriod();
         reading.setIsClosed(false);
         when(emptyQuery.getResultList()).thenReturn(List.of(reading));
+        @SuppressWarnings("unchecked")
+        jakarta.persistence.TypedQuery<String> settled = org.mockito.Mockito.mock(jakarta.persistence.TypedQuery.class);
+        when(settled.setParameter(anyString(), any())).thenReturn(settled);
+        when(settled.getResultList()).thenReturn(List.of());
+        when(em.createQuery(contains("select distinct f.room.roomCode"), eq(String.class))).thenReturn(settled);
         service.approve(10, 5, "ip");
         assertEquals(true, reading.getIsClosed());
     }

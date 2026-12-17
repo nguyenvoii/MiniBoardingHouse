@@ -30,7 +30,9 @@ final class RevenueReportQuery {
                 from prepayment_deductions d join invoices_by_property i on i.invoice_id = d.target_invoice_id
                 where i.payment_status <> 'CANCELLED' and d.deducted_at >= :startDate and d.deducted_at < :endDate
                 union all
-                select v.refund_date, v.deducted_debt_amount, v.actual_refund_amount, v.unused_rent_credit, 0
+                -- tất toán tháng cuối ngay lúc trả phòng (thu sau): phần trừ vào cọc cũng là tiền đã thu
+                select v.refund_date, v.deducted_debt_amount + case when v.unused_rent_credit < 0 and v.utility_to_date is not null then (case when (-v.unused_rent_credit + coalesce(v.final_electric_amount, 0) + coalesce(v.final_water_amount, 0)) < coalesce(v.deducted_damage_amount, 0) then (-v.unused_rent_credit + coalesce(v.final_electric_amount, 0) + coalesce(v.final_water_amount, 0)) else coalesce(v.deducted_damage_amount, 0) end) else 0 end,
+                       v.actual_refund_amount, case when v.unused_rent_credit > 0 then v.unused_rent_credit else 0 end, 0
                 from deposit_refund_vouchers v
                 join checkout_requests c on c.checkout_id = v.checkout_id
                 join rental_contracts rc on rc.contract_id = c.contract_id

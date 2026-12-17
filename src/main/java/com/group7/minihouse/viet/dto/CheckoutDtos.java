@@ -73,7 +73,7 @@ public final class CheckoutDtos {
                                      boolean finalMonthBilled, List<SettlementItem> items, RentBillingMode rentBillingMode,
                                      String settlementIssue, BigDecimal unusedRentCredit, BigDecimal finalElectricAmount,
                                      BigDecimal finalWaterAmount, Integer unusedRentDays, LocalDate utilityFromDate,
-                                     LocalDate utilityToDate) {
+                                     LocalDate utilityToDate, boolean finalMonthInPlace) {
     }
 
     public record RefundVoucherResponse(Integer refundId, Integer checkoutId, BigDecimal originalDepositAmount,

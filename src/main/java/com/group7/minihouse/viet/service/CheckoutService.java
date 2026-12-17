@@ -138,14 +138,12 @@ public class CheckoutService {
     }
 
     // Phải có hóa đơn tháng cuối trước khi lập/chi phiếu hoàn cọc: nếu không, cọc có thể trả hết rồi khoản tháng cuối mới ra, không còn gì để trừ.
+    // Thu sau: tháng cuối chưa có hóa đơn thì tính ngay trong quyết toán (tiền phòng theo ngày ở, điện nước tới chỉ số
+    // cuối, dịch vụ) và trừ vào cọc, không phải chờ kỳ tính tiền của cả khu.
     private void requireFinalMonthBilled(CheckoutRequest c) {
         var mode = checkoutMode(c);
-        if (!finalMonthBilled(c, mode)) {
-            if (mode == RentBillingMode.ADVANCE) {
-                throw new BusinessException("Chưa có hóa đơn tháng trả phòng. Hãy phát hành hóa đơn tiền phòng của tháng này trước khi hoàn cọc");
-            }
-            throw new BusinessException("Chưa có hóa đơn tháng cuối của hợp đồng này. Hãy tính tiền và phát hành hóa đơn "
-                    + "tháng khách trả phòng (tiền phòng theo ngày ở, điện nước cuối) trước, để khoản đó được trừ vào cọc");
+        if (mode == RentBillingMode.ADVANCE && !finalMonthBilled(c, mode)) {
+            throw new BusinessException("Chưa có hóa đơn tháng trả phòng. Hãy phát hành hóa đơn tiền phòng của tháng này trước khi hoàn cọc");
         }
     }
 
@@ -325,8 +323,11 @@ public class CheckoutService {
         BigDecimal debt = unpaid.stream().map(i -> nz(i.getRemainingAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
         DepositRefundVoucher refunded = voucherRepository.findByCheckout_CheckoutId(id)
                 .filter(v -> "REFUNDED".equals(v.getStatus())).orElse(null);
+        // Phiếu đã chi: trả trước lưu số hoàn tiền phòng (>= 0); tất toán tại chỗ của thu sau lưu số âm (khoản phải thu).
+        boolean inPlaceRefunded = refunded != null && refunded.getUtilityToDate() != null
+                && refunded.getUnusedRentCredit() != null && refunded.getUnusedRentCredit().signum() < 0;
         RentBillingMode mode = refunded == null ? checkoutMode(c)
-                : refunded.getUtilityToDate() != null ? RentBillingMode.ADVANCE : RentBillingMode.ARREARS;
+                : refunded.getUtilityToDate() != null && !inPlaceRefunded ? RentBillingMode.ADVANCE : RentBillingMode.ARREARS;
         boolean billed = finalMonthBilled(c, mode);
         BigDecimal repair = refunded == null ? billingService.unbilledRepairTotal(contractId)
                 : billingService.settledRepairTotal(contractId);
@@ -343,7 +344,16 @@ public class CheckoutService {
                 .add(repair).add(charges);
         AdvanceSettlement advance = null;
         String issue = null;
-        if (mode == RentBillingMode.ADVANCE && (billed || refunded != null)) {
+        boolean inPlace = inPlaceRefunded
+                || (refunded == null && mode == RentBillingMode.ARREARS && !billed && inspection != null);
+        if (inPlace) {
+            try {
+                advance = inPlaceRefunded ? AdvanceSettlement.from(refunded) : arrearsFinalMonth(c, inspection);
+            } catch (BusinessException ex) {
+                if (strict) throw ex;
+                issue = ex.getMessage();
+            }
+        } else if (mode == RentBillingMode.ADVANCE && (billed || refunded != null)) {
             try {
                 if (refunded != null) {
                     advance = AdvanceSettlement.from(refunded);
@@ -357,12 +367,13 @@ public class CheckoutService {
                 issue = ex.getMessage();
             }
         }
-        BigDecimal costs = advance == null ? damage : damage.add(advance.electric()).add(advance.water());
+        BigDecimal owedFinalMonth = advance == null ? BigDecimal.ZERO : advance.rentCredit().negate().max(BigDecimal.ZERO);
+        BigDecimal costs = advance == null ? damage : damage.add(advance.electric()).add(advance.water()).add(owedFinalMonth);
         // Chỉ hoàn phần cọc ĐÃ THU (phiếu thu cọc của hợp đồng), không phải số ghi trên hợp đồng
         BigDecimal contractDeposit = nz(c.getContract().getDepositAmount());
         BigDecimal depositCollected = DepositLedger.collected(em, contractId);
         BigDecimal deposit = depositCollected.min(contractDeposit);
-        BigDecimal available = advance == null ? deposit : deposit.add(advance.rentCredit());
+        BigDecimal available = advance == null ? deposit : deposit.add(advance.rentCredit().max(BigDecimal.ZERO));
         // Khoản DISCOUNT chưa lên hóa đơn (costs âm) chỉ bù tối đa vào công nợ khách đang có; phần vượt công nợ bị bỏ,
         // không bao giờ thành tiền hoàn vượt số cọc đã thu. Phần bù ghi như khoản trừ cọc âm đúng bằng số nợ được bù.
         BigDecimal discountApplied = costs.signum() < 0 ? costs.negate().min(debt) : BigDecimal.ZERO;
@@ -394,6 +405,9 @@ public class CheckoutService {
             if (advance.rentCredit().signum() > 0) {
                 items.add(new SettlementItem("Hoàn tiền phòng " + advance.unusedDays() + " ngày chưa ở",
                         advance.rentCredit().negate()));
+            } else if (owedFinalMonth.signum() > 0) {
+                items.add(new SettlementItem("Tiền phòng, dịch vụ tháng cuối (" + advance.unusedDays() + " ngày ở)",
+                        owedFinalMonth));
             }
             String range = " (từ " + advance.from().format(SHORT_DAY) + " đến " + advance.to().format(SHORT_DAY) + ")";
             items.add(new SettlementItem("Điện" + range, advance.electric()));
@@ -403,7 +417,7 @@ public class CheckoutService {
                 invoices, contractDeposit, depositCollected, billed, List.copyOf(items), mode, issue,
                 advance == null ? null : advance.rentCredit(), advance == null ? null : advance.electric(),
                 advance == null ? null : advance.water(), advance == null ? null : advance.unusedDays(),
-                advance == null ? null : advance.from(), advance == null ? null : advance.to());
+                advance == null ? null : advance.from(), advance == null ? null : advance.to(), inPlace);
     }
 
     private RentBillingMode checkoutMode(CheckoutRequest c) {
@@ -421,6 +435,68 @@ public class CheckoutService {
 
     private static LocalDate advanceCheckoutDate(CheckoutRequest c) {
         return c.getActualCheckoutDate() == null ? handoverDate(c) : c.getActualCheckoutDate();
+    }
+
+    /**
+     * Thu sau, tháng cuối chưa có hóa đơn: tính ngay khi trả phòng. Khoản không theo công tơ (tiền phòng theo ngày ở,
+     * nước cố định, dịch vụ...) lấy đúng cách kỳ tính tiền tính, lưu dưới dạng số âm ở rentCredit (khoản phải thu);
+     * điện nước theo công tơ từ mốc đã tính tiền gần nhất (hoặc mốc nhận phòng) tới chỉ số cuối.
+     */
+    private AdvanceSettlement arrearsFinalMonth(CheckoutRequest c, CheckoutInspection inspection) {
+        RentalContract contract = c.getContract();
+        LocalDate day = advanceCheckoutDate(c);
+        YearMonth month = YearMonth.from(day);
+        if (day.isBefore(contract.getStartDate())) {
+            throw new BusinessException("Ngày trả phòng phải từ ngày bắt đầu hợp đồng trở đi");
+        }
+        if (billingService.hasLaterInvoice(contract, month)) {
+            throw new BusinessException("Hợp đồng đã có hóa đơn sau tháng trả phòng. Hãy xử lý hóa đơn đó trước khi tất toán");
+        }
+        BigDecimal fixed = billingService.finalMonthFixedCharges(contract, month, day).stream()
+                .map(BillingService.FinalMonthLine::amount).reduce(BigDecimal.ZERO, BigDecimal::add).max(BigDecimal.ZERO);
+        LocalDate first = contract.getStartDate().isAfter(month.atDay(1)) ? contract.getStartDate() : month.atDay(1);
+        int days = (int) java.time.temporal.ChronoUnit.DAYS.between(first, day) + 1;
+        UtilityAmounts u = utilityAmounts(contract, month, day, inspection);
+        return new AdvanceSettlement(fixed.negate(), days, u.electric(), u.water(), u.from(), day);
+    }
+
+    private record UtilityAmounts(BigDecimal electric, BigDecimal water, LocalDate from) {}
+
+    /** Điện nước theo công tơ từ mốc đã tính tiền (hoặc mốc nhận phòng) tới chỉ số cuối của biên bản trả phòng. */
+    private UtilityAmounts utilityAmounts(RentalContract contract, YearMonth month, LocalDate day,
+                                          CheckoutInspection inspection) {
+        boolean meteredElectric = isMetered(contract.getElectricMode());
+        boolean meteredWater = isMetered(contract.getWaterMode());
+        if (!meteredElectric && !meteredWater) {
+            return new UtilityAmounts(BigDecimal.ZERO, BigDecimal.ZERO, day);
+        }
+        if ((meteredElectric && inspection.getFinalElectricMeter() == null)
+                || (meteredWater && inspection.getFinalWaterMeter() == null)) {
+            throw new BusinessException("Thiếu chỉ số điện/nước cuối trong biên bản trả phòng");
+        }
+        UtilityBaseline baseline = utilityBaseline(contract, month, day);
+        if (baseline.day().isAfter(day)) {
+            throw new BusinessException("Ngày của mốc chỉ số đã tính tiền sau ngày trả phòng. Hãy đối chiếu lại kỳ ghi chỉ số");
+        }
+        if (meterService.hasMeterReplacement(contract.getRoom().getRoomId(), baseline.day().plusDays(1), day)) {
+            throw new BusinessException("Công tơ đã được thay trong khoảng tất toán. Cần đối chiếu các đoạn chỉ số trước khi hoàn cọc");
+        }
+        int usedElectric = meteredElectric ? inspection.getFinalElectricMeter() - baseline.electric() : 0;
+        int usedWater = meteredWater ? inspection.getFinalWaterMeter() - baseline.water() : 0;
+        if (usedElectric < 0 || usedWater < 0) {
+            throw new BusinessException("Chỉ số điện/nước cuối nhỏ hơn mốc đã tính tiền hoặc mốc nhận phòng");
+        }
+        var plan = billingService.ratePlan(month);
+        BigDecimal electricPrice = !meteredElectric ? BigDecimal.ZERO : contractPricing.electricOn(contract,
+                month.atDay(1), plan == null ? null : plan.getElectricUnitPrice());
+        BigDecimal waterPrice = !meteredWater ? BigDecimal.ZERO : contractPricing.waterOn(contract,
+                month.atDay(1), plan == null ? null : plan.getWaterUnitPrice());
+        if (electricPrice == null || waterPrice == null) {
+            throw new BusinessException("Chưa có đơn giá điện nước hiệu lực trong tháng trả phòng " + month
+                    + ". Vào Cài đặt, mục Đơn giá điện nước, thêm bảng giá hiệu lực cho tháng này (hoặc ghi giá trong hợp đồng) rồi thử lại");
+        }
+        return new UtilityAmounts(electricPrice.multiply(BigDecimal.valueOf(usedElectric)),
+                waterPrice.multiply(BigDecimal.valueOf(usedWater)), baseline.day());
     }
 
     private AdvanceSettlement advanceSettlement(CheckoutRequest c, CheckoutInspection inspection) {
@@ -612,6 +688,15 @@ public class CheckoutService {
         v.setUtilityToDate(fresh.utilityToDate());
         billingService.settleUnbilledRepairs(contract.getContractId());
         chargeService.settleUnbilledCharges(contract.getContractId());
+        if (fresh.finalMonthInPlace()) {
+            CheckoutInspection ins = inspectionRepository.findByCheckout_CheckoutId(v.getCheckout().getCheckoutId())
+                    .orElseThrow(() -> new BusinessException("Cần ghi nhận hiện trạng phòng trước khi hoàn cọc"));
+            if (ins.getFinalElectricMeter() != null && ins.getFinalWaterMeter() != null) {
+                meterService.recordClosingReading(contract.getRoom().getRoomId(), fresh.utilityToDate(),
+                        ins.getFinalElectricMeter(), ins.getFinalWaterMeter(),
+                        ins.getInspectedBy() == null ? null : ins.getInspectedBy().getUserId(), contract);
+            }
+        }
         if (fresh.rentBillingMode() == RentBillingMode.ADVANCE) {
             billingService.settleChargesWithoutInvoice(contract.getContractId());
         }

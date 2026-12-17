@@ -545,6 +545,7 @@ class CheckoutServiceTest {
         inspection.setDamageCompensationAmount(new BigDecimal("300000"));
         when(inspectionRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(inspection));
         when(billingService.unbilledRepairTotal(1)).thenReturn(repair);
+        when(query.getSingleResult()).thenReturn(1L); // tháng cuối đã có hóa đơn
         when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
         when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
         when(ledger.getSingleResult()).thenReturn(new BigDecimal("1000000"));
@@ -628,27 +629,95 @@ class CheckoutServiceTest {
         verify(billingService).settleUnbilledRepairs(1);
     }
 
-    // ---- chưa có hóa đơn tháng cuối thì không lập/chi phiếu hoàn cọc (cọc còn để trừ khoản tháng cuối)
+    // ---- thu sau, tháng cuối chưa có hóa đơn: tất toán ngay trong quyết toán (không chờ kỳ tính tiền của cả khu)
 
-    @Test
-    void refundVoucherNeedsTheFinalMonthInvoiceFirst() {
-        CheckoutInspection ins = new CheckoutInspection();
-        ins.setCheckout(request);
-        when(inspectionRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(ins));
-        BusinessException e = assertThrows(BusinessException.class, () -> service.createRefundVoucher(50));
-        assertTrue(e.getMessage().contains("hóa đơn tháng cuối"));
-        verify(voucherRepo, never()).save(any());
+    private CheckoutInspection arrearsInPlaceExample() {
+        room.getProperty().setRentBillingMode(RentBillingMode.ARREARS);
+        contract.setStartDate(LocalDate.of(2026, 11, 10));
+        contract.setMonthlyRentPrice(new BigDecimal("3000000"));
+        request.setExpectedCheckoutDate(LocalDate.of(2026, 12, 14));
+        request.setActualCheckoutDate(request.getExpectedCheckoutDate());
+        when(query.getSingleResult()).thenReturn(0L); // tháng 12 chưa có hóa đơn
+        when(em.createQuery(org.mockito.ArgumentMatchers.startsWith("select coalesce(sum(v.amount)"))).thenReturn(ledger);
+        when(ledger.setParameter(anyString(), any())).thenReturn(ledger);
+        when(ledger.getSingleResult()).thenReturn(new BigDecimal("3000000"));
+        when(billingService.finalMonthFixedCharges(eq(contract), eq(YearMonth.of(2026, 12)), eq(LocalDate.of(2026, 12, 14))))
+                .thenReturn(List.of(new BillingService.FinalMonthLine("Tiền phòng 14 ngày", new BigDecimal("1354839")),
+                        new BillingService.FinalMonthLine("Dịch vụ", new BigDecimal("190000"))));
+        var meter = new MeterReading();
+        var meterPeriod = new UtilityReadingPeriod();
+        meterPeriod.setEndDate(LocalDate.of(2026, 11, 30));
+        meter.setPeriod(meterPeriod);
+        meter.setNewElectric(160);
+        meter.setNewWater(14);
+        when(billingService.billedRoomMeter(contract, YearMonth.of(2026, 11))).thenReturn(meter);
+        var plan = new ServiceRatePlan();
+        plan.setElectricUnitPrice(new BigDecimal("3500"));
+        plan.setWaterUnitPrice(new BigDecimal("15000"));
+        when(billingService.ratePlan(YearMonth.of(2026, 12))).thenReturn(plan);
+        var inspection = new CheckoutInspection();
+        inspection.setCheckout(request);
+        inspection.setFinalElectricMeter(190);
+        inspection.setFinalWaterMeter(20);
+        inspection.setDamageCompensationAmount(BigDecimal.ZERO);
+        inspection.setInspectedBy(actor);
+        when(inspectionRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(inspection));
+        return inspection;
     }
 
     @Test
-    void payRefundIsBlockedWhileTheFinalMonthIsNotInvoiced() {
-        DepositRefundVoucher v = new DepositRefundVoucher();
-        v.setRefundId(9);
-        v.setCheckout(request);
-        v.setStatus("PENDING");
-        when(voucherRepo.findById(9)).thenReturn(Optional.of(v));
-        assertThrows(BusinessException.class, () -> service.payRefund(9));
-        assertEquals("PENDING", v.getStatus());
+    void thuSau_thangCuoiChuaCoHoaDon_tinhNgayTrongQuyetToan() {
+        arrearsInPlaceExample();
+        var s = service.settlement(50);
+        assertTrue(s.finalMonthInPlace());
+        assertEquals(RentBillingMode.ARREARS, s.rentBillingMode());
+        money("105000", s.finalElectricAmount());
+        money("90000", s.finalWaterAmount());
+        money("-1544839", s.unusedRentCredit());
+        // 3.000.000 - (1.354.839 + 190.000 + 105.000 + 90.000) = 1.260.161
+        money("1260161", s.refundable());
+        money("0", s.tenantMustPay());
+        assertEquals(List.of("Tiền phòng, dịch vụ tháng cuối (14 ngày ở)", "Điện (từ 30/11 đến 14/12)",
+                "Nước (từ 30/11 đến 14/12)"), s.items().stream().map(i -> i.label()).toList());
+    }
+
+    @Test
+    void thuSau_lapPhieuHoanCocKhongCanHoaDonThangCuoi() {
+        arrearsInPlaceExample();
+        when(voucherRepo.save(any(DepositRefundVoucher.class))).thenAnswer(i -> i.getArgument(0));
+        RefundVoucherResponse r = service.createRefundVoucher(50);
+        money("1260161", r.actualRefundAmount());
+        assertEquals("PENDING", r.status());
+    }
+
+    @Test
+    void thuSau_hoanCocTaiCho_chotChiSoVaGiuSoLieuSauKhiChi() {
+        arrearsInPlaceExample();
+        var voucher = new DepositRefundVoucher();
+        voucher.setRefundId(9);
+        voucher.setCheckout(request);
+        voucher.setStatus("PENDING");
+        when(voucherRepo.findById(9)).thenReturn(Optional.of(voucher));
+        when(voucherRepo.save(voucher)).thenReturn(voucher);
+        money("1260161", service.payRefund(9).actualRefundAmount());
+        verify(meterService).recordClosingReading(7, LocalDate.of(2026, 12, 14), 190, 20, 5, contract);
+        money("-1544839", voucher.getUnusedRentCredit());
+        assertEquals(LocalDate.of(2026, 12, 14), voucher.getUtilityToDate());
+        // đọc lại sau khi đã chi: vẫn là tất toán tại chỗ, số liệu giữ nguyên
+        when(voucherRepo.findByCheckout_CheckoutId(50)).thenReturn(Optional.of(voucher));
+        var after = service.settlement(50);
+        assertTrue(after.finalMonthInPlace());
+        money("1260161", after.refundable());
+        service.finalizeCheckout(50, 5);
+        assertEquals(LocalDate.of(2026, 12, 14), request.getActualCheckoutDate());
+    }
+
+    @Test
+    void traTruoc_vanCanHoaDonThangTraPhong() {
+        advanceExample(14);
+        when(query.getSingleResult()).thenReturn(0L);
+        BusinessException e = assertThrows(BusinessException.class, () -> service.createRefundVoucher(50));
+        assertTrue(e.getMessage().contains("hóa đơn tháng trả phòng"));
     }
 
     // ---- ghi lùi ngày trả: nhân viên được, người thuê tự báo thì không

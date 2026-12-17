@@ -664,6 +664,54 @@ public class MeterReadingService {
         return true;
     }
 
+    /**
+     * Chốt chỉ số cuối của hợp đồng khi tất toán tháng cuối ngay lúc trả phòng: ghi vào kỳ ghi số đang mở của tháng
+     * (chưa có kỳ thì tạo "Tháng M/YYYY"), đánh dấu là chỉ số chốt của hợp đồng đó để khách sau tính từ số này và kỳ
+     * tính tiền không tính lại cho khách cũ. Trả false nếu không ghi được (kỳ của tháng đã đóng, số không hợp lệ).
+     */
+    @Transactional
+    public boolean recordClosingReading(Integer roomId, LocalDate date, int electric, int water, Integer userId,
+                                        com.group7.minihouse.shared.entity.RentalContract contract) {
+        Room room = em.find(Room.class, roomId);
+        if (room == null || room.getProperty() == null || userId == null || contract == null) {
+            return false;
+        }
+        Integer propertyId = room.getProperty().getPropertyId();
+        if (openPeriodAt(room, date) == null) {
+            if (periodRepo.existsByPropertyPropertyIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(propertyId, date, date)) {
+                return false; // kỳ của tháng đã đóng
+            }
+            java.time.YearMonth ym = java.time.YearMonth.from(date);
+            String name = "Tháng " + ym.getMonthValue() + "/" + ym.getYear();
+            if (periodRepo.existsByPropertyPropertyIdAndPeriodName(propertyId, name)) {
+                return false;
+            }
+            createPeriod(new PeriodRequest(propertyId, name, ym.atDay(1), ym.atEndOfMonth()));
+        }
+        UtilityReadingPeriod period = openPeriodAt(room, date);
+        if (period == null) {
+            return false;
+        }
+        var existing = readingRepo.findByPeriodPeriodIdAndRoomRoomId(period.getPeriodId(), roomId);
+        if (existing.isPresent() && existing.get().getClosingContract() != null) {
+            return existing.get().getClosingContract().getContractId().equals(contract.getContractId());
+        }
+        if (existing.isPresent()) {
+            try {
+                closeExistingRegularReading(period.getPeriodId(), roomId, electric, water, userId, contract);
+                return true;
+            } catch (BusinessException e) {
+                return false;
+            }
+        }
+        if (!recordFinalReading(roomId, date, electric, water, userId)) {
+            return false;
+        }
+        readingRepo.findByPeriodPeriodIdAndRoomRoomId(period.getPeriodId(), roomId)
+                .ifPresent(r -> r.setClosingContract(contract));
+        return true;
+    }
+
     private UtilityReadingPeriod openPeriodAt(Room room, LocalDate date) {
         if (room.getProperty() == null) {
             return null;
